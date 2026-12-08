@@ -7,6 +7,7 @@
  * Frozen: font source remains valid; serialized owner calls; no settings or hardware writes.
  */
 #include "pn_profile.h"
+#include "pn_mem_attr.h"
 #include "pn_font.h"
 #include "pn_font_blob.h"
 #include "pn_font_zbank.h"
@@ -31,7 +32,7 @@ extern const size_t pn_harmony_font_size;
 extern const uint8_t pn_harmony_font_sha256[32],pn_reading_font_sha256[32],pn_ui_font_sha256[32];
 static pn_font_asset_t system_asset; ///< 产品owner唯一持有的外置系统字体 / External system face owned by the product owner
 static pn_text_source_t system_source; ///< 消费者关闭前保持不变的借用源 / Borrowed source kept immutable until consumers close
-static char system_path[PN_FONT_REFERENCE_PATH_MAX];
+static char system_path[PN_FONT_REFERENCE_PATH_MAX] PN_EXT_BSS_ATTR;
 static pn_media_t *system_media;
 pn_status_t pn_font_system_close(void){system_source=(pn_text_source_t){0};system_path[0]=0;system_media=NULL;return pn_font_asset_close(&system_asset);}
 bool pn_font_system_available(void){return system_source.read_at && system_source.validate && system_source.validate(system_source.ctx)==PN_OK;}
@@ -272,7 +273,7 @@ static uint8_t clarity_curve(unsigned level,unsigned c){
     return (uint8_t)(level==0?(curve*3u+t)/4u:curve);
 }
 static void clarity(FT_Bitmap *b,unsigned level){
-    static uint8_t tables[4][256];static bool ready_table;
+    static uint8_t tables[4][256] PN_EXT_BSS_ATTR;static bool ready_table;
     if(!ready_table){for(unsigned l=0;l<4u;l++)for(unsigned i=0;i<256u;i++)tables[l][i]=clarity_curve(l,i);ready_table=true;}
     const uint8_t *table=tables[level<4u?level:0u];
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || !b->buffer)return;

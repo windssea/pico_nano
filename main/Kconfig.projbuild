@@ -89,3 +89,12 @@ config PN_POWER_LIGHT_SLEEP
         powered panel rails, wireless sessions and SD/I2C transactions keep the chip awake.
         Idle touch input is sampled by a 30 ms timer, so no level-triggered GPIO wake is needed.
 endmenu
+menu "PicoNano Bluetooth"
+config PN_BLE_TURNER
+    bool "Enable BLE HID page-turner adapter (NimBLE Central)"
+    depends on BT_ENABLED && BT_NIMBLE_ENABLED && BT_NIMBLE_ROLE_CENTRAL && BT_NIMBLE_ROLE_OBSERVER && BT_NIMBLE_GATT_CLIENT
+    default n
+    help
+        Enable the pragmatic V1 NimBLE Central/Observer/GATT-Client adapter for BLE HID page turners.
+        Default builds keep Bluetooth disabled unless explicitly layered via sdkconfig.ble-turner.
+endmenu

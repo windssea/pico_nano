@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_scan_dirs.h"
+#include "pn_mem_attr.h"
 #include "pn_crc32.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -22,7 +23,7 @@ static const char *const JOURNAL_NAMES[PN_SCAN_CAT_COUNT]={
     "scan_books","scan_fonts","scan_wallpapers","scan_backgrounds","scan_banners","scan_masks"
 };
 
-static pn_scan_dirs_t g_active;
+static pn_scan_dirs_t g_active PN_EXT_BSS_ATTR;
 static char g_mount[PN_SCAN_PATH_MAX]=PN_SD_MOUNT;
 
 static void put32(uint8_t *p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}

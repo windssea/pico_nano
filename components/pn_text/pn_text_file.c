@@ -8,6 +8,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_text_file.h"
+#include "pn_mem_attr.h"
 #include "pn_cancel.h"
 #include "pn_identity.h"
 #include "pn_profile.h"
@@ -257,7 +258,7 @@ pn_status_t pn_text_file_identity_reuse(const pn_text_source_t *target,const pn_
 // Closing and reopening a font or book no longer re-hashes the whole file; host builds disable it because external processes ignore leases. Serialized owner calls only.
 #define MEMO_SLOTS 8u
 typedef struct {const pn_media_t *media;uint64_t media_id,epoch,writes,size;char path[PN_TEXT_FILE_PATH_MAX];pn_book_id_t id;bool used;} memo_t;
-static memo_t memo[MEMO_SLOTS];static unsigned memo_next;
+static memo_t memo[MEMO_SLOTS] PN_EXT_BSS_ATTR;static unsigned memo_next;
 static bool memo_usable(const pn_text_file_t *f){
 #if !defined(ESP_PLATFORM) && !defined(PN_TEST_IMMUTABLE_FILE)
     (void)f;return false;

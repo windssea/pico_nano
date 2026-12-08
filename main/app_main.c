@@ -101,6 +101,7 @@
 #include "device_time.h"
 #include "device_ota.h"
 #include "device_wifi_probe.h"
+#include "device_ble.h"
 #include <sys/time.h>
 #ifdef ESP_PLATFORM
 #include "esp_system.h"
@@ -110,12 +111,8 @@
 #include "read_pico_pmu.h"
 #include "esp_littlefs.h"
 #include "esp_heap_caps.h"
-#ifdef ESP_PLATFORM
-#include "esp_attr.h"
-#define PN_EXT_BSS EXT_RAM_BSS_ATTR ///< 非DMA/非ISR大型界面静态状态放PSRAM，片内连续DMA堆留给无线与SDMMC / Place large non-DMA/non-ISR static UI state in PSRAM to keep contiguous internal DMA heap for radio and SDMMC
-#else
-#define PN_EXT_BSS
-#endif
+#include "pn_mem_attr.h"
+#define PN_EXT_BSS PN_EXT_BSS_ATTR ///< 非DMA/非ISR大型界面静态状态放PSRAM，片内连续DMA堆留给无线与SDMMC / Place large non-DMA/non-ISR static UI state in PSRAM to keep contiguous internal DMA heap for radio and SDMMC
 #include "esp_random.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -134,7 +131,7 @@ static read_pico_handle_t hardware;
 static pn_pool_t pool;
 static pn_hot_session_t hot_session PN_EXT_BSS; ///< 已保存热会话，所有写入/换卡出口先释放 / Saved warm session, released before writes/card changes
 static pn_font_t management_font; ///< owner间歇借用的界面字库及可回收字形 / UI face with reclaimable glyphs borrowed between owner operations
-static pn_settings_ui_t settings_ui; ///< 设置借用同一界面引擎，源交接前先归还 / Settings borrow the same UI engine and return it before source handoff
+static pn_settings_ui_t settings_ui PN_EXT_BSS; ///< 设置借用同一界面引擎，源交接前先归还 / Settings borrow the same UI engine and return it before source handoff
 static pn_w_font_scope_t management_scope; ///< 常驻中文补字作用域，无TF租约 / Resident CJK scope without a TF lease
 static bool shelf_draw_valid; ///< 最近普通书架回执及字库来源仍有效 / Latest ordinary shelf receipt and font source remain valid
 /// 移交字体对象而非重开；字号与缓存随对象回收。/ Transfer the font object instead of reopening; size and caches return with it.
@@ -149,7 +146,7 @@ static pn_status_t management_font_begin(pn_font_t *font,int pixels){
 static void management_font_end(pn_font_t *font){if(pool.limit<4u*1024u*1024u || management_font.impl)pn_font_close(font);else{management_font=*font;*font=(pn_font_t){0};}}
 
 /// 系统源关闭或换代前释放界面消费者，避免缓存借用旧TF句柄。/ Release UI consumers before system-source close/replacement to avoid stale TF handles.
-static pn_menu_cache_t menu_cache; ///< 首页/书库整页帧，返回时复用 / Whole home/library frames reused on return
+static pn_menu_cache_t menu_cache PN_EXT_BSS; ///< 首页/书库整页帧，返回时复用 / Whole home/library frames reused on return
 static uint32_t menu_font_epoch; ///< 界面字体变化即失效 / Invalidated whenever the UI font changes
 static void management_fonts_close(void){menu_font_epoch++;pn_menu_cache_invalidate(&menu_cache);pn_menu_cache_drop(&menu_cache);shelf_draw_valid=false;pn_settings_ui_close(&settings_ui);pn_font_close(&management_font);pn_w_font_scope_end(&management_scope);}
 static pn_cover_work_t cover_work; ///< 封面解析/解码/写入由产品owner分步推进 / Cover parsing/decoding/writes advanced by the product owner
@@ -179,7 +176,7 @@ static bool online_lock_pending; ///< 在线下载收口后再锁屏 / Lock afte
 static uint64_t online_poll_at; ///< 在线下载轮询节流 / Online download poll throttle
 static bool probe_lock_pending; ///< 测试结束后再锁屏 / Lock only after the test stops
 static uint64_t probe_poll_at; ///< 有界轮询 / Bounded polling
-static char ota_notice[160]; ///< 升级阶段及错误 / Update phase and error
+static char ota_notice[160] PN_EXT_BSS; ///< 升级阶段及错误 / Update phase and error
 static bool ota_lock_pending; ///< 停止后再执行电源键锁屏 / Lock only after update shutdown
 static bool ota_commit_failed; ///< 启动元数据写入失败，需重启核对实际选择 / Boot-metadata write failed; verify actual selection after restart
 static uint64_t ota_poll_at; ///< 有界快照轮询 / Bounded snapshot polling
@@ -200,9 +197,9 @@ static pn_auto_turn_t auto_turn; ///< 自动翻页定时器状态机 / Auto page
 static pn_shelf_prefs_t shelf_prefs={3,PN_SHELF_DEFAULT,1}; ///< 已保存书架外观 / Saved shelf appearance
 static pn_shelf_sort_t shelf_sort=PN_SHELF_SORT_NAME; ///< 已保存书库排序方式 / Saved library sort order
 static bool shelf_sort_loaded; ///< 已尝试加载书库排序偏好 / Whether shelf sort preference has been loaded
-static pn_home_prefs_t home_prefs; ///< 主页左上角文案与顶部背景偏好 / Home top-left motto and top banner preferences
+static pn_home_prefs_t home_prefs PN_EXT_BSS; ///< 主页左上角文案与顶部背景偏好 / Home top-left motto and top banner preferences
 static bool home_prefs_loaded; ///< 已尝试加载主页个性化偏好 / Whether Home personalization preferences have been loaded
-static pn_style_t global_style_cache; ///< 缓存的全局默认排版，避免打开设置重复读 LittleFS / Cached global typesetting style to avoid redundant LittleFS reads on Settings open
+static pn_style_t global_style_cache PN_EXT_BSS; ///< 缓存的全局默认排版，避免打开设置重复读 LittleFS / Cached global typesetting style to avoid redundant LittleFS reads on Settings open
 static bool global_style_loaded; ///< 是否已加载全局默认排版缓存 / Whether cached global style is valid
 static bool saved_network_loaded; ///< 是否已加载已保存 WiFi 名称缓存 / Whether saved WiFi SSID has been loaded into RAM
 static pn_scan_dirs_t scan_dirs PN_EXT_BSS; ///< 用户外部扫描目录配置 / User external scan directories configuration
@@ -215,7 +212,7 @@ static size_t folder_page;
 static size_t shelf_folder_index; ///< 0表示全部目录，1..N对应shelf_folders[i-1] / 0=All, 1..N=filtered folder
 static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146，仅主页按需加载）/ Home custom top banner buffer (684x146, loaded on demand)
 static pn_frame_t home_banner_frame;
-static char home_banner_loaded[PN_HOME_BANNER_MAX]; ///< 当前已解码到缓冲的文件名 / Basename currently decoded in the banner buffer
+static char home_banner_loaded[PN_HOME_BANNER_MAX] PN_EXT_BSS; ///< 当前已解码到缓冲的文件名 / Basename currently decoded in the banner buffer
 static uint64_t home_banner_epoch; ///< 介质代次 / Media epoch when banner was decoded
 static bool shelf_prefs_loaded;
 static pn_key_t keys={.key=-1};
@@ -245,11 +242,11 @@ static uint32_t scoundrel_draw_revision; ///< 游戏回执的屏幕代次 / Scre
 static pn_sudoku_t sudoku; ///< 按需数独控制器 / On-demand Sudoku controller
 static uint64_t sudoku_retry; ///< 呈现重试节流 / Display retry throttle
 static uint32_t sudoku_draw_revision; ///< 最近游戏回执的屏幕代次 / Screen revision of the latest game receipt
-static pn_workbench_t workbench;
-static pn_workbench_t workbench_shown;
+static pn_workbench_t workbench PN_EXT_BSS;
+static pn_workbench_t workbench_shown PN_EXT_BSS;
 static uint32_t workbench_revision;
 static bool workbench_shown_valid;
-static pn_wb_damage_t workbench_damage;
+static pn_wb_damage_t workbench_damage PN_EXT_BSS;
 static atomic_bool workbench_presenting; ///< 显示任务只在本次回执前借用区域。/ The display owner borrows the regions until this receipt.
 static uint8_t entertainment; ///< 0书籍、1娱乐；棋局由独立控制器拥有 / 0 books, 1 entertainment; a separate controller owns the game
 static int shelf_focus=-1; ///< 三键书架焦点（-1无）/ Three-key shelf focus (-1 none)
@@ -303,8 +300,8 @@ static pn_book_format_t selected_format=PN_BOOK_TXT;
 static pn_bookmark_ui_t bookmarks PN_EXT_BSS;
 static pn_dict_ui_t dict_ui; ///< 离线词典界面 / Offline dictionary UI
 static pn_footnote_ui_t footnote_ui; ///< EPUB 脚注弹窗 / EPUB footnote popup UI
-static pn_lp_menu_t lp_menu; ///< 正文长按双选浮条（摘录 | 查词）/ Body long-press dual action pill (Excerpt | Dict)
-static pn_style_ui_t styles;
+static pn_lp_menu_t lp_menu PN_EXT_BSS; ///< 正文长按双选浮条（摘录 | 查词）/ Body long-press dual action pill (Excerpt | Dict)
+static pn_style_ui_t styles PN_EXT_BSS;
 static pn_jump_ui_t jump_ui; ///< 进度跳转面板 / Progress jump panel
 static pn_font_ui_t fonts;
 static bool panel_known,data_ready,locked,status_page,shelf_mode;
@@ -379,7 +376,8 @@ static pn_usb_view_t usb_view,last_usb_view;
 static bool usb_return,usb_lock,usb_home;
 static uint64_t usb_draw_at;
 static bool reading_menu,transfer_return,transfer_lock;
-static pn_transfer_view_t transfer_view,last_transfer_view;
+static pn_transfer_view_t transfer_view PN_EXT_BSS;
+static pn_transfer_view_t last_transfer_view PN_EXT_BSS;
 static uint64_t last_transfer_draw;
 static uint64_t transfer_busy_until; ///< 传输分块间隙的忙碌保持截止时间 / Busy-indicator hold deadline across chunk gaps
 static pn_cache_owner_t cover_cache_owner; ///< 封面预算owner / Cover-budget owner
@@ -1311,7 +1309,7 @@ static pn_status_t catalog_build_idle(void){return pn_catalog_index_build(&catal
  * Status-band clock: read confirmed PMU UTC at boot or after explicit network synchronization, then advance by uptime; the bookmark lock shares the confirmed date. The time zone is fixed at UTC+8. */
 #define CLOCK_UTC_OFFSET (8*3600)
 static bool clock_known;static uint32_t clock_base_sec;static uint64_t clock_base_ms;
-static pn_reading_stats_t reading_stats; ///< 仅产品owner访问，内部小日志不读TF正文 / Product-owner only; small internal journals never read TF body data
+static pn_reading_stats_t reading_stats PN_EXT_BSS; ///< 仅产品owner访问，内部小日志不读TF正文 / Product-owner only; small internal journals never read TF body data
 static uint64_t reading_stats_retry;
 static bool reading_stats_clock(uint64_t now,uint64_t *utc){
     if(!clock_known || now<clock_base_ms)return false;
@@ -1685,7 +1683,7 @@ static void system_font_ready(void){
         bool retired=opening && pn_font_system_retained();if(retired)management_fonts_close();
         // 字体管理里选的系统字体优先；未选、已删除或打不开时回到默认系统字体，再不行用内置应急字库。
         // The system font chosen in font management wins; unset, deleted or unopenable choices fall back to the default system font, then the resident emergency face.
-        static char chosen[PN_FONT_REFERENCE_PATH_MAX];const char *path=PN_SD_MOUNT "/" PN_SD_SYSTEM_FONT;
+        static char chosen[PN_FONT_REFERENCE_PATH_MAX] PN_EXT_BSS;const char *path=PN_SD_MOUNT "/" PN_SD_SYSTEM_FONT;
         if(opening && data_ready && pn_font_preferences_system_path(&data_media,"/data/progress",&pool,PN_SD_MOUNT "/" PN_SD_FONTS,chosen,sizeof chosen)==PN_OK)path=chosen;
         // 已可用时用当前路径复核（快速路径），不因默认路径不同而重开。/ When available, recheck the current path via the fast path instead of reopening a different default.
         if(!opening && *pn_font_system_path())path=pn_font_system_path();
@@ -2074,7 +2072,7 @@ static bool identity_cache_loaded;
 static pn_identity_warm_t identity_warm; ///< 最近两书的非证明调度状态 / Non-proof scheduling state for two recent books
 static pn_identity_cache_job_t identity_job;
 static uint64_t identity_next_scan;
-static pn_identity_idle_probe_t identity_idle_probe; ///< 文件访问前的有界空闲探测去重 / Bounded idle-probe deduplication before file access
+static pn_identity_idle_probe_t identity_idle_probe PN_EXT_BSS; ///< 文件访问前的有界空闲探测去重 / Bounded idle-probe deduplication before file access
 #if defined(ESP_PLATFORM) && defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
 static struct {
     uint64_t next,stats,hints; ///< 下次日志时点与实际探测调用累计 / Next log deadline and actual probe-call totals
@@ -5202,6 +5200,14 @@ void app_main(void){
     // CFF(OTF)字形解释器单帧约16KiB，先备好深栈worker再启动任何读字体的任务。/ The CFF (OTF) glyph interpreter needs about 16 KiB in one frame; prepare the deep-stack worker before any font-reading task starts.
 #if defined(ESP_PLATFORM)
     (void)pn_device_font_stack_start();
+#if defined(CONFIG_PN_BLE_TURNER) && CONFIG_PN_BLE_TURNER
+    static volatile pn_device_ble_cmd_t ble_boot_cmd = PN_DEVICE_BLE_CMD_NONE;
+    pn_device_ble_init();
+    if (ble_boot_cmd != PN_DEVICE_BLE_CMD_NONE) {
+        pn_device_ble_req_t ble_req = {.cmd = ble_boot_cmd};
+        (void)pn_device_ble_exec(&ble_req);
+    }
+#endif
 #endif
     // 字体/解析独占一个较大栈的worker，不在小型启动栈上运行。/ Run font/parsing on one larger-stack worker, not the small boot stack.
     if(xTaskCreatePinnedToCore(device_task,"pn_device",PN_HW_PRODUCT_STACK_BYTES,NULL,3,NULL,1)!=pdPASS)ESP_LOGE(TAG,"Device worker creation failed");

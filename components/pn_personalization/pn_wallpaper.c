@@ -8,6 +8,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_brand.h"
+#include "pn_mem_attr.h"
 #include "pn_brand_image.h"
 #include "pn_wallpaper.h"
 #include "pn_bookmark_lock.h"
@@ -157,7 +158,7 @@ pn_status_t pn_wallpaper_mask_render(const pn_frame_t *gray,const pn_frame_t *al
 static void mput(uint8_t *p,uint64_t v,unsigned n){for(unsigned i=0;i<n;i++)p[i]=(uint8_t)(v>>(8*i));}
 static uint64_t mget(const uint8_t *p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);return v;}
 static uint32_t mcrc(uint32_t crc,const uint8_t *p,size_t n){
-    static uint32_t table[256];static bool ready;
+    static uint32_t table[256] PN_EXT_BSS_ATTR;static bool ready;
     if(!ready){for(uint32_t i=0;i<256;i++){uint32_t v=i;for(unsigned b=0;b<8;b++)v=(v>>1)^(0xedb88320u&(0u-(v&1u)));table[i]=v;}ready=true;}
     crc=~crc;for(size_t i=0;i<n;i++)crc=table[(crc^p[i])&255u]^(crc>>8);return ~crc;
 }
@@ -172,7 +173,7 @@ static void mask_header(uint8_t *p,const struct stat *info,const pn_wallpaper_tr
 /// PackBits流式编码到输出块，满块回调写出；返回编码字节数或0表示写失败。/ Stream PackBits into an output block, flushing full blocks; returns the encoded size, or 0 on a write failure.
 typedef struct {FILE *file;uint8_t block[MASK_CHUNK];size_t used,total;uint32_t crc;bool failed;} packer_t;
 // 三种壁纸缓存只由同一owner串行编码，共用4KiB块。/ All three wallpaper cache paths encode serially on one owner, sharing a 4 KiB block.
-static packer_t packer;
+static packer_t packer PN_EXT_BSS_ATTR;
 static void pack_put(packer_t *k,const uint8_t *data,size_t n){
     while(n && !k->failed){size_t take=MASK_CHUNK-k->used<n?MASK_CHUNK-k->used:n;memcpy(k->block+k->used,data,take);k->used+=take;data+=take;n-=take;
         if(k->used==MASK_CHUNK){k->crc=mcrc(k->crc,k->block,k->used);k->failed=k->file && fwrite(k->block,1,k->used,k->file)!=k->used;k->total+=k->used;k->used=0;}}

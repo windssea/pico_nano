@@ -1,0 +1,47 @@
+# 蓝牙翻页器务实 V1 配置叠加层（NimBLE Central + Observer + GATT Client）。
+# Pragmatic V1 BLE page-turner overlay (NimBLE Central + Observer + GATT Client).
+# 仅在显式叠加时启用，不改动默认 BLE-OFF 构建。/ Only active when explicitly layered; leaves default BLE-OFF builds untouched.
+
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_PN_BLE_TURNER=y
+
+# 角色与 GATT：仅保留 Central / Observer / GATT Client；关闭 Peripheral / Broadcaster / GATT Server / Mesh。
+# Roles & GATT: keep Central / Observer / GATT Client only; disable Peripheral / Broadcaster / GATT Server / Mesh.
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_GATT_CLIENT=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_GATT_SERVER=n
+CONFIG_BLE_MESH=n
+
+# 禁用扩展/周期广播与 GATT 缓存，每次重连执行有界发现。
+# Disable extended/periodic advertising and GATT caching; perform bounded discovery on reconnect.
+CONFIG_BT_NIMBLE_EXT_ADV=n
+CONFIG_BT_NIMBLE_ENABLE_PERIODIC_ADV=n
+CONFIG_BT_NIMBLE_ENABLE_PERIODIC_SYNC=n
+CONFIG_BT_NIMBLE_GATT_CACHING=n
+
+# 内存与容量：Host 动态分配导向 PSRAM，NVS 持久化密钥，8 KiB Host 栈，单连接 / 4 绑定 / 3 控制器活动。
+# Memory & limits: external PSRAM for NimBLE host allocations, NVS bond persistence, 8 KiB host stack, 1 conn / 4 bonds / 3 controller activities.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_MAX_BONDS=4
+CONFIG_BT_NIMBLE_MAX_CCCDS=2
+CONFIG_BT_CTRL_BLE_MAX_ACT=3
+
+# ATT / 缓冲池收紧：MTU 23，MSYS 6/6，ACL 6，流控 50，去重缓存 10。
+# Tight ATT/buffer budgets: MTU 23, MSYS 6/6, ACL 6, adv flow control 50, scan duplicate cache 10.
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=23
+CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES=4
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=6
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=6
+CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT=6
+CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=50
+CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE=10
+
+# NimBLE 日志保持 WARN 级别以控体积。/ Keep NimBLE logging at WARN to contain flash size.
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y

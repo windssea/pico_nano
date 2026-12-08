@@ -34,12 +34,15 @@ typedef struct {pn_media_t *media;const pn_media_lease_t *lease;const uint8_t *h
 static pn_status_t preview_candidate(void *ctx,const char *path){preview_candidate_t *p=ctx;return preview_read(p->media,p->lease,path,p->header,p->gray,p->alpha);}
 static pn_status_t preview_load(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,const char *source,const pn_wallpaper_transform_t *t,unsigned kind,const pn_book_id_t *id,pn_frame_t *gray,pn_frame_t *alpha){
     pn_status_t valid=pn_media_validate(media,lease);if(valid!=PN_OK)return valid;
-    static char path[PN_WALLPAPER_PATH_MAX+96];uint8_t header[PREVIEW_HEADER];
+    static char path[PN_WALLPAPER_PATH_MAX+96] PN_EXT_BSS_ATTR;uint8_t header[PREVIEW_HEADER];
     if(!preview_path(dir,source,kind,path,sizeof path) || !preview_header(header,source,t,kind,gray,id))return PN_EMPTY;
     preview_candidate_t candidate={media,lease,header,gray,alpha};return pn_cache_file_load(media,lease,path,preview_candidate,&candidate);
 }
 static pn_status_t preview_store(pn_media_t *media,const char *dir,const char *source,const pn_wallpaper_transform_t *t,unsigned kind,const pn_book_id_t *id,const pn_frame_t *gray,const pn_frame_t *alpha){
-    static char path[PN_WALLPAPER_PATH_MAX+96],tmp[sizeof path+4],bak[sizeof path+4];uint8_t header[PREVIEW_HEADER];
+    static char path[PN_WALLPAPER_PATH_MAX+96] PN_EXT_BSS_ATTR;
+    static char tmp[sizeof path+4] PN_EXT_BSS_ATTR;
+    static char bak[sizeof path+4] PN_EXT_BSS_ATTR;
+    uint8_t header[PREVIEW_HEADER];
     if(!preview_path(dir,source,kind,path,sizeof path))return PN_EMPTY;
     pn_media_lease_t lease;pn_status_t status=pn_media_acquire(media,PN_MEDIA_CACHE_WRITE,&lease);if(status!=PN_OK)return status;
     if(!preview_header(header,source,t,kind,gray,id)){(void)pn_media_release(media,&lease);return PN_EMPTY;}
@@ -71,7 +74,7 @@ pn_status_t pn_wallpaper_thumbnail_save(pn_media_t *media,const char *dir,const 
     return preview_store(media,dir,source,NULL,1,NULL,thumb,NULL);
 }
 pn_status_t pn_wallpaper_thumbnail_invalidate(pn_media_t *media,const char *dir,const char *source){
-    static char path[PN_WALLPAPER_PATH_MAX+96];if(!media || !source || !preview_path(dir,source,1,path,sizeof path))return PN_INVALID;
+    static char path[PN_WALLPAPER_PATH_MAX+96] PN_EXT_BSS_ATTR;if(!media || !source || !preview_path(dir,source,1,path,sizeof path))return PN_INVALID;
     pn_media_lease_t lease;pn_status_t s=pn_media_acquire(media,PN_MEDIA_CACHE_WRITE,&lease);if(s!=PN_OK)return s;
     if(remove(path) && errno!=ENOENT)s=PN_IO;
     size_t n=strlen(path);if(n+4<sizeof path){memcpy(path+n,".bak",5);if(remove(path) && errno!=ENOENT)s=PN_IO;}
@@ -81,7 +84,7 @@ static pn_status_t prepare_cached(pn_pool_t *pool,pn_media_t *media,const pn_med
     if((!cache_dir || !*cache_dir) && !expected && !identity)return prepare_file(pool,media,lease,path,transform,budget,gray,alpha);
     if(!pool || !media || !lease || lease->access==PN_MEDIA_USB || !path || !*path || !budget || !full_frame(gray) || (alpha && (!full_frame(alpha) || alpha->pixels==gray->pixels)) || transform.rotation>3 || transform.fit>PN_WALLPAPER_COVER || transform.shift<-PN_WALLPAPER_SHIFT_MAX || transform.shift>PN_WALLPAPER_SHIFT_MAX)return PN_INVALID;
     pn_status_t valid=pn_media_validate(media,lease);if(valid!=PN_OK)return valid;
-    unsigned kind=alpha?3:2;static char cached[PN_WALLPAPER_PATH_MAX+96];struct stat info;pn_book_id_t id;bool known=false;
+    unsigned kind=alpha?3:2;static char cached[PN_WALLPAPER_PATH_MAX+96] PN_EXT_BSS_ATTR;struct stat info;pn_book_id_t id;bool known=false;
     if(expected || identity){pn_status_t s=pn_identity_file_pooled(pool,media,lease,path,UINT64_MAX,&id);if(s!=PN_OK)return s;known=true;if(expected && memcmp(expected->sha256,id.sha256,32))return PN_STALE_JOB;}
     bool found=preview_path(cache_dir,path,kind,cached,sizeof cached);
     if(found && stat(cached,&info)){found=strlen(cached)+4<sizeof cached;if(found){strcat(cached,".bak");found=!stat(cached,&info);}}
