@@ -62,6 +62,7 @@
 #include "style_sdl.h"
 #include "font_sdl.h"
 #include "toc_sdl.h"
+#include "ble_sim.h"
 typedef struct {
     pn_catalog_index_t catalog_index;bool recent_loaded;
     pn_sdl_async_t async; ///< SDL主线程端口 / SDL main-thread port
@@ -208,6 +209,7 @@ typedef struct {
     pn_catalog_item_t last_read;bool last_read_known; ///< 最近成功打开书的快照 / Snapshot of the latest successfully opened book
     pn_double_tap_t wake_taps; ///< 锁屏专用手势状态 / Gesture history scoped to this lock screen
     bool locked; ///< PC锁屏预览，不模拟PMU睡眠 / PC lock preview without pretending to simulate PMU sleep
+    pn_sim_ble_t ble; ///< 虚拟蓝牙翻页器传输与同源状态机 / Virtual BLE page-turner transport and shared core
 } library_t;
 /* 书架选项：模拟器没有电量计，故不显示电量。/ Shelf options: the simulator has no fuel gauge so no battery is shown. */
 /* 模拟器没有电量计：电量取环境变量PN_SIM_BATTERY（0–100，默认85，仅为演示值，不是实测）。
@@ -828,7 +830,8 @@ static pn_status_t open_settings_at(library_t *s,int initial_screen,uint8_t init
         if(s->wallpaper_dir){
             char bdir[PN_WALLPAPER_PATH_MAX];
             if(sibling_image_dir(s->wallpaper_dir,"banners",bdir,sizeof bdir))pn_settings_ui_set_banner_dir(&s->settings,&s->media,bdir);
-        }}
+        }
+        pn_sim_ble_sync_settings(&s->ble,&s->settings,SDL_GetTicks64());}
     return status;
 }
 static pn_status_t open_settings(library_t *s){return open_settings_at(s,0,0);}
@@ -1283,7 +1286,9 @@ static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmark
         bool has_pct=s->epub.impl?(pn_epub_app_percent(&s->epub,&basis,&sec,&cnt)==PN_OK):(pn_reader_app_percent(&s->reader,&basis)==PN_OK);
         pn_toolbar_top_t top={.title=title_buf,.basis=has_pct?(int)basis:-1,.bookmarked=bookmarked,.quick_bookmark=true};
         s->toolbar=true;
-        status=pn_reader_toolbar_present_ex(s->pool,&ui,&frame,toolbar_unavailable(s),notice,&top,present,s);
+        const char *eff_notice=notice;
+        if(!eff_notice || !*eff_notice){const char *bt=pn_bt_toolbar_status(&s->ble.sm);if(bt && *bt)eff_notice=bt;}
+        status=pn_reader_toolbar_present_ex(s->pool,&ui,&frame,toolbar_unavailable(s),eff_notice,&top,present,s);
         if(status!=PN_OK)s->toolbar=false;
     }
     pn_w_font_scope_end(&scope);pn_font_close(&ui);
@@ -1692,6 +1697,7 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(s->minesweeper.active){pn_status_t saved=pn_minesweeper_pause(&s->minesweeper,now);if(saved!=PN_OK){(void)minesweeper_draw(s,false);return saved;}}
     if(s->sokoban.active){pn_status_t saved=pn_sokoban_pause(&s->sokoban,now);if(saved!=PN_OK){(void)sokoban_draw(s,false);return saved;}}
     if(s->sudoku.active){pn_status_t saved=pn_sudoku_pause(&s->sudoku,now);if(saved!=PN_OK){(void)sudoku_draw(s);return saved;}}
+    pn_sim_ble_prepare_sleep(&s->ble,now);
     stats_flush(s);
     bookmark_lock_capture(s);
     pn_status_t status=opening_abort(s);
@@ -1782,6 +1788,7 @@ static int library_worker(void *ctx){
     pn_text_source_t source=pn_font_builtin_source();status=pn_font_open(&s->font,pool,&source,24);if(status!=PN_OK)goto cleanup;
     if(cover_cache){char cache[PN_CATALOG_PATH_MAX];int n=snprintf(cache,sizeof cache,"%s/library",cover_cache);if(n>0 && (size_t)n<sizeof cache)(void)pn_catalog_index_init(&s->catalog_index,pool,&s->media,s->directory,cache);}
     pn_media_init(&s->state_media);status=pn_media_attach(&s->state_media,1);if(status!=PN_OK)goto cleanup;
+    pn_sim_ble_init(&s->ble,&s->state_media,s->state_dir,SDL_GetTicks64());
     s->shelf_prefs=pn_shelf_prefs_default();
     (void)pn_settings_load_shelf(&s->state_media,s->state_dir,&s->shelf_prefs);
     {const char *sl=s->directory?strrchr(s->directory,'/'):NULL;
@@ -1808,6 +1815,9 @@ static int library_worker(void *ctx){
         {static time_t last;const char *fixed=getenv("PN_SIM_CLOCK");time_t t=time(NULL);if(fixed)pn_w_set_clock(fixed);else if(t!=last){last=t;struct tm local;char text[8];if(localtime_r(&t,&local) && strftime(text,sizeof text,"%H:%M",&local))pn_w_set_clock(text);}} // 本机时钟；固定值仅用于可复跑测试 / Host clock; a fixed value is only for reproducible tests
         uint32_t view=s->locked?1:s->entertainment==PN_SHELF_WORKBENCH_VIEW?31:s->xiangqi.active?23:s->nonogram.active?22:s->minesweeper.active?21:s->sokoban.active?20:s->sudoku.active?19:(s->foreground_open.impl || s->index_gate)?18:s->fonts.active?2:s->toc.active?3:s->styles.active?4:s->jumpui.active?5:s->bookmarks.mode!=PN_BUI_CLOSED?6:s->dict_ui.mode!=PN_DUI_CLOSED?27:s->footnote_ui.active?28:s->actions_mode?7:s->stats_open?26:s->excerpts_ui.mode!=PN_EXUI_CLOSED?29:s->settings.impl?8:s->wallpaper.impl?9:s->font_manage.impl?10:s->hub?11:s->index?12:s->search_open?13:s->toolbar?14:reading(s)?15:s->home?16:17;
         stats_poll(s,view==15);
+        pn_sim_ble_set_reading_body(&s->ble,view==15,SDL_GetTicks64());
+        pn_sim_ble_set_settings_visible(&s->ble,!s->locked && s->settings.impl && pn_settings_ui_showing_ble(&s->settings),SDL_GetTicks64());
+        pn_sim_ble_tick(&s->ble,SDL_GetTicks64());
         if(!s->xiangqi.active && !s->nonogram.active && !s->minesweeper.active && !s->sokoban.active && !s->sudoku.active && !(s->foreground_open.impl || s->index_gate) && !reading(s) && !s->home && s->page)view+=(uint32_t)s->page->index*32u;
         pn_list_motion_stats_t moving=s->toc.active?pn_toc_ui_motion_stats(&s->toc):pn_font_manage_motion_stats(&s->font_manage);
         uint64_t paint_now=SDL_GetTicks64();bool paint_work=view==16 && !s->pointer_down && atomic_load(&s->async.mouse)==0 && paint_now>=font_activity && paint_now-font_activity>=1500 && (pn_hot_session_source_pending(&s->hot) || pn_hot_session_layout_pending(&s->hot) || pn_hot_session_paint_pending(&s->hot));
@@ -1836,6 +1846,28 @@ static int library_worker(void *ctx){
             if(action==PN_WB_EXIT){s->entertainment=1;status=game_return_to_entertainment(s);continue;}
             if(action>=0)pn_wb_command(&s->workbench,action,now);
             bench_tick(s,now);continue;
+        }
+        if(got && event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_F12){
+            pn_sim_ble_set_reading_body(&s->ble,view==15,now);
+            pn_sim_ble_set_settings_visible(&s->ble,!s->locked && s->settings.impl && pn_settings_ui_showing_ble(&s->settings),now);
+            (void)pn_sim_ble_run_next_step(&s->ble,now);
+            if(!s->locked && s->settings.impl && s->ble.ui_dirty){
+                pn_sim_ble_sync_settings(&s->ble,&s->settings,now);s->ble.ui_dirty=false;
+                (void)pn_settings_ui_present(&s->settings,present,s);
+            }
+            pn_reader_action_t bt_act=PN_APP_OPEN;
+            if(pn_sim_ble_take_reader_action(&s->ble,&bt_act) && !s->locked && view==15 && reading(s)){
+                if(bt_act==PN_APP_TOOLS)status=toolbar_show(s);
+                else if(bt_act==PN_APP_LOCK)status=lock_preview(s,now);
+                else if(bt_act==PN_APP_BOOKMARK){uint64_t bid=0;pn_status_t bs=s->epub.impl?pn_epub_app_bookmark_add(&s->epub,"书签",&bid):pn_reader_app_bookmark_add(&s->reader,"书签",&bid);status=bs==PN_OK?PN_OK:toolbar_show_ex(s,"书签保存失败",false);}
+                else if(bt_act==PN_APP_REFRESH){pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);status=active_step(s,PN_APP_OPEN,now,present,s);}
+                else if(bt_act==PN_APP_NEXT || bt_act==PN_APP_PREVIOUS){
+                    status=active_step(s,bt_act,now,present,s);
+                    printf("library_turn pointer=0 ble=1 status=%d\n",(int)status);
+                    if(status==PN_OK && s->reader.impl){pn_txt_progress_t position;if(pn_reader_app_progress(&s->reader,&position)==PN_OK)printf("library_confirmed offset=%llu\n",(unsigned long long)position.source_offset);}
+                }
+            }
+            continue;
         }
         if(got)stats_pause(s);
         if(s->folder_picker && got && event.type==SDL_KEYDOWN && !event.key.repeat){
@@ -2064,6 +2096,8 @@ static int library_worker(void *ctx){
                 else if(s->settings.impl)status=pn_settings_ui_present(&s->settings,present,s);
                 else if(s->hub)status=open_hub(s);
                 else status=draw(s);
+                {bool in_body=reading(s) && !s->toolbar && !s->toc.active && !s->styles.active && !s->fonts.active && !s->jumpui.active && s->bookmarks.mode==PN_BUI_CLOSED && s->dict_ui.mode==PN_DUI_CLOSED && !s->footnote_ui.active && !s->lp_menu.active;
+                 pn_sim_ble_resume_from_sleep(&s->ble,in_body,now);}
                 printf("lock_preview wake status=%d source=%s\n",(int)status,middle_hold?"middle-hold":double_tap?"double-tap":"key");}
             continue;
         }
@@ -2683,6 +2717,7 @@ static int library_worker(void *ctx){
                 // PC没有无线：连接测试回报不能测试，用户可选择仍然保存。/ The PC has no radio: report the test as unsupported so the user may save anyway.
                 if(s->settings.request==PN_SETUI_WIFI_SCAN){s->settings.request=0;status=pn_settings_ui_scan_result(&s->settings,PN_UNSUPPORTED,NULL,present,s);}
                 if(s->settings.request==PN_SETUI_WIFI_TEST || s->settings.request==PN_SETUI_WIFI_TEST_CANCEL){int test=s->settings.request;s->settings.request=0;status=pn_settings_ui_wifi_result(&s->settings,test==PN_SETUI_WIFI_TEST?PN_UNSUPPORTED:PN_CANCELLED,present,s);printf("settings wifi_test status=%d\n",(int)status);}
+                if(pn_sim_ble_handle_settings_req(&s->ble,&s->settings,s->settings.request,now)){s->settings.request=0;status=pn_settings_ui_present(&s->settings,present,s);}
                 int request=s->settings.request;
                 if(request || !s->settings.active){pn_settings_ui_close(&s->settings);
                     bool fonts=request==PN_SETUI_FONTS || request==PN_SETUI_GSTYLE_FONTS;

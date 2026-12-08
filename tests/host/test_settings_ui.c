@@ -47,6 +47,7 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
         int cmd=expected[i];
         bool is_top_tab=(cmd>=PN_SETUI_KEYS_TAB && cmd<PN_SETUI_KEYS_TAB+4)
             || (cmd>=PN_SETUI_ABOUT_TAB && cmd<PN_SETUI_ABOUT_TAB+2)
+            || (cmd>=PN_SETUI_NET_TAB && cmd<PN_SETUI_NET_TAB+2)
             || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB
             || (pn_settings_ui_screen(ui)==4 && cmd==PN_SETUI_FONTS)
             || (pn_settings_ui_screen(ui)==5 && cmd==PN_SETUI_WALLPAPER);
@@ -62,8 +63,139 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
 static bool release(pn_reader_input_t *i,pn_reader_action_t *a){assert(!pn_reader_input_feed(i,0,0,0,true,a));return pn_reader_input_feed(i,0,0,0,true,a);}
 static bool tap(pn_reader_input_t *i,int x,int y,pn_reader_action_t *a){assert(!pn_reader_input_feed(i,1,x,y,true,a));return release(i,a);}
 static bool swipe(pn_reader_input_t *i,int x0,int y0,int x1,int y1,pn_reader_action_t *a){assert(!pn_reader_input_feed(i,1,x0,y0,true,a));assert(!pn_reader_input_feed(i,1,x1,y1,true,a));return release(i,a);}
+static void ble_ui_regression_and_shots(pn_pool_t *pool,pn_media_t *media,const char *root,const char *shot_dir){
+    pn_settings_ui_t ui={0};
+    char shot_path[512];
+    const char *saved_capture=capture;
+    #define CAPTURE_SHOT(fname) do{ if(shot_dir){ snprintf(shot_path,sizeof shot_path,"%s/%s",shot_dir,(fname)); capture=shot_path; assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK); capture=NULL; } }while(0)
+
+    pn_bt_view_model_t vm={0};
+    vm.available=true;vm.active_slot=0xFFu;vm.recent_slot=0xFFu;vm.learn.peer_slot=0xFFu;
+    vm.peers[0]=(pn_bt_peer_t){.state=PN_BT_PEER_ACTIVE,.addr={1u,{0x11,0x22,0x33,0x44,0x3A,0x7F}},.slot_gen=1u,.model=PN_BT_MODEL_FREE2,.flags=PN_BT_PEER_FLAG_HID,.name="Free 2"};
+    vm.peers[1]=(pn_bt_peer_t){.state=PN_BT_PEER_ACTIVE,.addr={1u,{0x11,0x22,0x33,0x44,0x8B,0x12}},.slot_gen=2u,.model=PN_BT_MODEL_FREE2,.flags=PN_BT_PEER_FLAG_HID,.name="Free 2"};
+    vm.has_learned_map[0]=true;
+    vm.scan_count=3u;
+    vm.scan[0]=(pn_bt_scan_item_t){.addr={1u,{0x11,0x22,0x33,0x44,0x3A,0x7F}},.rssi=-48,.has_hid=true,.connectable=true,.paired=true,.model=PN_BT_MODEL_FREE2,.name="Free 2"};
+    vm.scan[1]=(pn_bt_scan_item_t){.addr={1u,{0x22,0x33,0x44,0x55,0x91,0x04}},.rssi=-61,.has_hid=true,.connectable=true,.paired=false,.model=PN_BT_MODEL_HBTR002_X,.name="HBTR002-X"};
+    vm.scan[2]=(pn_bt_scan_item_t){.addr={1u,{0x66,0x77,0x88,0x99,0x01,0x02}},.rssi=-74,.has_hid=false,.connectable=true,.paired=false,.model=PN_BT_MODEL_NONE,.name="Desk Lamp"};
+    vm.scan_remain_sec=12u;
+
+    /* 分别在 100%（ui_size=0）和 112%（ui_size=2）验证全部网络与蓝牙页面热区与无碰撞。/ Verify hitboxes at 100% and 112%. */
+    const uint8_t sizes[2]={0u,2u};
+    for(unsigned si=0;si<2u;si++){
+        pn_home_prefs_t hp=pn_home_prefs_default();
+        hp.ui_size=sizes[si];
+        assert(pn_home_prefs_save_dir(media,root,&hp)==PN_OK);
+        assert(pn_settings_ui_open(&ui,pool,media,root,present,NULL)==PN_OK);
+        assert(pn_settings_ui_set_lan(&ui,"Home-5G",present,NULL)==PN_OK);
+        vm.wanted=false;vm.state=PN_BT_OFF;vm.block_reason=PN_BT_BLOCK_NONE;vm.rf_owner=PN_BT_RF_NONE;vm.active_slot=0xFFu;vm.pair_kind=PN_BT_PAIR_NONE;
+        pn_settings_ui_set_ble(&ui,&vm);
+        if(si==0u)CAPTURE_SHOT("01_settings_root.pgm");
+
+        /* 进入网络与蓝牙左页签（WiFi 网络）。/ Enter Network & Bluetooth left tab (WiFi). */
+        assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI,present,NULL)==PN_OK && pn_settings_ui_tab(&ui)==0 && !pn_settings_ui_showing_ble(&ui));
+        {
+            static const int wifi_empty_cmds[]={PN_SETUI_BACK,PN_SETUI_NET_TAB,PN_SETUI_NET_TAB+1,PN_SETUI_WIFI_SCAN,PN_SETUI_WIFI_EDIT};
+            scan_settings_hitboxes(&ui,wifi_empty_cmds,sizeof wifi_empty_cmds/sizeof wifi_empty_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("02_net_wifi_tab.pgm");
+
+        /* 切到右页签（蓝牙翻页器）— 关闭态。/ Switch to right tab (BLE) — Off state. */
+        assert(pn_settings_ui_event(&ui,PN_SETUI_NET_TAB+1,present,NULL)==PN_OK && pn_settings_ui_tab(&ui)==1 && pn_settings_ui_showing_ble(&ui));
+        {
+            static const int ble_off_cmds[]={PN_SETUI_BACK,PN_SETUI_NET_TAB,PN_SETUI_NET_TAB+1,PN_SETUI_BLE_TOGGLE,PN_SETUI_BLE_PEER,PN_SETUI_BLE_PEER+1,PN_SETUI_BLE_FORGET};
+            scan_settings_hitboxes(&ui,ble_off_cmds,sizeof ble_off_cmds/sizeof ble_off_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("03_ble_tab_off.pgm");
+
+        /* 已连接态。/ Connected state. */
+        vm.wanted=true;vm.state=PN_BT_READY;vm.block_reason=PN_BT_BLOCK_NONE;vm.rf_owner=PN_BT_RF_BLE;vm.active_slot=0u;
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
+        {
+            static const int ble_conn_cmds[]={PN_SETUI_BACK,PN_SETUI_NET_TAB,PN_SETUI_NET_TAB+1,PN_SETUI_BLE_TOGGLE,PN_SETUI_BLE_PEER,PN_SETUI_BLE_PEER+1,PN_SETUI_BLE_CONNECT,PN_SETUI_BLE_LEARN,PN_SETUI_BLE_FORGET,PN_SETUI_BLE_SCAN};
+            scan_settings_hitboxes(&ui,ble_conn_cmds,sizeof ble_conn_cmds/sizeof ble_conn_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("04_ble_tab_connected.pgm");
+        if(si==1u)CAPTURE_SHOT("09_ble_tab_112pct.pgm");
+
+        /* 忘记确认弹窗。/ Forget confirmation modal. */
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BLE_FORGET,present,NULL)==PN_OK);
+        {
+            static const int forget_cmds[]={PN_SETUI_BLE_FORGET_CANCEL,PN_SETUI_BLE_FORGET_OK};
+            scan_settings_hitboxes(&ui,forget_cmds,sizeof forget_cmds/sizeof forget_cmds[0]);
+        }
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BLE_FORGET_CANCEL,present,NULL)==PN_OK);
+
+        /* WiFi 占用暂停态。/ WiFi-paused state. */
+        vm.state=PN_BT_SUSPENDED;vm.block_reason=PN_BT_BLOCK_WIFI;vm.rf_owner=PN_BT_RF_WIFI;vm.active_slot=0xFFu;
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
+        {
+            static const int ble_wifi_cmds[]={PN_SETUI_BACK,PN_SETUI_NET_TAB,PN_SETUI_NET_TAB+1,PN_SETUI_BLE_TOGGLE,PN_SETUI_BLE_PEER,PN_SETUI_BLE_PEER+1,PN_SETUI_BLE_FORGET};
+            scan_settings_hitboxes(&ui,ble_wifi_cmds,sizeof ble_wifi_cmds/sizeof ble_wifi_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("05_ble_tab_wifi_paused.pgm");
+
+        /* 扫描模式 + Just Works & DISPLAY 配对弹窗。/ Scan mode + Just Works & DISPLAY pairing modals. */
+        vm.state=PN_BT_SCANNING;vm.block_reason=PN_BT_BLOCK_NONE;vm.rf_owner=PN_BT_RF_BLE;
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BLE_SCAN,present,NULL)==PN_OK && ui.request==PN_SETUI_BLE_SCAN);ui.request=0;
+        {
+            static const int scan_cmds[]={PN_SETUI_BACK,PN_SETUI_BLE_SCAN_FILTER,PN_SETUI_BLE_SCAN_FILTER+1,PN_SETUI_BLE_SCAN_PICK,PN_SETUI_BLE_SCAN_PICK+1,PN_SETUI_BLE_SCAN_STOP};
+            scan_settings_hitboxes(&ui,scan_cmds,sizeof scan_cmds/sizeof scan_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("06_ble_scan.pgm");
+
+        vm.pair_kind=PN_BT_PAIR_JUST_WORKS;vm.pair_addr=vm.scan[1].addr;snprintf(vm.pair_name,sizeof vm.pair_name,"HBTR002-X");vm.pair_remain_sec=24u;
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
+        {
+            static const int jw_cmds[]={PN_SETUI_BLE_PAIR_REJECT,PN_SETUI_BLE_PAIR_ACCEPT};
+            scan_settings_hitboxes(&ui,jw_cmds,sizeof jw_cmds/sizeof jw_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("07_ble_jw_modal.pgm");
+
+        vm.pair_kind=PN_BT_PAIR_DISPLAY;snprintf(vm.pair_passkey,sizeof vm.pair_passkey,"004819");
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
+        {
+            static const int disp_cmds[]={PN_SETUI_BLE_PAIR_REJECT};
+            scan_settings_hitboxes(&ui,disp_cmds,sizeof disp_cmds/sizeof disp_cmds[0]);
+        }
+        vm.pair_kind=PN_BT_PAIR_NONE;
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);ui.request=0;
+
+        /* 16 B 按键学习模式（步骤 4/5 可选键 + 试按核对）。/ 16 B key learning wizard. */
+        vm.state=PN_BT_READY;vm.active_slot=0u;
+        vm.learn.phase=PN_BT_LEARN_WAIT_PRESS;vm.learn.step_index=3u;vm.learn.peer_slot=0u;
+        vm.learn.optional_choice=PN_BT_ACT_TOOLS;
+        vm.learn.has_last_frame=true;vm.learn.last_report_id=1u;vm.learn.last_frame_len=3u;
+        vm.learn.last_frame[0]=0x00u;vm.learn.last_frame[1]=0x40u;vm.learn.last_frame[2]=0x00u;
+        vm.learn.draft.count=2u;
+        vm.learn.draft.entries[0]=(pn_bt_learn_entry_t){.action=PN_BT_ACT_PREVIOUS,.report_id=1u,.frame_len=3u,.frame={0x00,0x80,0x00}};
+        vm.learn.draft.entries[1]=(pn_bt_learn_entry_t){.action=PN_BT_ACT_NEXT,.report_id=1u,.frame_len=3u,.frame={0x00,0x40,0x00}};
+        snprintf(vm.learn.notice,sizeof vm.learn.notice,"已录上一页与下一页，可选绑扩展键或点跳过。");
+        pn_settings_ui_set_ble(&ui,&vm);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BLE_LEARN,present,NULL)==PN_OK && ui.request==PN_SETUI_BLE_LEARN);ui.request=0;
+        {
+            static const int learn_cmds[]={PN_SETUI_BACK,PN_SETUI_BLE_LEARN_OPT,PN_SETUI_BLE_LEARN_OPT+1,PN_SETUI_BLE_LEARN_OPT+2,PN_SETUI_BLE_LEARN_OPT+3,PN_SETUI_BLE_LEARN_RETRY,PN_SETUI_BLE_LEARN_NEXT,PN_SETUI_BLE_LEARN_DEFAULT};
+            scan_settings_hitboxes(&ui,learn_cmds,sizeof learn_cmds/sizeof learn_cmds[0]);
+        }
+        if(si==0u)CAPTURE_SHOT("08_ble_learn_wizard.pgm");
+        pn_settings_ui_close(&ui);
+    }
+    /* 恢复默认 100% 字号。/ Restore 100% UI size. */
+    pn_home_prefs_t hp=pn_home_prefs_default();
+    assert(pn_home_prefs_save_dir(media,root,&hp)==PN_OK);
+    capture=saved_capture;
+    #undef CAPTURE_SHOT
+}
 int main(int argc,char **argv){
-    capture=argc>1?argv[1]:NULL;
+    const char *ble_shot_dir=NULL;
+    if(argc>=3 && strcmp(argv[1],"--ble-shots")==0)ble_shot_dir=argv[2];
+    else capture=argc>1?argv[1]:NULL;
     /* 识别器阈值与偏好。/ Recognizer thresholds and preferences. */
     pn_reader_input_t in={0};pn_reader_action_t a;
     assert(tap(&in,171,500,&a) && a==PN_APP_PREVIOUS && tap(&in,513,500,&a) && a==PN_APP_NEXT && tap(&in,341,500,&a) && a==PN_APP_PREVIOUS && tap(&in,342,500,&a) && a==PN_APP_NEXT);
@@ -548,5 +680,7 @@ int main(int argc,char **argv){
     /* 打开时逐分配失败回收。/ Every allocation failure during open recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,2u*1024u*1024u,NULL,NULL,NULL));assert(pn_settings_ui_open(&ui,&probe,&media,root,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_settings_ui_close(&ui);
     for(size_t fail=1;fail<=attempts;fail++){assert(!pn_pool_init(&probe,2u*1024u*1024u,NULL,NULL,NULL));probe.fail_at=fail;pn_status_t s=pn_settings_ui_open(&ui,&probe,&media,root,present,NULL);if(s==PN_OK)pn_settings_ui_close(&ui);else assert(!ui.impl);assert(!probe.used && !probe.live);}
-    puts("settings: thresholds, left hand, swipe/tap switches, record, toggles, not-all-off, busy, requests, no storage, fault-injected open passed");return 0;
+    /* 蓝牙翻页器设置 V2（网络与蓝牙双页签、扫描/配对弹窗、16B学习向导，100% 与 112% 双字号热区扫描）。/ BLE Settings V2 at 100% and 112%. */
+    ble_ui_regression_and_shots(&pool,&media,root,ble_shot_dir);
+    puts("settings: thresholds, left hand, swipe/tap switches, record, toggles, not-all-off, busy, requests, no storage, fault-injected open, BLE V2 passed");return 0;
 }

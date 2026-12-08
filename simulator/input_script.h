@@ -125,6 +125,7 @@ static inline void script_queue(sim_script_t *script){
         else if(!strcmp(part,"style-preview"))event.key.keysym.sym=SDLK_p;
         else if(!strcmp(part,"style-cancel"))event.key.keysym.sym=SDLK_ESCAPE;
         else if(!strcmp(part,"style-apply"))event.key.keysym.sym=SDLK_RETURN;
+        else if(!strcmp(part,"ble-step"))event.key.keysym.sym=SDLK_F12;
         else continue;
         script_expect(script,&event);script->pending=SDL_PushEvent(&event)==1;return;
     }

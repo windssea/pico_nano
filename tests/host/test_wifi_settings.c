@@ -79,7 +79,7 @@ int main(int argc,char **argv){
     capture_name="settings-main";assert(pn_settings_ui_present(&ui,present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&ui,100,860)==PN_SETUI_WIFI && press(&ui,PN_SETUI_WIFI)==PN_OK && pn_settings_ui_screen(&ui)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_WIFI_FORGET,present,NULL)==PN_EMPTY); // 未保存时没有忘记按钮 / No forget button before saving
-    assert(pn_settings_ui_hit(&ui,130,565)==PN_SETUI_WIFI_SCAN && press(&ui,PN_SETUI_WIFI_SCAN)==PN_OK);
+    assert(pn_settings_ui_hit(&ui,130,610)==PN_SETUI_WIFI_SCAN && press(&ui,PN_SETUI_WIFI_SCAN)==PN_OK);
     assert(ui.request==PN_SETUI_WIFI_SCAN);
     ui.request=0;
     pn_network_scan_t nearby={.count=1,.names={"中文网络"}};

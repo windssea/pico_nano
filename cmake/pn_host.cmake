@@ -170,6 +170,9 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_storage/pn_home_prefs.c
     ${PN_ROOT}/components/pn_storage/pn_scan_dirs.c
     ${PN_ROOT}/components/pn_storage/pn_network_store.c
+    ${PN_ROOT}/components/pn_storage/pn_ble_prefs.c
+    ${PN_ROOT}/components/pn_ble_turner/pn_ble_turner.c
+    ${PN_ROOT}/components/pn_ble_turner/pn_ble_decode.c
     ${PN_ROOT}/components/pn_storage/pn_input_prefs.c
     ${PN_ROOT}/components/pn_storage/pn_shelf_prefs.c
     ${PN_ROOT}/components/pn_storage/pn_identity.c
@@ -201,7 +204,8 @@ target_include_directories(pn_core PUBLIC
     ${PN_ROOT}/components/pn_reader/include
     ${PN_ROOT}/components/pn_library/include
     ${PN_ROOT}/components/pn_widgets/include
-    ${PN_ROOT}/components/pn_personalization/include)
+    ${PN_ROOT}/components/pn_personalization/include
+    ${PN_ROOT}/components/pn_ble_turner/include)
 target_include_directories(pn_core PUBLIC ${PN_ROOT}/components/pn_format/include)
 target_include_directories(pn_core PUBLIC ${PN_ROOT}/components/pn_update/include)
 target_include_directories(pn_core PUBLIC ${PN_ROOT}/components/pn_image/include)

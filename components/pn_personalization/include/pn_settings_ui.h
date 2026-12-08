@@ -10,6 +10,7 @@
 #include "pn_font.h"
 #include "pn_input_prefs.h"
 #include "pn_network_store.h"
+#include "pn_ble_turner.h"
 #include "pn_shelf_prefs.h"
 #include "pn_home_prefs.h"
 #include "pn_style.h"
@@ -156,6 +157,38 @@
 #define PN_SETUI_SBAR_BSLOT 461 ///< 461..465 点击双栏模式底栏的5个插槽 / 461..465 tap one of 5 bottom-bar slots in dual mode
 #define PN_SETUI_GSTYLE_MSTEP 466 ///< 466..468 全局边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 466..468 global margin step multiplier (x1/x5/x10)
 #define PN_SETUI_CHAR 128 ///< 加可打印ASCII（32–126）输入一个字符 / Plus printable ASCII (32–126) types one character
+#define PN_SETUI_NET_TAB 1000 ///< 1000..1001 切换「网络与蓝牙」双页签（0 WiFi 网络 / 1 蓝牙翻页器）/ Switch Network & Bluetooth 2 tabs (0 WiFi / 1 BLE)
+#define PN_SETUI_BLE_TOGGLE 1002 ///< 切换「启用蓝牙翻页器」总开关 / Toggle master BLE page-turner switch
+#define PN_SETUI_BLE_PEER 1004 ///< 1004..1007 选中已配对设备槽 0..3 / Select paired peer slot 0..3
+#define PN_SETUI_BLE_CONNECT 1008 ///< 连接或断开当前选中的已配对设备 / Connect or disconnect selected paired peer
+#define PN_SETUI_BLE_LEARN 1009 ///< 进入当前 READY 设备的 16 B 按键学习向导 / Open 16 B key learning for selected READY peer
+#define PN_SETUI_BLE_FORGET 1010 ///< 打开忘记设备二次确认弹窗 / Open forget confirmation modal
+#define PN_SETUI_BLE_FORGET_OK 1011 ///< 确认忘记选中设备 / Confirm forgetting selected peer
+#define PN_SETUI_BLE_FORGET_CANCEL 1012 ///< 取消忘记弹窗 / Dismiss forget modal
+#define PN_SETUI_BLE_SCAN 1013 ///< 进入或重启 15 秒扫描附近翻页器 / Enter or restart 15 s nearby scan
+#define PN_SETUI_BLE_SCAN_STOP 1014 ///< 停止进行中的扫描 / Stop active scan
+#define PN_SETUI_BLE_SCAN_FILTER 1015 ///< 1015 翻页器优先 / 1016 所有设备 / Scan filter (0 turner-first / 1 all)
+#define PN_SETUI_BLE_SCAN_PICK 1018 ///< 1018..1023 点选当前页扫描结果 0..5 / Pick visible scan row 0..5
+#define PN_SETUI_BLE_SCAN_PREV 1024 ///< 扫描列表上一组 / Previous scan page
+#define PN_SETUI_BLE_SCAN_NEXT 1025 ///< 扫描列表下一组 / Next scan page
+#define PN_SETUI_BLE_PAIR_ACCEPT 1026 ///< 确认 Just Works 配对弹窗 / Accept Just Works pairing prompt
+#define PN_SETUI_BLE_PAIR_REJECT 1027 ///< 拒绝或取消当前配对弹窗 / Reject or cancel active pairing prompt
+#define PN_SETUI_BLE_LEARN_RETRY 1028 ///< 按键学习：重新录入当前步骤 / Key learning: retry current step
+#define PN_SETUI_BLE_LEARN_NEXT 1029 ///< 按键学习：继续 / 跳过 / 保存 / Key learning: continue / skip / save
+#define PN_SETUI_BLE_LEARN_OPT 1030 ///< 1030..1033 可选扩展动作（菜单/全刷/书签/锁屏）/ Optional learning action (tools/refresh/bookmark/lock)
+#define PN_SETUI_BLE_LEARN_DEFAULT 1034 ///< 打开「恢复本设备默认解码」确认弹窗 / Open restore-default confirmation
+#define PN_SETUI_BLE_LEARN_DEFAULT_OK 1035 ///< 确认恢复默认解码 / Confirm restoring default decoding
+#define PN_SETUI_BLE_LEARN_DEFAULT_CANCEL 1036 ///< 取消恢复默认或放弃草稿弹窗 / Cancel restore-default or discard modal
+#define PN_SETUI_BLE_LEARN_DISCARD_OK 1037 ///< 确认放弃未保存的学习草稿并返回 / Confirm discarding unsaved learning draft
+
+/// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
+typedef struct {
+    uint8_t peer_slot;             ///< 目标已配对槽（0..3，0xFF 无）/ Target paired slot (0..3, 0xFF none)
+    pn_bt_addr_t addr;             ///< 扫描点选设备的稳定地址 / Stable address of picked scan item
+    char name[PN_BT_NAME_MAX];     ///< 扫描点选设备名称 / Name of picked scan item
+    bool has_hid;                  ///< 扫描项是否广播 HID / Whether picked scan item advertises HID
+    pn_bt_action_t opt_action;     ///< 学习可选动作 / Selected optional learning action
+} pn_settings_ble_req_t;
 typedef struct {
     char message[160]; ///< 端口提供的真实阶段/错误 / Actual phase/error supplied by the port
     char version[32]; ///< 已签名校验的候选版本 / Signature-verified candidate version
@@ -244,6 +277,12 @@ void pn_settings_ui_set_about(pn_settings_ui_t *ui,const pn_settings_about_t *ab
 void pn_settings_ui_set_time(pn_settings_ui_t *,const pn_settings_time_t *);
 /// 只复制升级快照；不联网、不写Flash或触发重启。 / Copy an update snapshot without networking, flash writes or restarting.
 void pn_settings_ui_set_update(pn_settings_ui_t *,const pn_settings_update_t *);
+/// 注入冻结的蓝牙视图快照；只读存储到 UI 状态，不访问射频、NVS 或 LittleFS。/ Supply a frozen BLE view model for paint-only rendering without radio or storage side effects.
+void pn_settings_ui_set_ble(pn_settings_ui_t *ui,const pn_bt_view_model_t *ble);
+/// 读取最近一次蓝牙 UI 请求附带的槽位/目标地址参数。/ Read the peer slot or scan target attached to the latest BLE UI request.
+bool pn_settings_ui_ble_request(const pn_settings_ui_t *ui,pn_settings_ble_req_t *out);
+/// 当前是否正在显示蓝牙翻页器主页签、扫描模式或学习模式。/ Whether the BLE tab, scan mode, or learning mode is currently shown.
+bool pn_settings_ui_showing_ble(const pn_settings_ui_t *ui);
 /// 测试中复制候选凭据；调用方用后pn_network_wipe。非测试中返回EMPTY。/ Copy the candidate credentials while testing; callers wipe them after use. EMPTY when not testing.
 pn_status_t pn_settings_ui_wifi_candidate(const pn_settings_ui_t *,pn_network_credentials_t *);
 /// 交回连接测试结果：OK则保存并回网络页；EMPTY找不到网络、INVALID认证失败、IO超时、BUSY无线占用、UNSUPPORTED不能测试、CANCELLED已取消，均保留输入，除取消外可选择仍然保存。

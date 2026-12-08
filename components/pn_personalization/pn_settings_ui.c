@@ -30,7 +30,7 @@
 #include <time.h>
 #define W 684
 #define H 1216
-enum {SCREEN_MAIN=0,SCREEN_KEYS,SCREEN_REFRESH,SCREEN_ABOUT,SCREEN_APPEARANCE,SCREEN_LOCK,SCREEN_WIFI,SCREEN_WIFI_EDIT,SCREEN_WIFI_SCAN,SCREEN_GLOBAL_STYLE,SCREEN_GLOBAL_MARGINS,SCREEN_GLOBAL_BG,SCREEN_GLOBAL_CHAPTER,SCREEN_GLOBAL_GUIDE,SCREEN_GLOBAL_PREVIEW,SCREEN_GLOBAL_QUOTE,SCREEN_HOME_MOTTO,SCREEN_HOME_MOTTO_EDIT,SCREEN_HOME_MOTTO_EXCERPTS,SCREEN_HOME_BANNER,SCREEN_STATUS_BAR};
+enum {SCREEN_MAIN=0,SCREEN_KEYS,SCREEN_REFRESH,SCREEN_ABOUT,SCREEN_APPEARANCE,SCREEN_LOCK,SCREEN_WIFI,SCREEN_WIFI_EDIT,SCREEN_WIFI_SCAN,SCREEN_GLOBAL_STYLE,SCREEN_GLOBAL_MARGINS,SCREEN_GLOBAL_BG,SCREEN_GLOBAL_CHAPTER,SCREEN_GLOBAL_GUIDE,SCREEN_GLOBAL_PREVIEW,SCREEN_GLOBAL_QUOTE,SCREEN_HOME_MOTTO,SCREEN_HOME_MOTTO_EDIT,SCREEN_HOME_MOTTO_EXCERPTS,SCREEN_HOME_BANNER,SCREEN_STATUS_BAR,SCREEN_BLE_SCAN,SCREEN_BLE_LEARN};
 typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];pn_font_t font;uint8_t *pixels;pn_frame_t canvas;char message[96];char lan[40];int screen;pn_settings_about_t about;pn_settings_time_t time;
     pn_settings_update_t update; ///< 控制层升级快照 / Controller update snapshot
     pn_font_t *return_font; ///< 单owner移交的空槽，close归还或正常释放 / Empty slot transferred by the single owner, returned on close or normally released
@@ -84,6 +84,15 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     size_t motto_excerpt_count; ///< 摘录候选条数 / Number of loaded excerpt candidates
     unsigned motto_excerpt_page; ///< 摘录文案列表当前页 / Current page of excerpt motto picker
     pn_settings_frame_cache_t frame_cache; ///< 可选主屏整页帧缓存适配器 / Optional Settings-root frame cache adapter
+    uint8_t net_tab; ///< 「网络与蓝牙」当前页签（0 WiFi 网络，1 蓝牙翻页器）/ Active tab in Network & Bluetooth (0 WiFi, 1 BLE)
+    pn_bt_view_model_t ble; ///< 冻结的蓝牙翻页器视图快照（只读绘制）/ Frozen BLE page-turner view model (paint-only)
+    uint8_t ble_selected_slot; ///< 蓝牙已配对列表当前选中槽位（0..3 或 0xFF）/ Selected paired BLE slot (0..3 or 0xFF)
+    uint8_t ble_scan_filter; ///< 扫描过滤（0 翻页器优先，1 所有设备）/ Scan filter (0 turners first, 1 all devices)
+    uint8_t ble_scan_page; ///< 扫描结果分页索引 / Scan result page index
+    bool ble_forget_modal; ///< 忘记已配对设备二次确认弹窗 / Confirm modal for forgetting paired BLE peer
+    bool ble_default_modal; ///< 恢复默认解码二次确认弹窗 / Confirm modal for restoring default BLE decoding
+    bool ble_discard_modal; ///< 放弃未保存学习草稿确认弹窗 / Confirm modal for discarding unsaved BLE learning draft
+    pn_settings_ble_req_t ble_req; ///< 最近一次蓝牙控制请求附带参数 / Payload attached to the latest BLE control request
 } su_t;
 static const uint8_t bits[]={PN_INPUT_LEFT_HAND,PN_INPUT_NO_SWIPE,PN_INPUT_NO_EDGE_TAP,PN_INPUT_NO_KEYS};
 /* 刷新策略：标志位4–5，0均衡、1清晰、2省电。/ Refresh policy in flag bits 4–5: 0 balanced, 1 crisp, 2 saver. */
@@ -167,16 +176,19 @@ static void short_version_token(const char *src,char *out,size_t cap){
     }
     out[n]=0;
 }
-#define WIFI_CARD_Y 188
-#define WIFI_ADD_Y 524
-#define WIFI_EDIT_Y 616
-#define WIFI_FORGET_Y 708
+#define WIFI_CARD_Y 252
+#define WIFI_ADD_Y 576
+#define WIFI_EDIT_Y 668
+#define WIFI_FORGET_Y 760
 #define WIFI_BTN_H 76
 #define FIELD_Y 152
 #define FIELD_H 96
 #define EDIT_BTN_Y 588
 #define FORCE_Y 500
 #define KB_Y (H-PN_KB_HEIGHT-24)
+static pn_status_t show(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
+static void ble_root_subtitle(const su_t *u,char *out,size_t cap);
+static pn_status_t draw_ble_tab(su_t *u);
 static pn_status_t note(su_t *u,const char *text,int baseline){
     int original=u->font.pixels;pn_status_t s=pn_font_size(&u->font,24);
     if(s==PN_OK)s=pn_w_text_lines_ex(&u->font,&u->canvas,text,PN_UI_MARGIN+8,baseline,604,3,34,PN_UI_MUTED,false);
@@ -265,12 +277,12 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
         ui->gestures.root_ripple?"波纹切页":"切换动效");
     if(s==PN_OK)s=draw_main_row(font,f,"屏幕刷新",ref_sub,PN_ICON_REFRESH,LOOK_CARD_Y+2*MAIN_ROW_H,true);
 
-    /* 分组 3：设备与系统（WiFi 网络 / 时间、更新与关于）。/ Group 3: Device & System. */
+    /* 分组 3：设备与系统（网络与蓝牙 / 时间、更新与关于）。/ Group 3: Device & System. */
     if(s==PN_OK)s=pn_w_group(font,f,"设备与系统",SYS_GROUP_Y);
     draw_main_card(f,SYS_CARD_Y,2);
-    char wifi[64];
-    if(*u->lan)snprintf(wifi,sizeof wifi,"已保存：%s",u->lan);else snprintf(wifi,sizeof wifi,"未设置 · 用于传书、对时与更新");
-    if(s==PN_OK)s=draw_main_row(font,f,"WiFi 网络",wifi,PN_ICON_WIFI,SYS_CARD_Y,false);
+    char wifi[88];
+    ble_root_subtitle(u,wifi,sizeof wifi);
+    if(s==PN_OK)s=draw_main_row(font,f,"网络与蓝牙",wifi,PN_ICON_WIFI,SYS_CARD_Y,false);
     char ver[24],about_sub[88];
     short_version_token(u->about.version,ver,sizeof ver);
     if(*ver)snprintf(about_sub,sizeof about_sub,"%s · 联网校时 · 系统更新 · 存储",ver);
@@ -464,8 +476,11 @@ static pn_status_t draw_about(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 static pn_status_t draw_wifi(su_t *u){
+    if(u->net_tab==1u)return draw_ble_tab(u);
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
-    pn_status_t s=pn_w_header(font,f,"< 设置","WiFi 网络",NULL);
+    static const char *const net_tabs[2]={"WiFi 网络","蓝牙翻页器"};
+    pn_status_t s=pn_w_header(font,f,"< 设置","网络与蓝牙",NULL);
+    if(s==PN_OK)s=pn_w_tabs(font,f,net_tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
     if(s==PN_OK)s=pn_w_group(font,f,"已保存的网络",WIFI_CARD_Y-14);
     unsigned rows=u->networks.count;
     pn_w_card(f,WIFI_CARD_Y,rows?(int)rows:1);
@@ -488,7 +503,7 @@ static pn_status_t draw_wifi(su_t *u){
     if(s==PN_OK)s=pn_w_button(font,f,"手动输入",350,WIFI_ADD_Y,302,WIFI_BTN_H,rows==PN_NETWORK_MAX?PN_W_DISABLED:0);
     if(s==PN_OK && rows)s=pn_w_button(font,f,"编辑当前网络",PN_UI_MARGIN,WIFI_EDIT_Y,620,WIFI_BTN_H,0u);
     if(s==PN_OK && rows)s=pn_w_button(font,f,u->forget_armed?"再点一次确认忘记":"忘记当前网络",PN_UI_MARGIN,WIFI_FORGET_Y,620,WIFI_BTN_H,0u);
-    if(s==PN_OK)s=pn_w_callout(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",820,92,2u);
+    if(s==PN_OK)s=pn_w_callout(font,f,*u->message?u->message:"最多保存 3 个网络。密码仅保存在本机内部存储。",860,92,2u);
     return s;
 }
 static pn_status_t draw_scan(su_t *u){
@@ -558,6 +573,7 @@ static pn_status_t draw_inline_seg(pn_font_t *font,pn_frame_t *f,const char *con
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
 }
+#include "pn_settings_ble.inc"
 static pn_status_t draw_columns(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=pn_font_size(font,26);
@@ -1356,6 +1372,8 @@ static uint64_t settings_root_key(const pn_settings_ui_t *ui,const su_t *u){
     h=set_hash(h,u->global_style.vertical);h=set_hash(h,u->global_style.pixels);h=set_hash(h,u->global_style.line_percent);
     h=set_hash(h,u->global_style.margin);h=set_hash(h,u->global_style.hide_bars);
     h=set_hash(h,u->state!=NULL);
+    h=set_hash(h,u->ble.wanted);h=set_hash(h,(uint64_t)u->ble.state);
+    h=set_hash(h,(uint64_t)u->ble.block_reason);h=set_hash(h,(uint64_t)u->ble.rf_owner);
     h=set_hash_str(h,u->lan);h=set_hash_str(h,u->about.version);h=set_hash_str(h,pn_w_brand());h=set_hash_str(h,u->message);
     return h?h:1u;
 }
@@ -1414,11 +1432,11 @@ static pn_status_t show_profile(pn_settings_ui_t *ui,pn_settings_present_fn pres
     // Borrow the resident Chinese face only when rendering custom CJK text, Pinyin candidates or user filenames, avoiding redundant font opens on default Settings root.
     bool need_scope=*pn_w_brand()!=0 || u->screen==SCREEN_HOME_MOTTO || u->screen==SCREEN_HOME_MOTTO_EDIT || u->screen==SCREEN_HOME_MOTTO_EXCERPTS
         || u->screen==SCREEN_GLOBAL_STYLE || u->screen==SCREEN_GLOBAL_BG || u->screen==SCREEN_GLOBAL_CHAPTER || u->screen==SCREEN_GLOBAL_QUOTE || u->screen==SCREEN_GLOBAL_GUIDE || u->screen==SCREEN_GLOBAL_PREVIEW || u->screen==SCREEN_HOME_BANNER
-        || u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS;
+        || u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS || u->screen==SCREEN_WIFI || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN;
     pn_w_font_scope_t scope={0};if(need_scope)(void)pn_w_font_scope_begin(&scope,u->pool,NULL);
     pn_status_t s=u->profiles.active?pn_layout_picker_draw(&u->profiles,&u->font,&u->canvas,false):u->style_font_picking?
         pn_style_font_picker_render(&u->style_font_picker,&u->global_style,u->screen==SCREEN_GLOBAL_QUOTE,&u->font,&u->canvas,*u->message?u->message:NULL):
-        u->screen==SCREEN_KEYS?draw_keys(ui,u):u->screen==SCREEN_REFRESH?draw_refresh(ui,u):u->screen==SCREEN_ABOUT?draw_about(ui,u):u->screen==SCREEN_LOCK?draw_lock(ui,u):u->screen==SCREEN_WIFI_SCAN?draw_scan(u):u->screen==SCREEN_WIFI?draw_wifi(u):u->screen==SCREEN_WIFI_EDIT?draw_wifi_edit(u,NULL):u->screen==SCREEN_APPEARANCE?draw_appearance(ui,u):u->screen==SCREEN_GLOBAL_STYLE?draw_global_style(ui,u):u->screen==SCREEN_GLOBAL_MARGINS?draw_global_margins(u):u->screen==SCREEN_GLOBAL_BG?draw_global_bg(u):u->screen==SCREEN_GLOBAL_CHAPTER?draw_global_chapter(u):u->screen==SCREEN_GLOBAL_QUOTE?draw_global_quote(u):u->screen==SCREEN_GLOBAL_GUIDE?draw_global_guide(ui,u):u->screen==SCREEN_GLOBAL_PREVIEW?draw_global_preview(ui,u):u->screen==SCREEN_HOME_MOTTO?draw_home_motto(ui,u):u->screen==SCREEN_HOME_MOTTO_EDIT?draw_home_motto_edit(u,NULL):u->screen==SCREEN_HOME_MOTTO_EXCERPTS?draw_home_motto_excerpts(ui,u):u->screen==SCREEN_HOME_BANNER?draw_home_banner(ui,u):u->screen==SCREEN_STATUS_BAR?draw_status_bar(ui,u):draw_main(ui,u);
+        u->screen==SCREEN_KEYS?draw_keys(ui,u):u->screen==SCREEN_REFRESH?draw_refresh(ui,u):u->screen==SCREEN_ABOUT?draw_about(ui,u):u->screen==SCREEN_LOCK?draw_lock(ui,u):u->screen==SCREEN_WIFI_SCAN?draw_scan(u):u->screen==SCREEN_WIFI?draw_wifi(u):u->screen==SCREEN_BLE_SCAN?draw_ble_scan(u):u->screen==SCREEN_BLE_LEARN?draw_ble_learn(u):u->screen==SCREEN_WIFI_EDIT?draw_wifi_edit(u,NULL):u->screen==SCREEN_APPEARANCE?draw_appearance(ui,u):u->screen==SCREEN_GLOBAL_STYLE?draw_global_style(ui,u):u->screen==SCREEN_GLOBAL_MARGINS?draw_global_margins(u):u->screen==SCREEN_GLOBAL_BG?draw_global_bg(u):u->screen==SCREEN_GLOBAL_CHAPTER?draw_global_chapter(u):u->screen==SCREEN_GLOBAL_QUOTE?draw_global_quote(u):u->screen==SCREEN_GLOBAL_GUIDE?draw_global_guide(ui,u):u->screen==SCREEN_GLOBAL_PREVIEW?draw_global_preview(ui,u):u->screen==SCREEN_HOME_MOTTO?draw_home_motto(ui,u):u->screen==SCREEN_HOME_MOTTO_EDIT?draw_home_motto_edit(u,NULL):u->screen==SCREEN_HOME_MOTTO_EXCERPTS?draw_home_motto_excerpts(ui,u):u->screen==SCREEN_HOME_BANNER?draw_home_banner(ui,u):u->screen==SCREEN_STATUS_BAR?draw_status_bar(ui,u):draw_main(ui,u);
     if(need_scope)pn_w_font_scope_end(&scope);
     pn_profile_end(&span,s);
     if(s==PN_OK)s=present(ctx,&u->canvas,profile);
@@ -1668,7 +1686,7 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
     pn_gesture_prefs_t gestures=pn_gesture_prefs_default();
     if(snapshot && snapshot->has_gestures){gestures=snapshot->gestures;u->gestures_known=true;}
     else u->gestures_known=!state || pn_settings_load_gestures(state,dir,&gestures)==PN_OK;
-    u->sbar_pick_slot=-1;u->gesture_pick_slot=-1;u->status_bar_return_screen=SCREEN_MAIN;u->global_preview_return_screen=SCREEN_GLOBAL_STYLE;
+    u->sbar_pick_slot=-1;u->gesture_pick_slot=-1;u->status_bar_return_screen=SCREEN_MAIN;u->global_preview_return_screen=SCREEN_GLOBAL_STYLE;u->ble_selected_slot=0xFFu;u->ble.active_slot=0xFFu;u->ble.recent_slot=0xFFu;u->ble.learn.peer_slot=0xFFu;
     pn_home_prefs_t home=pn_home_prefs_default();
     if(snapshot && snapshot->has_home)home=snapshot->home;
     else if(state)(void)pn_home_prefs_load_dir(state,dir,&home);
@@ -1690,7 +1708,7 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
             case PN_SETUI_REFRESH:u->screen=SCREEN_REFRESH;break;
             case PN_SETUI_ABOUT:u->screen=SCREEN_ABOUT;u->about_tab=snapshot->initial_tab<2u?snapshot->initial_tab:0u;break;
             case PN_SETUI_STATUS_BAR:u->screen=SCREEN_STATUS_BAR;u->status_bar_return_screen=SCREEN_MAIN;break;
-            case PN_SETUI_WIFI:u->screen=SCREEN_WIFI;break;
+            case PN_SETUI_WIFI:u->screen=SCREEN_WIFI;u->net_tab=snapshot->initial_tab<2u?snapshot->initial_tab:0u;break;
             case PN_SETUI_GLOBAL_STYLE:u->screen=SCREEN_GLOBAL_STYLE;u->global_style_tab=snapshot->initial_tab<PN_TYPESET_TAB_COUNT?snapshot->initial_tab:0u;break;
             default:break;
         }
@@ -1896,12 +1914,17 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         pn_status_t shown=show(ui,present,ctx);return shown!=PN_OK?shown:s;
     }
     // 测试中忽略的输入不清掉“正在连接”提示。/ Inputs ignored during a test keep the connecting notice.
-    if((u->screen==SCREEN_WIFI || u->screen==SCREEN_WIFI_SCAN) && command==PN_SETUI_WIFI_SCAN && u->networks.count<PN_NETWORK_MAX && !u->scanning){
+    if(((u->screen==SCREEN_WIFI && u->net_tab==0u) || u->screen==SCREEN_WIFI_SCAN) && command==PN_SETUI_WIFI_SCAN && u->networks.count<PN_NETWORK_MAX && !u->scanning){
         u->scanning=true;u->nearby.count=0;u->message[0]=0;u->screen=SCREEN_WIFI_SCAN;
         ui->request=PN_SETUI_WIFI_SCAN;return show(ui,present,ctx);
     }
     if(u->screen==SCREEN_WIFI_SCAN){
-        if(command==PN_SETUI_BACK){
+        if(u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN ||
+       (u->screen==SCREEN_WIFI && (command==PN_SETUI_NET_TAB || command==PN_SETUI_NET_TAB+1 || u->net_tab==1u))){
+        pn_status_t bs=ble_handle_event(ui,u,command,present,ctx);
+        if(bs!=PN_EMPTY || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN)return bs;
+    }
+    if(command==PN_SETUI_BACK){
             if(u->scanning)ui->request=PN_SETUI_WIFI_TEST_CANCEL;
             u->scanning=false;u->screen=SCREEN_WIFI;u->message[0]=0;return show(ui,present,ctx);
         }
@@ -1918,7 +1941,12 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(u->update.running && command!=PN_SETUI_UPDATE_CANCEL){if(command==PN_SETUI_BACK)ui->request=PN_SETUI_UPDATE_CANCEL;return PN_BUSY;}
     if((u->update.install || u->update.reboot) && u->screen==SCREEN_ABOUT){
         if(command==PN_SETUI_ABOUT_TAB+1)return PN_BUSY;
-        if(command==PN_SETUI_BACK){ui->request=PN_SETUI_UPDATE_CANCEL;return PN_BUSY;}
+        if(u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN ||
+       (u->screen==SCREEN_WIFI && (command==PN_SETUI_NET_TAB || command==PN_SETUI_NET_TAB+1 || u->net_tab==1u))){
+        pn_status_t bs=ble_handle_event(ui,u,command,present,ctx);
+        if(bs!=PN_EMPTY || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN)return bs;
+    }
+    if(command==PN_SETUI_BACK){ui->request=PN_SETUI_UPDATE_CANCEL;return PN_BUSY;}
     }
     if(u->testing && command!=PN_SETUI_WIFI_TEST_CANCEL){if(command==PN_SETUI_BACK){ui->request=PN_SETUI_WIFI_TEST_CANCEL;snprintf(u->message,sizeof u->message,"正在取消测试…");pn_status_t shown=show(ui,present,ctx);return shown==PN_OK?PN_BUSY:shown;}return PN_BUSY;}
     // 输入页返回先回到名称步，再回网络页；离开即清零输入。/ Back on the entry page returns to the name step, then the network page, wiping input on leaving.
@@ -1960,6 +1988,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }else return PN_EMPTY;
         if(status!=PN_OK)snprintf(u->message,sizeof u->message,"字体未保存，请重试");
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
+    }
+    if(u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN ||
+       (u->screen==SCREEN_WIFI && (command==PN_SETUI_NET_TAB || command==PN_SETUI_NET_TAB+1 || u->net_tab==1u))){
+        pn_status_t bs=ble_handle_event(ui,u,command,present,ctx);
+        if(bs!=PN_EMPTY || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN)return bs;
     }
     if(command==PN_SETUI_BACK){
         if(u->screen==SCREEN_GLOBAL_GUIDE || (u->screen==SCREEN_GLOBAL_PREVIEW && u->global_preview_return_screen!=SCREEN_GLOBAL_GUIDE)){pn_style_fonts_close(&u->sample_faces);}
@@ -2329,8 +2362,8 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(command==PN_SETUI_BANNER_NEXT && u->banner_more && u->banner_count){size_t last_idx=u->banner_count>5?4:u->banner_count-1;char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[last_idx]);banner_load_page(u,cur,false);return show(ui,present,ctx);}
         if(command>=PN_SETUI_BANNER_ITEM && command<PN_SETUI_BANNER_ITEM+(int)u->banner_count){pn_home_prefs_t next=ui->home;snprintf(next.banner,sizeof next.banner,"%s",u->banner_names[command-PN_SETUI_BANNER_ITEM]);status=commit_home(ui,u,&next);if(status==PN_OK)banner_preview_load(u,next.banner);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }
-    if(command==PN_SETUI_WIFI){reload_lan(u);u->forget_armed=false;u->screen=SCREEN_WIFI;return show(ui,present,ctx);}
-    if(u->screen==SCREEN_WIFI || u->screen==SCREEN_WIFI_EDIT){pn_status_t s=wifi_event(ui,u,command,present,ctx);if(s!=PN_EMPTY || u->screen==SCREEN_WIFI_EDIT)return s;}
+    if(command==PN_SETUI_WIFI){reload_lan(u);u->forget_armed=false;u->ble_forget_modal=false;u->net_tab=0u;u->screen=SCREEN_WIFI;return show(ui,present,ctx);}
+    if((u->screen==SCREEN_WIFI && u->net_tab==0u) || u->screen==SCREEN_WIFI_EDIT){pn_status_t s=wifi_event(ui,u,command,present,ctx);if(s!=PN_EMPTY || u->screen==SCREEN_WIFI_EDIT)return s;}
     if(command==PN_SETUI_UPDATE || command==PN_SETUI_TIME){u->about_tab=0u;u->screen=SCREEN_ABOUT;return show(ui,present,ctx);}
     if(u->screen==SCREEN_ABOUT && command>=PN_SETUI_ABOUT_TAB && command<PN_SETUI_ABOUT_TAB+2){
         uint8_t tab=(uint8_t)(command-PN_SETUI_ABOUT_TAB);
@@ -2467,6 +2500,9 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if((u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0) || (u->screen==SCREEN_KEYS && u->keys_tab==KEYS_TAB_GESTURES && u->gesture_pick_slot>=0))return visual_settings_hit(u,ui,x,y);
+    if(u->screen==SCREEN_WIFI && u->net_tab==1u && u->ble_forget_modal)return ble_tab_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_SCAN && u->ble.pair_kind!=PN_BT_PAIR_NONE)return ble_scan_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_LEARN && (u->ble_default_modal || u->ble_discard_modal))return ble_learn_hit(u,x,y);
     if(u->chapter_gallery){
         if(pn_w_header_hit(x,y,false)==1)return PN_SETUI_BACK;
         int item=pn_chapter_gallery_hit(x,y,u->chapter_gallery_page);
@@ -2477,6 +2513,8 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return pick<0?-1:PN_SETUI_GSTYLE_FONT_PICK+pick;
     }
     if(pn_w_header_hit(x,y,false)==1)return PN_SETUI_BACK;
+    if(u->screen==SCREEN_BLE_SCAN)return ble_scan_hit(u,x,y);
+    if(u->screen==SCREEN_BLE_LEARN)return ble_learn_hit(u,x,y);
     if(u->screen==SCREEN_STATUS_BAR || u->screen==SCREEN_KEYS)return visual_settings_hit(u,ui,x,y);
     if(u->screen==SCREEN_GLOBAL_STYLE && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_RESET;
     if(u->screen==SCREEN_GLOBAL_MARGINS && y<PN_W_HEADER_H && x>=480 && y>=44)return PN_SETUI_GSTYLE_MARGINS_RESET;
@@ -2588,6 +2626,9 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_WIFI){
+        if(u->net_tab==1u)return ble_tab_hit(u,x,y);
+        int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+        if(tab>=0)return PN_SETUI_NET_TAB+tab;
         if(y>=WIFI_CARD_Y && y<WIFI_CARD_Y+(int)u->networks.count*ROW_H)return PN_SETUI_WIFI_SELECT+(y-WIFI_CARD_Y)/ROW_H;
         if(y>=WIFI_ADD_Y && y<WIFI_ADD_Y+WIFI_BTN_H && u->networks.count<PN_NETWORK_MAX){
             if(x>=32 && x<334)return PN_SETUI_WIFI_SCAN;
@@ -2682,6 +2723,7 @@ int pn_settings_ui_tab(const pn_settings_ui_t *ui){
     const su_t *u=ui->impl;
     if(u->screen==SCREEN_KEYS)return (int)u->keys_tab;
     if(u->screen==SCREEN_ABOUT)return (int)u->about_tab;
+    if(u->screen==SCREEN_WIFI)return (int)u->net_tab;
     if(u->screen==SCREEN_GLOBAL_STYLE)return (int)u->global_style_tab;
     if(u->screen==SCREEN_APPEARANCE)return 1;
     return 0;
@@ -2722,6 +2764,38 @@ pn_status_t pn_settings_ui_wifi_result(pn_settings_ui_t *ui,pn_status_t result,p
     return show(ui,present,ctx);
 }
 void pn_settings_ui_set_update(pn_settings_ui_t *ui,const pn_settings_update_t *value){if(!ui || !ui->impl || !value)return;su_t *u=ui->impl;u->update=*value;u->update.message[sizeof u->update.message-1]=0;u->update.version[sizeof u->update.version-1]=0;if(ota_locked(u))u->about_tab=0u;u->snapshot_dirty=true;}
+void pn_settings_ui_set_ble(pn_settings_ui_t *ui,const pn_bt_view_model_t *ble){
+    if(!ui || !ui->impl || !ble)return;
+    su_t *u=ui->impl;
+    pn_bt_state_t prev_state=u->ble.state;
+    pn_bt_learn_phase_t prev_learn=u->ble.learn.phase;
+    u->ble=*ble;
+    u->ble.notice[sizeof u->ble.notice-1]=0;
+    u->ble.pair_name[sizeof u->ble.pair_name-1]=0;
+    u->ble.pair_passkey[sizeof u->ble.pair_passkey-1]=0;
+    u->ble.learn.notice[sizeof u->ble.learn.notice-1]=0;
+    if(u->screen==SCREEN_BLE_SCAN && prev_state!=PN_BT_READY && u->ble.state==PN_BT_READY && u->ble.pair_kind==PN_BT_PAIR_NONE){
+        u->screen=SCREEN_WIFI;u->net_tab=1u;
+        if(u->ble.active_slot<PN_BT_MAX_PEERS)u->ble_selected_slot=u->ble.active_slot;
+    }else if(u->screen==SCREEN_BLE_LEARN &&
+             ((prev_learn!=PN_BT_LEARN_SAVE && u->ble.learn.phase==PN_BT_LEARN_SAVE) ||
+              (prev_state==PN_BT_READY && u->ble.state!=PN_BT_READY))){
+        u->screen=SCREEN_WIFI;u->net_tab=1u;u->ble_default_modal=false;u->ble_discard_modal=false;
+    }
+    ble_normalize_selection(u);
+    u->snapshot_dirty=true;
+}
+bool pn_settings_ui_ble_request(const pn_settings_ui_t *ui,pn_settings_ble_req_t *out){
+    if(!ui || !ui->impl || !out)return false;
+    const su_t *u=ui->impl;
+    *out=u->ble_req;
+    return true;
+}
+bool pn_settings_ui_showing_ble(const pn_settings_ui_t *ui){
+    if(!ui || !ui->impl)return false;
+    const su_t *u=ui->impl;
+    return (u->screen==SCREEN_WIFI && u->net_tab==1u) || u->screen==SCREEN_BLE_SCAN || u->screen==SCREEN_BLE_LEARN;
+}
 
 pn_status_t pn_settings_time_format(pn_settings_time_t *view,uint32_t utc){
     if(!view || utc<1704067200u || utc>4102444799u)return PN_INVALID;
