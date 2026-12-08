@@ -8,6 +8,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_brand.h"
 #include "device_wifi.h"
+#include "device_ble.h"
 #include "device_usb_radio.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
@@ -91,7 +92,11 @@ pn_status_t pn_device_wifi_close(pn_device_wifi_t *out){
  if(s->netif){if(esp_wifi_clear_default_wifi_driver_and_handlers(s->netif)!=ESP_OK)return PN_IO;esp_netif_destroy(s->netif);s->netif=NULL;}
  if(s->loop_owned){if(esp_event_loop_delete_default()!=ESP_OK)return PN_IO;s->loop_owned=false;}
  pn_device_usb_radio_restore(s->usb_enabled);
- vSemaphoreDelete(s->mutex);clear_secret(s,sizeof *s);heap_caps_free(s);active=NULL;out->impl=NULL;return PN_OK;
+ vSemaphoreDelete(s->mutex);clear_secret(s,sizeof *s);heap_caps_free(s);active=NULL;out->impl=NULL;
+ // WiFi 驱动与事件循环完全销毁后再归还单射频令牌，避免与 BLE 并发占用射频。
+ // Return single-RF ownership only after Wi-Fi driver and event loop are fully torn down.
+ pn_device_ble_wifi_release();
+ return PN_OK;
 }
 pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_wifi_config_t *config,int *error){
  if(error)*error=0;
@@ -105,8 +110,11 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
  }
  wifi_mode_t previous;if(esp_wifi_get_mode(&previous)!=ESP_ERR_WIFI_NOT_INIT)return PN_BUSY;
  if(esp_netif_get_handle_from_ifkey("WIFI_AP_DEF") || esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"))return PN_BUSY;
- wifi_t *s=heap_caps_malloc(sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!s)return PN_NO_MEMORY;memset(s,0,sizeof *s);
- s->mutex=xSemaphoreCreateMutex();if(!s->mutex){heap_caps_free(s);return PN_NO_MEMORY;}
+ // 单射频互斥红线：在 bootloader_random_enable 与 esp_wifi_init 之前先拆停 BLE，确保 live_bt + live_wifi <= 1。
+ // Single-RF mutual exclusion: tear down BLE before bootloader_random_enable and esp_wifi_init so live_bt + live_wifi <= 1.
+ if(!pn_device_ble_wifi_acquire(3000u))return PN_BUSY;
+ wifi_t *s=heap_caps_malloc(sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!s){pn_device_ble_wifi_release();return PN_NO_MEMORY;}memset(s,0,sizeof *s);
+ s->mutex=xSemaphoreCreateMutex();if(!s->mutex){heap_caps_free(s);pn_device_ble_wifi_release();return PN_NO_MEMORY;}
  s->state.mode=config->mode;s->state.phase=PN_WIFI_STARTING;s->state.generation=1;s->window=now_ms();out->impl=s;active=s;
  // USB PHY共存由SDK管理，失败清理仍经过同一生命周期边界。 / The SDK manages USB PHY coexistence; failure cleanup retains the same lifecycle boundary.
  s->usb_enabled=pn_device_usb_radio_suspend();

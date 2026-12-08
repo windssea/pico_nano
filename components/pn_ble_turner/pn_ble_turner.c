@@ -1044,6 +1044,8 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
             sm->state = PN_BT_IDLE;
             if (sm->scan_count == 0u) {
                 set_notice(sm, "未发现附近翻页器，请按一下翻页器进入配对");
+            } else {
+                set_notice(sm, "扫描已结束，请点选设备配对");
             }
         }
         break;

@@ -91,6 +91,8 @@ bool pn_device_async_pause(pn_device_async_t *port,bool paused);
 void pn_device_async_bind_product(pn_device_async_t *port);
 /// 产品任务空闲等待：输入到达立即返回，否则最多timeout_ms。/ Product idle wait: returns at once when input arrives, otherwise after at most timeout_ms.
 void pn_device_async_wait(pn_device_async_t *port,unsigned timeout_ms);
+/// 从其他任务唤醒正在空闲等待的产品任务（用于蓝牙等异步事件低延迟交付）。/ Wake an idle product task from another task (for low-latency BLE/async event delivery).
+void pn_device_async_wake(pn_device_async_t *port);
 /// 显示owner断轨屏障。/ Display-owner rail-off barrier.
 bool pn_device_async_off(pn_device_async_t *port);
 /// 输入已暂停时，由显示owner停车/恢复锁屏外设；失败由控制层退避重试。/ With input paused, park/restore lock peripherals on the display owner; the controller retries failures with backoff.

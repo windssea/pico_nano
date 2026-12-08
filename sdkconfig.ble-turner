@@ -6,14 +6,17 @@ CONFIG_BT_ENABLED=y
 CONFIG_BT_NIMBLE_ENABLED=y
 CONFIG_PN_BLE_TURNER=y
 
-# 角色与 GATT：仅保留 Central / Observer / GATT Client；关闭 Peripheral / Broadcaster / GATT Server / Mesh。
-# Roles & GATT: keep Central / Observer / GATT Client only; disable Peripheral / Broadcaster / GATT Server / Mesh.
+# 角色与 GATT：产品侧仅作为 Central/Observer/GATT Client 主动发起连接（绝不广播）；
+# 在 ESP-IDF v6.1 NimBLE 中必须保留最小 GATT Server（依赖 ROLE_PERIPHERAL），以便对对端发来的 ATT Exchange MTU / 服务探测请求合规返回响应，避免触发 30 s ATT 事务超时断链（0x13）。
+# Roles & GATT: product acts strictly as Central/Observer/GATT Client (never advertises);
+# keep minimal GATT Server (requires ROLE_PERIPHERAL in IDF v6.1 NimBLE) so incoming peer ATT MTU/discovery requests receive spec-compliant responses instead of timing out at 30 s (0x13).
 CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
 CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
 CONFIG_BT_NIMBLE_GATT_CLIENT=y
-CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_GATT_SERVER=y
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="PicoNano"
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
-CONFIG_BT_NIMBLE_GATT_SERVER=n
 CONFIG_BLE_MESH=n
 
 # 禁用扩展/周期广播与 GATT 缓存，每次重连执行有界发现。

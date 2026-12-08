@@ -7,6 +7,7 @@
 #include "device_test_console.h"
 #if PN_DEVICE_TEST_CONSOLE
 #include "pn_test_console.h"
+#include "device_ble.h"
 #include "device_workbench.h"
 #include "pn_crc32.h"
 #include "pn_brand.h"
@@ -114,9 +115,53 @@ static void heap_report(unsigned seq){
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),(unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-    if(p->input_task_handle && p->display_task_handle)reply("PNT %u stack input=%u display=%u",seq,(unsigned)uxTaskGetStackHighWaterMark(p->input_task_handle),(unsigned)uxTaskGetStackHighWaterMark(p->display_task_handle));
+    if(p->input_task_handle && p->display_task_handle){
+        pn_device_ble_diag_t bdiag;pn_device_ble_diag_snapshot(&bdiag);
+        reply("PNT %u stack input=%u display=%u ble_host=%u",seq,(unsigned)uxTaskGetStackHighWaterMark(p->input_task_handle),(unsigned)uxTaskGetStackHighWaterMark(p->display_task_handle),(unsigned)bdiag.host_stack_hwm);
+    }
+}
+static const char *ble_state_name(pn_bt_state_t s){
+    switch(s){
+    case PN_BT_OFF:return "off";case PN_BT_STARTING:return "starting";case PN_BT_IDLE:return "idle";
+    case PN_BT_SCANNING:return "scanning";case PN_BT_CONNECTING:return "connecting";case PN_BT_SECURING:return "securing";
+    case PN_BT_DISCOVERING:return "discovering";case PN_BT_SUBSCRIBING:return "subscribing";case PN_BT_READY:return "ready";
+    case PN_BT_STOPPING:return "stopping";case PN_BT_SUSPENDED:return "suspended";case PN_BT_ERROR:return "error";
+    default:return "?";
+    }
+}
+static const char *ble_rf_name(pn_bt_rf_owner_t r){return r==PN_BT_RF_BLE?"ble":r==PN_BT_RF_WIFI?"wifi":"none";}
+static void ble_report(unsigned long seq){
+    pn_device_ble_diag_t d;pn_device_ble_diag_snapshot(&d);
+    reply("PNT %lu ble compiled=%d stack=%d wanted=%d state=%s block=%d rf=%s active=%u peers=%u scan=%u pair=%d",
+          seq,(int)d.compiled,(int)d.stack_running,(int)d.wanted,ble_state_name(d.state),(int)d.block_reason,
+          ble_rf_name(d.rf_owner),(unsigned)d.active_slot,(unsigned)d.peer_count,(unsigned)d.scan_count,(int)d.pair_kind);
+    reply("PNT %lu ble-meta enc=%d hid=%d sub=%d ch=%u act=%lu stale=%lu unready=%lu starts=%lu stops=%lu mem_ref=%lu hwm=%lu",
+          seq,(int)d.encrypted,(int)d.hid_verified,(int)d.input_subscribed,(unsigned)d.channel_count,
+          (unsigned long)d.emitted_actions,(unsigned long)d.dropped_stale,(unsigned long)d.dropped_unready,
+          (unsigned long)d.start_count,(unsigned long)d.stop_count,(unsigned long)d.mem_refusals,(unsigned long)d.host_stack_hwm);
+    reply("PNT %lu ble-gate int=%lu/%lu dma=%lu/%lu psram=%lu/%lu",
+          seq,(unsigned long)d.gate_internal_free,(unsigned long)d.gate_internal_largest,
+          (unsigned long)d.gate_dma_free,(unsigned long)d.gate_dma_largest,
+          (unsigned long)d.gate_psram_free,(unsigned long)d.gate_psram_largest);
+}
+static void ble_scan_report(unsigned long seq){
+    static pn_device_ble_scan_copy_t copy;
+    pn_device_ble_diag_scan_copy(&copy);
+    reply("PNT %lu ble-scan count=%u",seq,(unsigned)copy.count);
+    for(size_t i=0;i<copy.count;i++){
+        const pn_bt_scan_item_t *it=&copy.items[i];
+        reply("PNT %lu ble-scan-item idx=%u addr=%02X:%02X:%02X:%02X:%02X:%02X t=%u rssi=%d hid=%d conn=%d paired=%d name=%.24s",
+              seq,(unsigned)i,(unsigned)it->addr.val[5],(unsigned)it->addr.val[4],(unsigned)it->addr.val[3],
+              (unsigned)it->addr.val[2],(unsigned)it->addr.val[1],(unsigned)it->addr.val[0],
+              (unsigned)it->addr.type,(int)it->rssi,(int)it->has_hid,(int)it->connectable,(int)it->paired,it->name);
+    }
 }
 static void execute(const char *text){
+    {unsigned long bseq=0;char verb[16]={0};char extra=0;
+     if(sscanf(text,"%lu %15s %c",&bseq,verb,&extra)==2 && bseq>0u){
+         if(!strcmp(verb,"ble")){ble_report(bseq);return;}
+         if(!strcmp(verb,"ble-scan")){ble_scan_report(bseq);return;}
+     }}
     pn_tc_command_t c;if(pn_tc_parse(text,&c)!=PN_OK){reply("PNT 0 err invalid");return;}
     unsigned long seq=(unsigned long)c.seq;
     switch(c.kind){

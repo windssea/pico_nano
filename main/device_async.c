@@ -305,3 +305,10 @@ void pn_device_async_wait(pn_device_async_t *p,unsigned timeout_ms){
     (void)p;(void)timeout_ms;
 #endif
 }
+void pn_device_async_wake(pn_device_async_t *p){
+#ifdef ESP_PLATFORM
+    if(p && p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);
+#else
+    (void)p;
+#endif
+}

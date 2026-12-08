@@ -2842,6 +2842,8 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
     if(status!=PN_OK){message("设置未打开","原设置保留，稍后重试");return;}
     if(pn_settings_ui_global_style(&settings_ui,&global_style_cache))global_style_loaded=true;
     update_time_ui(false);update_ota_ui(false);
+    pn_device_ble_sync_settings(&settings_ui,now_ms());
+    if(pn_device_ble_toolbar_status()[0] && pn_settings_ui_screen(&settings_ui)==0)(void)pn_settings_ui_present(&settings_ui,present,NULL);
     pn_settings_ui_set_font_catalog(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_FONTS);
     pn_settings_ui_set_wallpaper_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS);
     pn_settings_ui_set_banner_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_BANNERS);
@@ -3135,7 +3137,7 @@ static void wake_trace_poll(uint64_t now){
     wake_trace.left--;wake_trace.due=now+3000;
 }
 #endif
-static void resume_reader(void){
+static void resume_reader_impl(void){
     uint64_t resume_at=now_ms();(void)resume_at;
 #if defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
     wake_trace_capture(resume_at);
@@ -3224,6 +3226,11 @@ static void resume_reader(void){
 #endif
     start_reader();
 }
+static void resume_reader(void){
+    resume_reader_impl();
+    bool woke_body=!locked && reader_active() && !status_page && !shelf_mode && !reading_menu && !toolbar_open && !footnote_ui.active && !lp_menu.active && !focus_page();
+    pn_device_ble_resume_from_sleep(woke_body,now_ms());
+}
 /// 失败后按0.5/1/2/4/8秒退避；正常输入owner在间隔内继续接收电源键。/ Back off for 0.5/1/2/4/8 seconds; the normal input owner keeps accepting power keys between attempts.
 static void lock_sleep_retry(const char *reason,int error){
     if(!lock_failure_reason){lock_failure_reason=reason;lock_first_error=error;}
@@ -3290,6 +3297,8 @@ static void lock_sleep_wait(void){
     if(!pn_device_async_pause(&async_port,false))ESP_LOGW(TAG,"Input resume acknowledgement timed out");
 }
 static void lock_and_sleep_impl(const char *hint){
+    // 锁屏前高优拆除 BLE 协议栈并释放射频；蓝牙绝不作锁屏唤醒源。/ Tear down BLE and release RF before lock-screen sleep; BLE never wakes sleep.
+    pn_device_ble_prepare_sleep(2500u);
     resource_previews_close();lock_started_at=now_ms();lock_retry_at=0;lock_failures=0;lock_failure_reason=NULL;lock_first_error=0;
     lock_slept=false;lock_sleep_totals=(pn_device_sleep_stats_t){0};
 #if defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
@@ -3923,7 +3932,8 @@ static void toolbar_show_notice(const char *override_notice){
     if(status==PN_OK)status=pn_w_font_scope_begin(&scope,&pool,NULL);
     if(status==PN_OK){
         pn_toolbar_top_t top;char title_buf[128];toolbar_top_info(&top,title_buf);
-        const char *msg=override_notice?override_notice:progress_save_failed?"保存失败，当前页保留，稍后重试":reader_notice;
+        const char *bt_msg=pn_device_ble_toolbar_status();
+        const char *msg=override_notice?override_notice:progress_save_failed?"保存失败，当前页保留，稍后重试":(reader_notice && *reader_notice)?reader_notice:(bt_msg && *bt_msg)?bt_msg:"";
         toolbar_open=true;
         status=pn_reader_toolbar_present_ex(&pool,&font,&frame,tool_unavailable(),msg,&top,present,NULL);
         if(status!=PN_OK)toolbar_open=false;
@@ -4596,12 +4606,14 @@ static void apply_selection_inner(int selection){
             start_reader();
         }else if(es==PN_OK)show_excerpts_render();
     }
-    else if(settings_ui.impl){update_time_ui(false);if(selection==PN_SETUI_FULL_REFRESH)atomic_store(&deep_clean_pending,true);pn_status_t status=pn_settings_ui_event(&settings_ui,selection,present,NULL);if(status!=PN_OK && status!=PN_EMPTY && status!=PN_LIMIT)ESP_LOGW(TAG,"Settings: %d",(int)status);
+    else if(settings_ui.impl){update_time_ui(false);pn_device_ble_sync_settings(&settings_ui,now_ms());if(selection==PN_SETUI_FULL_REFRESH)atomic_store(&deep_clean_pending,true);pn_status_t status=pn_settings_ui_event(&settings_ui,selection,present,NULL);if(status!=PN_OK && status!=PN_EMPTY && status!=PN_LIMIT)ESP_LOGW(TAG,"Settings: %d",(int)status);
         sync_settings_prefs();
         // 设置页自行保存/忘记WiFi后，刷新对时、更新与传书使用的网络名快照。/ After settings save or forget WiFi, refresh the network-name snapshot used by time sync, updates and transfer.
         if(settings_ui.network_changed){settings_ui.network_changed=false;refresh_network_name();update_time_ui(false);update_ota_ui(false);}
         if(settings_ui.request==PN_SETUI_WIFI_SCAN || settings_ui.request==PN_SETUI_WIFI_TEST || settings_ui.request==PN_SETUI_WIFI_TEST_CANCEL){int request=settings_ui.request;settings_ui.request=0;
             if(request!=PN_SETUI_WIFI_TEST_CANCEL)begin_wifi_probe(request==PN_SETUI_WIFI_SCAN);else if(wifi_probe.impl)(void)pn_device_wifi_probe_stop(&wifi_probe);else (void)pn_settings_ui_wifi_result(&settings_ui,PN_CANCELLED,present,NULL);}
+        else if(settings_ui.request>=PN_SETUI_BLE_TOGGLE && settings_ui.request<=PN_SETUI_BLE_LEARN_DISCARD_OK){int request=settings_ui.request;settings_ui.request=0;
+            if(pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,&settings_ui,request,now_ms()))(void)pn_settings_ui_present(&settings_ui,present,NULL);}
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
         else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC)begin_time_sync();else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
         else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper_ex(true);else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts_ex(request==PN_SETUI_FONTS);}
@@ -4800,6 +4812,7 @@ static void execute_reader_action(pn_reader_action_t action,int x,int y,bool is_
     if(is_tap && epub.impl && footnote_open_at(x,y))return;
     if(action!=PN_APP_TAP){pn_status_t status=active_step(action,now);report_reader_result(status);}
 }
+static void ble_wake_product_cb(void *ctx){pn_device_async_wake((pn_device_async_t *)ctx);}
 static void device_task(void *arg){
 #if defined(ESP_PLATFORM)
     pn_profile_port(profile_clock,profile_emit,NULL);
@@ -4831,6 +4844,7 @@ static void device_task(void *arg){
     list_vcom_valid=true;
 #endif
     pn_device_async_start(&async_port,&hardware,present_panel,rails_idle_check,rails_release);pn_device_async_bind_product(&async_port);async_port.overlap=reader_overlap;pn_device_power_sleep_pins();
+    pn_device_ble_init(ble_wake_product_cb,&async_port);
 #if defined(ESP_PLATFORM)
     ripple_memory_ensure(); // 开机早分配行段表，PSRAM尚未碎片化 / Allocate row runs early at boot, before PSRAM fragments
 #endif
@@ -4924,6 +4938,22 @@ static void device_task(void *arg){
         if(time_sync.impl)tick_time_sync(now);
         if(ota.impl)tick_ota(now);
         if(wifi_probe.impl)tick_wifi_probe(now);
+        if(data_ready)pn_device_ble_load_storage(&data_media,"/data/progress");
+        {
+            pn_w_status_snapshot_t bt_ws=pn_w_status_snapshot();
+            bool settings_ble=settings_ui.impl && pn_settings_ui_showing_ble(&settings_ui);
+            pn_reader_action_t bt_action=PN_APP_OPEN;
+            bool bt_ui_dirty=false;
+            pn_device_ble_poll(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,
+                               body && !opening && !locked,settings_ble && !locked,
+                               bt_ws.battery,bt_ws.charging,
+                               settings_ui.impl?&settings_ui:NULL,now,&bt_action,&bt_ui_dirty);
+            if(bt_ui_dirty && settings_ui.impl && !locked && !touch_held && !tap.down)(void)pn_settings_ui_present(&settings_ui,present,NULL);
+            if(bt_action!=PN_APP_OPEN && body && !opening && !locked){
+                last_input=now_ms();power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);
+                execute_reader_action(bt_action,0,0,false,now_ms(),&tap,&input);
+            }
+        }
         // 首启确认只看固件自身：内部记录可读、输入/显示任务在线、开机图后又成功推出一帧；无卡、坏书或提示页不算失败。
         // First-boot confirmation checks the firmware itself: readable internal records, live input/display tasks and one more frame after boot art; no card, bad books or notice pages are not failures.
         if(data_ready && shelf_prefs_loaded && input_flags_loaded && panel_known && async_port.input_active && async_port.display_active && presents_ok>=2u)(void)pn_device_ota_boot_confirm(true);
@@ -5200,14 +5230,6 @@ void app_main(void){
     // CFF(OTF)字形解释器单帧约16KiB，先备好深栈worker再启动任何读字体的任务。/ The CFF (OTF) glyph interpreter needs about 16 KiB in one frame; prepare the deep-stack worker before any font-reading task starts.
 #if defined(ESP_PLATFORM)
     (void)pn_device_font_stack_start();
-#if defined(CONFIG_PN_BLE_TURNER) && CONFIG_PN_BLE_TURNER
-    static volatile pn_device_ble_cmd_t ble_boot_cmd = PN_DEVICE_BLE_CMD_NONE;
-    pn_device_ble_init();
-    if (ble_boot_cmd != PN_DEVICE_BLE_CMD_NONE) {
-        pn_device_ble_req_t ble_req = {.cmd = ble_boot_cmd};
-        (void)pn_device_ble_exec(&ble_req);
-    }
-#endif
 #endif
     // 字体/解析独占一个较大栈的worker，不在小型启动栈上运行。/ Run font/parsing on one larger-stack worker, not the small boot stack.
     if(xTaskCreatePinnedToCore(device_task,"pn_device",PN_HW_PRODUCT_STACK_BYTES,NULL,3,NULL,1)!=pdPASS)ESP_LOGE(TAG,"Device worker creation failed");
