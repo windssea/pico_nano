@@ -1958,17 +1958,49 @@
       "dir": "font",
       "title": "字体分享",
       "shortTitle": "字体",
-      "badge": "TTF / OTF 开源字体",
-      "description": "可合法再分发的开源阅读字体（TTF / OTF），支持网页实时试看字形并下载导入设备。",
+      "badge": "TTF / OTF 开源与补字字体",
+      "description": "可合法再分发的阅读与全字集补字字体（TTF / OTF）；下载完整中文字库后自动用于系统与阅读缺字兜底，也可在字体管理中选用。",
       "uploadTarget": "传书页「字体」（/piconano/fonts/）",
       "previewMode": "font",
       "extensions": [
         ".ttf",
         ".otf"
       ],
-      "count": 0,
-      "totalSize": 0,
-      "items": []
+      "count": 1,
+      "totalSize": 8261128,
+      "items": [
+        {
+          "id": "harmonyos-sans-sc",
+          "name": "HarmonyOS_Sans_SC_Regular.ttf",
+          "stem": "HarmonyOS Sans SC 完整中文字库",
+          "subtitle": "全字集系统与阅读补字 · 含简繁与完整标点符号",
+          "description": "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用",
+          "ext": "ttf",
+          "relPath": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+          "path": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+          "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/HarmonyOS_Sans_SC_Regular.ttf",
+          "size": 8261128,
+          "sha256": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+          "license": "HarmonyOS Sans 许可协议",
+          "licensePath": "assets/fonts/HarmonyOS_Sans_LICENSE.txt",
+          "source": "Huawei HarmonyOS Sans",
+          "role": "system-fallback",
+          "pack": {
+            "fileName": "PicoNano-font-harmonyos-sc.zip",
+            "path": "assets/share-packs/PicoNano-font-harmonyos-sc.zip",
+            "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-font-harmonyos-sc.zip",
+            "size": 5602474,
+            "sha256": "339fc3dcffade6612cfe8b03da456fb693ad68db4063454689f4b860fc8c3388"
+          }
+        }
+      ],
+      "pack": {
+        "fileName": "PicoNano-share-font.zip",
+        "path": "assets/share-packs/PicoNano-share-font.zip",
+        "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-font.zip",
+        "size": 5602530,
+        "sha256": "8e142659cded05ab699eca2fbc7afe53846dc1f00ee8948a2e5ee3655bb00985"
+      }
     },
     {
       "id": "book",

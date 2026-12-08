@@ -1,13 +1,5 @@
 name: Mirror shared assets & dicts to Gitee
 on:
-  push:
-    branches: [main]
-    paths:
-      - assets/share/**
-      - assets/dicts/**
-      - tools/installer_site.py
-      - tools/sync_gitee_share.py
-      - .github/workflows/gitee-share.yml
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,12 +19,12 @@ jobs:
           python-version: '3.12'
       - name: Test shared-assets Gitee sync
         run: python3 -m unittest discover -s tests/tools -p test_sync_gitee_share.py -v
-      - name: Sync shared assets and dictionaries to Gitee
+      - name: Add verified font attachments to share-assets
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
           for attempt in 1 2 3; do
-            if python3 tools/sync_gitee_share.py --apply --report build-dev/gitee-share-mirror.json; then
+            if python3 tools/sync_share_font.py; then
               exit 0
             fi
             if [[ "$attempt" == 3 ]]; then exit 1; fi
