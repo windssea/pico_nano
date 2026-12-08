@@ -81,13 +81,15 @@ with tempfile.TemporaryDirectory() as folder:
         ','.join([
             'library',
             'settings', 'tap:100:870', 'tap:496:169',
-            'tap:130:858', 'tap:340:858',
+            # 进入设置会自动回连，先断开再手动连回。/ Settings reconnects the bond; exercise explicit disconnect and reconnect.
+            'tap:130:858', 'tap:130:858', 'tap:340:858',
             'ble-step', 'ble-step', 'ble-step', 'ble-step',
             'ble-step', 'ble-step', 'ble-step', 'ble-step',
             'tap:500:886', 'ble-step', 'ble-step', 'tap:500:886',
             'back', 'back', 'window-close',
         ]),
     )
+    assert 'ble_sim req=1008 state=2' in out2 and 'ble_sim req=1008 state=8' in out2, out2
     assert 'ble_sim req=1029 state=8' in out2, out2
     assert 'ble_sim reader_action=' not in out2, out2  # Review test-press NEVER emits real reader action
     assert (state / 'ble_maps0.a').exists() or (state / 'ble_maps0.b').exists(), list(state.iterdir())

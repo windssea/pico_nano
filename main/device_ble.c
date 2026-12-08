@@ -11,6 +11,7 @@
 #if defined(ESP_PLATFORM) && defined(CONFIG_PN_BLE_TURNER) && CONFIG_PN_BLE_TURNER
 
 #include "esp_heap_caps.h"
+#include "pn_mem_attr.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -123,13 +124,12 @@ typedef struct {
     uint32_t active_conn_epoch;
     uint16_t conn_handle;
     bool pair_confirmed;
+    bool explicit_pairing; ///< 仅用户接受的新设备可重建配对 / Only an explicitly accepted new peer may replace stale pairing data
     bool enc_deferred;
     pn_bt_addr_t enc_deferred_addr;
 
     /* 三条有界无锁外溢隔离环：控制事件永不被广播包挤占。/ Separate bounded rings so ADV never drops control events. */
-    pn_bt_event_t ctrl_ring[PN_BLE_CTRL_RING_CAP];
     uint8_t ctrl_head, ctrl_tail, ctrl_count;
-    pn_bt_event_t adv_ring[PN_BLE_ADV_RING_CAP];
     uint8_t adv_head, adv_tail, adv_count;
     ble_rx_item_t rx_ring[PN_BLE_RX_RING_CAP];
     uint8_t rx_head, rx_tail, rx_count;
@@ -164,6 +164,14 @@ typedef struct {
 } pn_device_ble_t;
 
 static pn_device_ble_t s_ble;
+// 两个环只由产品任务和 NimBLE 主机任务访问，锁与控制器数据留在片内。
+// Only product and NimBLE host tasks access these rings. Keep the lock and controller data internal.
+static pn_bt_event_t ctrl_ring[PN_BLE_CTRL_RING_CAP] PN_EXT_BSS_ATTR;
+static pn_bt_event_t adv_ring[PN_BLE_ADV_RING_CAP] PN_EXT_BSS_ATTR;
+static struct ble_npl_callout security_check;
+static uint32_t checking_epoch;
+static uint16_t checking_handle;
+static ble_addr_t bonded_identity;
 
 static uint64_t ble_now_ms(void) {
     return (uint64_t)(esp_timer_get_time() / 1000);
@@ -179,7 +187,7 @@ static void ble_push_ctrl(const pn_bt_event_t *ev) {
     if (!ev) return;
     portENTER_CRITICAL(&s_ble.q_mux);
     if (s_ble.ctrl_count < PN_BLE_CTRL_RING_CAP) {
-        s_ble.ctrl_ring[s_ble.ctrl_head] = *ev;
+        ctrl_ring[s_ble.ctrl_head] = *ev;
         s_ble.ctrl_head = (uint8_t)((s_ble.ctrl_head + 1u) % PN_BLE_CTRL_RING_CAP);
         s_ble.ctrl_count++;
     }
@@ -199,7 +207,7 @@ static void ble_push_adv(const pn_bt_event_t *ev) {
         s_ble.adv_tail = (uint8_t)((s_ble.adv_tail + 1u) % PN_BLE_ADV_RING_CAP);
         s_ble.adv_count--;
     }
-    s_ble.adv_ring[s_ble.adv_head] = *ev;
+    adv_ring[s_ble.adv_head] = *ev;
     s_ble.adv_head = (uint8_t)((s_ble.adv_head + 1u) % PN_BLE_ADV_RING_CAP);
     s_ble.adv_count++;
     portEXIT_CRITICAL(&s_ble.q_mux);
@@ -225,7 +233,7 @@ static bool ble_pop_ctrl(pn_bt_event_t *out) {
     bool ok = false;
     portENTER_CRITICAL(&s_ble.q_mux);
     if (s_ble.ctrl_count > 0u) {
-        *out = s_ble.ctrl_ring[s_ble.ctrl_tail];
+        *out = ctrl_ring[s_ble.ctrl_tail];
         s_ble.ctrl_tail = (uint8_t)((s_ble.ctrl_tail + 1u) % PN_BLE_CTRL_RING_CAP);
         s_ble.ctrl_count--;
         ok = true;
@@ -238,7 +246,7 @@ static bool ble_pop_adv(pn_bt_event_t *out) {
     bool ok = false;
     portENTER_CRITICAL(&s_ble.q_mux);
     if (s_ble.adv_count > 0u) {
-        *out = s_ble.adv_ring[s_ble.adv_tail];
+        *out = adv_ring[s_ble.adv_tail];
         s_ble.adv_tail = (uint8_t)((s_ble.adv_tail + 1u) % PN_BLE_ADV_RING_CAP);
         s_ble.adv_count--;
         ok = true;
@@ -725,7 +733,6 @@ static bool ble_adv_has_hid(const struct ble_hs_adv_fields *fields) {
 }
 
 static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
-    (void)arg;
     if (!event) return 0;
 
     uint32_t r_epoch, c_epoch;
@@ -734,7 +741,9 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
     r_epoch = s_ble.active_radio_epoch;
     c_epoch = s_ble.active_conn_epoch;
     pair_confirmed = s_ble.pair_confirmed;
+    ble_addr_t expected_identity = bonded_identity;
     portEXIT_CRITICAL(&s_ble.q_mux);
+    if (arg && (uint32_t)(uintptr_t)arg != c_epoch) return 0;
 
     switch (event->type) {
     case BLE_GAP_EVENT_DISC: {
@@ -801,6 +810,20 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
         memset(&desc, 0, sizeof(desc));
         bool have_desc = (ble_gap_conn_find(ch, &desc) == 0);
         if (pair_confirmed) {
+            struct ble_store_key_sec key = {0};
+            struct ble_store_value_sec record = {0};
+            if (have_desc) key.peer_addr = desc.peer_id_addr;
+            bool known = have_desc && ble_addr_cmp(&key.peer_addr, &expected_identity) == 0 &&
+                         ble_store_read_peer_sec(&key, &record) == 0 && record.ltk_present;
+            ESP_LOGI(BLE_TAG, "Bond lookup epoch=%lu handle=%u known=%d key_size=%u",
+                     (unsigned long)c_epoch, (unsigned)ch, (int)known, (unsigned)record.key_size);
+            if (!known) {
+                portENTER_CRITICAL(&s_ble.q_mux);
+                s_ble.pair_confirmed = false;
+                portEXIT_CRITICAL(&s_ble.q_mux);
+                (void)ble_gap_terminate(ch, BLE_ERR_REM_USER_CONN_TERM);
+                return 0;
+            }
             if (have_desc && desc.sec_state.encrypted) {
                 ESP_LOGI(BLE_TAG, "Connected bonded/active handle=%u already encrypted", (unsigned)ch);
                 pn_bt_event_t enc;
@@ -814,6 +837,13 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
             } else {
                 int rc = ble_gap_security_initiate(ch);
                 ESP_LOGI(BLE_TAG, "Connected bonded/active handle=%u sec_init rc=%d", (unsigned)ch, rc);
+                if (rc == 0 || rc == BLE_HS_EALREADY) {
+                    checking_epoch = c_epoch;
+                    checking_handle = ch;
+                    ble_npl_callout_reset(&security_check, ble_npl_time_ms_to_ticks32(500));
+                } else {
+                    (void)ble_gap_terminate(ch, BLE_ERR_REM_USER_CONN_TERM);
+                }
             }
         } else {
             /* 务实 V1：新设备绝不自动发起或放行配对，先弹窗等待用户显式确认。
@@ -834,6 +864,7 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
     }
 
     case BLE_GAP_EVENT_DISCONNECT: {
+        ble_npl_callout_stop(&security_check);
         portENTER_CRITICAL(&s_ble.q_mux);
         s_ble.conn_handle = BLE_HS_CONN_HANDLE_NONE;
         s_ble.enc_deferred = false;
@@ -886,7 +917,10 @@ static int ble_gap_event_cb(struct ble_gap_event *event, void *arg) {
 
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
         struct ble_gap_conn_desc desc;
-        if (pair_confirmed && ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+        portENTER_CRITICAL(&s_ble.q_mux);
+        bool replace = s_ble.explicit_pairing;
+        portEXIT_CRITICAL(&s_ble.q_mux);
+        if (replace && ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
             (void)ble_store_util_delete_peer(&desc.peer_id_addr);
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
@@ -1005,6 +1039,25 @@ static void ble_host_task(void *param) {
     vTaskDelete(NULL);
 }
 
+// 已绑定连接可能漏报加密完成。只在主机队列中复核同一连接的实时描述符。
+// Reconcile a missing encryption event against the same live connection on the NimBLE host queue.
+static void check_security(struct ble_npl_event *unused) {
+    (void)unused;
+    portENTER_CRITICAL(&s_ble.q_mux);
+    bool current = s_ble.active_conn_epoch == checking_epoch && s_ble.conn_handle == checking_handle &&
+                   s_ble.pair_confirmed;
+    portEXIT_CRITICAL(&s_ble.q_mux);
+    struct ble_gap_conn_desc desc;
+    if (!current || s_ble.disc.started || ble_gap_conn_find(checking_handle, &desc) != 0) return;
+    if (desc.sec_state.encrypted) {
+        struct ble_gap_event event = {.type = BLE_GAP_EVENT_ENC_CHANGE};
+        event.enc_change.conn_handle = checking_handle;
+        ble_gap_event_cb(&event, (void *)(uintptr_t)checking_epoch);
+    } else {
+        ble_npl_callout_reset(&security_check, ble_npl_time_ms_to_ticks32(500));
+    }
+}
+
 static bool ble_check_memory_gate_locked(void) {
     uint32_t int_free = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     uint32_t int_lrg = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -1070,6 +1123,10 @@ static int ble_start_stack_locked(uint32_t radio_epoch) {
 
     /* 注册并恢复 NVS 绑定存储（绝不擦除 NVS 或触碰 VCOM）。/ Register & restore NVS bond store. */
     ble_store_config_init();
+    if (ble_npl_callout_init(&security_check, nimble_port_get_dflt_eventq(), check_security, NULL) != 0) {
+        (void)nimble_port_deinit();
+        return -1;
+    }
 
     if (s_ble.host_done_sem) {
         (void)xSemaphoreTake(s_ble.host_done_sem, 0);
@@ -1085,6 +1142,7 @@ static int ble_start_stack_locked(uint32_t radio_epoch) {
         0);
     if (ok != pdPASS) {
         ESP_LOGE(BLE_TAG, "Failed to create nimble_host task");
+        ble_npl_callout_deinit(&security_check);
         (void)nimble_port_deinit();
         return -1;
     }
@@ -1132,6 +1190,7 @@ static void ble_stop_stack_locked(uint32_t timeout_ms) {
             ESP_LOGW(BLE_TAG, "Timed out waiting for nimble_host exit (%u ms)", (unsigned)wait_ms);
         }
     }
+    ble_npl_callout_deinit(&security_check);
     esp_err_t derr = nimble_port_deinit();
     if (derr != ESP_OK) {
         ESP_LOGW(BLE_TAG, "nimble_port_deinit err=%s", esp_err_to_name(derr));
@@ -1247,16 +1306,18 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
                 (void)ble_gap_conn_cancel();
                 bool is_active_peer = (e->peer_slot < PN_BT_MAX_PEERS &&
                                        s_ble.sm.registry.peers[e->peer_slot].state == PN_BT_PEER_ACTIVE);
-                portENTER_CRITICAL(&s_ble.q_mux);
-                s_ble.active_radio_epoch = e->radio_epoch;
-                s_ble.active_conn_epoch = e->conn_epoch;
-                s_ble.pair_confirmed = is_active_peer;
-                s_ble.enc_deferred = false;
-                portEXIT_CRITICAL(&s_ble.q_mux);
-
                 ble_addr_t peer;
                 peer.type = e->addr.type;
                 memcpy(peer.val, e->addr.val, PN_BT_ADDR_LEN);
+                portENTER_CRITICAL(&s_ble.q_mux);
+                if (is_active_peer) bonded_identity = peer;
+                s_ble.active_radio_epoch = e->radio_epoch;
+                s_ble.active_conn_epoch = e->conn_epoch;
+                s_ble.pair_confirmed = is_active_peer;
+                s_ble.explicit_pairing = false;
+                s_ble.enc_deferred = false;
+                portEXIT_CRITICAL(&s_ble.q_mux);
+
                 struct ble_gap_conn_params cp;
                 memset(&cp, 0, sizeof(cp));
                 cp.scan_itvl = 0x0010u;
@@ -1267,7 +1328,8 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
                 cp.supervision_timeout = 0x0190u; /* 4 s */
                 cp.min_ce_len = 0x0010u;
                 cp.max_ce_len = 0x0300u;
-                int rc = ble_gap_connect(s_ble.own_addr_type, &peer, 10000, &cp, ble_gap_event_cb, NULL);
+                int rc = ble_gap_connect(s_ble.own_addr_type, &peer, 10000, &cp, ble_gap_event_cb,
+                                         (void *)(uintptr_t)e->conn_epoch);
                 ESP_LOGI(BLE_TAG, "ble_gap_connect slot=%u type=%u %02X:%02X:%02X:%02X:%02X:%02X rc=%d",
                          (unsigned)e->peer_slot, (unsigned)peer.type,
                          (unsigned)peer.val[5], (unsigned)peer.val[4], (unsigned)peer.val[3],
@@ -1306,6 +1368,7 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
                 uint32_t r_ep, c_ep;
                 portENTER_CRITICAL(&s_ble.q_mux);
                 s_ble.pair_confirmed = true;
+                s_ble.explicit_pairing = true;
                 ch = s_ble.conn_handle;
                 deferred = s_ble.enc_deferred;
                 def_addr = s_ble.enc_deferred_addr;

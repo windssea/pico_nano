@@ -427,6 +427,15 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     assert(has_effect(&eff, PN_BT_EFF_WIFI_GRANTED));
     assert_rf_invariant(&sm);
 
+    // Wi-Fi 在另一页释放，进入蓝牙设置后才恢复绑定连接。/ Resume a bond on entering Settings after Wi-Fi released on another page.
+    pn_bt_sm_t delayed = sm;
+    pn_bt_set_reading_body(&delayed, false, t, &eff);
+    pn_bt_set_settings_visible(&delayed, false, t, &eff);
+    pn_bt_rf_release_wifi(&delayed, t, &eff);
+    assert(delayed.state == PN_BT_OFF && !delayed.live_bt);
+    pn_bt_set_settings_visible(&delayed, true, t, &eff);
+    assert(delayed.state == PN_BT_STARTING && has_effect(&eff, PN_BT_EFF_START_STACK));
+
     pn_bt_rf_release_wifi(&sm, t += 100u, &eff);
     assert(!sm.live_wifi && sm.live_bt && sm.state == PN_BT_STARTING && has_effect(&eff, PN_BT_EFF_START_STACK));
     assert_rf_invariant(&sm);
@@ -439,6 +448,12 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     assert(sm.state == PN_BT_CONNECTING && has_effect(&eff, PN_BT_EFF_CONNECT));
 
     const uint64_t expected_backoffs[3] = {1000u, 4000u, 12000u};
+    // 绑定连接一直没有加密事件也必须断开并进入有限退避。/ Missing encryption completion must disconnect and enter bounded backoff.
+    delayed = sm;
+    pn_bt_event_t up = {.kind=PN_BT_EV_LINK_UP,.radio_epoch=sm.radio_epoch,.conn_epoch=sm.conn_epoch};
+    pn_bt_sm_step(&delayed, &up, t, &eff);
+    pn_bt_tick(&delayed, t + PN_BT_PAIR_TIMEOUT_MS, &eff);
+    assert(delayed.state == PN_BT_IDLE && delayed.reconnect_scheduled && has_effect(&eff, PN_BT_EFF_DISCONNECT));
     for (unsigned attempt = 0; attempt < 3u; attempt++) {
         memset(&ev, 0, sizeof(ev));
         ev.kind = PN_BT_EV_LINK_DOWN;

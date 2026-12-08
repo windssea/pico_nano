@@ -1471,7 +1471,11 @@ static pn_status_t read_marks_load(void){
     if(status==PN_OK)status=pn_read_marks_files(&files,&data_media,&lease,"/data/progress",&io);
     if(status==PN_OK)status=pn_read_marks_load(&io,&pool,read_marks);
     if(lease.ticket)(void)pn_media_release(&data_media,&lease);
-    if(status==PN_EMPTY){memset(read_marks,0,sizeof *read_marks);status=PN_OK;}
+    if(status==PN_EMPTY || (status==PN_OK && !read_marks->count)){
+        pn_free(read_marks);
+        read_marks=NULL;
+        status=PN_OK;
+    }
     return status;
 }
 static pn_status_t read_marks_ensure(void){

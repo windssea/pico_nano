@@ -24,6 +24,16 @@ with tempfile.TemporaryDirectory() as directory:
         z.writestr('OPS/text.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body>'+ '<p>A quiet page. Read Pico remembers the original position.</p>'*240 +'</body></html>')
         z.writestr('OPS/cover.png',png())
     (books/'02-another.txt').write_text('Another book.\n'*200,encoding='utf-8')
+    # 空状态目录和 1 MiB 池必须显示首页、打开正文并正常翻页。/ A fresh 1 MiB session must render Home, open the book and turn pages.
+    limited=root/'limited'
+    limited.mkdir()
+    low=subprocess.run([sys.argv[1],'--library',str(books),'--budget','1048576','--state-dir',str(limited)],
+        env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_TIMING='1',
+                 PN_SIM_LIBRARY_SCRIPT='library,enter,next,previous,back,window-close'),
+        capture_output=True,text=True,timeout=120)
+    first_draw=next(line for line in low.stderr.splitlines() if line.startswith('profile phase=ui.shelf '))
+    assert low.returncode==0 and ' status=0 ' in first_draw and 'opening end status=0' in low.stdout,(first_draw,low.stdout)
+    assert low.stdout.count('library_turn pointer=0 status=0')>=2 and 'used=0 live=0' in low.stdout,low.stdout
     original=book.read_bytes()
     def run(script,frame_name):
         capture=root/frame_name;capture.mkdir()

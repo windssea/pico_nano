@@ -11,6 +11,7 @@
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_flash.h"
+#include "esp_log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -70,6 +71,9 @@ static pn_status_t signature(void *ctx,const uint8_t *data,size_t n,const uint8_
     return result==PSA_SUCCESS?PN_OK:PN_CORRUPT;
 }
 static pn_status_t flash_digest(ota_t *s,const esp_partition_t *part,uint32_t bytes,const uint8_t *expected){
+    // 清单下载完成后才为 Flash 读写分配内部缓冲。/ Reserve the flash buffer only after the manifest download.
+    if(!s->scratch)s->scratch=heap_caps_malloc(OTA_CHUNK,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    if(!s->scratch)return PN_NO_MEMORY;
     psa_hash_operation_t op=PSA_HASH_OPERATION_INIT;pn_status_t status=PN_OK;
     if(psa_hash_setup(&op,PSA_ALG_SHA_256)!=PSA_SUCCESS)return PN_IO;
     for(uint32_t at=0;at<bytes;){
@@ -162,7 +166,8 @@ static esp_http_client_handle_t http_open(ota_t *s,const char *url,uint32_t from
     for(unsigned redirects=0;redirects<4;redirects++){
         if(atomic_load(&s->stop)){*status=PN_CANCELLED;return NULL;}
         s->location[0]=0;s->range[0]=0;
-        esp_http_client_config_t config={.url=current,.crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=OTA_TIMEOUT_MS,.buffer_size=4096,.buffer_size_tx=1024,.disable_auto_redirect=true,.user_agent="PicoNano/OTA",.event_handler=http_event,.user_data=s};
+        // 与在线资源相同，SDK 的 malloc 接收缓冲走板级 PSRAM 优先档。/ Use the same PSRAM-preferred malloc size class as online assets.
+        esp_http_client_config_t config={.url=current,.crt_bundle_attach=esp_crt_bundle_attach,.timeout_ms=OTA_TIMEOUT_MS,.buffer_size=32*1024,.buffer_size_tx=1024,.disable_auto_redirect=true,.user_agent="PicoNano/OTA",.event_handler=http_event,.user_data=s};
         esp_http_client_handle_t h=esp_http_client_init(&config);if(!h)return NULL;
         if(from){char value[32];snprintf(value,sizeof value,"bytes=%lu-",(unsigned long)from);if(esp_http_client_set_header(h,"Range",value)!=ESP_OK){esp_http_client_cleanup(h);return NULL;}}
         if(esp_http_client_open(h,0)!=ESP_OK || esp_http_client_fetch_headers(h)<0){esp_http_client_cleanup(h);return NULL;}
@@ -253,7 +258,10 @@ static void worker(void *ctx){
         status=discover(s,url);
         if(status==PN_OK)status=fetch(s,url,envelope,sizeof envelope,&n);
         if(status==PN_OK)status=target(s);
-        if(status==PN_OK)status=pn_update_prepare(&s->update,envelope,n,PN_PRODUCT_VERSION,&s->target,&port,s);
+        if(status==PN_OK){
+            status=pn_update_prepare(&s->update,envelope,n,PN_PRODUCT_VERSION,&s->target,&port,s);
+            ESP_LOGI("pn_ota","Manifest bytes=%u prepare=%d",(unsigned)n,(int)status);
+        }
     }else status=download(s);
     if(status!=PN_OK)(void)pn_update_cancel(&s->update);
     s->result=status;atomic_store_explicit(&s->worker_done,true,memory_order_release);vTaskDelete(NULL);
@@ -268,7 +276,6 @@ pn_status_t pn_device_ota_open(pn_device_ota_t *out,const pn_device_wifi_config_
     if(!pn_device_ota_configured())return PN_UNSUPPORTED;
     ota_t *s=heap_caps_calloc(1,sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!s)return PN_NO_MEMORY;
     pn_status_t status=copy_config(s,config);if(status!=PN_OK){heap_caps_free(s);return status;}
-    s->scratch=heap_caps_malloc(OTA_CHUNK,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);if(!s->scratch){wipe_config(s);heap_caps_free(s);return PN_NO_MEMORY;}
     s->state.phase=PN_DEVICE_OTA_CONNECTING;out->impl=s;return PN_OK;
 }
 pn_status_t pn_device_ota_install(pn_device_ota_t *out,const pn_device_wifi_config_t *config,bool power_safe){

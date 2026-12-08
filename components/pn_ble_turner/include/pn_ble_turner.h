@@ -304,6 +304,7 @@ typedef struct {
     size_t scan_count;                           ///< 扫描表当前项数 / Current scan list count
     pn_bt_scan_item_t scan[PN_BT_MAX_SCAN];      ///< 扫描表 / Scan list
     uint64_t scan_deadline_ms;                   ///< 扫描截止时间 / Scan deadline
+    uint64_t security_deadline_ms;               ///< 当前连接等待加密的截止时间 / Encryption deadline for this connection
 
     pn_bt_pair_kind_t pair_kind;                 ///< 当前配对提示类型 / Active pairing prompt kind
     pn_bt_addr_t pair_addr;                      ///< 当前配对目标地址 / Active pairing target address

@@ -838,7 +838,9 @@ static pn_status_t ble_handle_event(pn_settings_ui_t *ui, su_t *u, int command,
             memset(&u->ble_req, 0, sizeof(u->ble_req));
             u->ble_req.peer_slot = 0xFFu;
             u->ble_req.addr = it->addr;
-            snprintf(u->ble_req.name, sizeof(u->ble_req.name), "%s", it->name);
+            size_t name_len = strnlen(it->name, sizeof(u->ble_req.name) - 1u);
+            memcpy(u->ble_req.name, it->name, name_len);
+            u->ble_req.name[name_len] = '\0';
             u->ble_req.has_hid = it->has_hid;
             ui->request = PN_SETUI_BLE_SCAN_PICK;
             return show(ui, present, ctx);

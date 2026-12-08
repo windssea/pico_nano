@@ -178,7 +178,9 @@ static esp_http_client_handle_t http_open_https(online_t *s, const char *url, ui
             .url = s->cur_url,
             .crt_bundle_attach = esp_crt_bundle_attach,
             .timeout_ms = ONLINE_HTTP_TIMEOUT_MS,
-            .buffer_size = 16384,
+            // HTTP 客户端用 malloc，32 KiB 接收缓冲在本板优先使用 PSRAM，留出内部 DMA 给 TLS。
+            // The HTTP client uses malloc. A 32 KiB receive buffer prefers PSRAM on this board, leaving internal DMA for TLS.
+            .buffer_size = 32 * 1024,
             .buffer_size_tx = 1024,
             .disable_auto_redirect = true,
             .user_agent = "PicoNano/OnlineAssets",

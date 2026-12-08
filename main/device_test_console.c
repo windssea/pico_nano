@@ -30,6 +30,22 @@
 #define STALL_MS 3000u ///< 手势超过按住时长后仍未完成即报停滞 / Report a stall when a gesture outlives its hold by this margin
 
 static const char *TAG="pn_test";
+static portMUX_TYPE failure_lock=portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    unsigned count;
+    size_t bytes;
+    uint32_t caps;
+    const char *allocator;
+} failure;
+
+// 回调可能在内存紧张或中断时执行，仅保存第一笔，串口任务稍后取走。
+// Save the first failure without allocating or logging in the allocator's context.
+static void allocation_failed(size_t bytes,uint32_t caps,const char *allocator){
+    portENTER_CRITICAL_SAFE(&failure_lock);
+    if(!failure.count){failure.bytes=bytes;failure.caps=caps;failure.allocator=allocator;}
+    failure.count++;
+    portEXIT_CRITICAL_SAFE(&failure_lock);
+}
 typedef struct {unsigned kind;uint64_t start,end;pn_status_t status;} record_t;
 typedef enum {GESTURE_IDLE,GESTURE_ARMED,GESTURE_DONE} gesture_state_t;
 static struct {
@@ -206,7 +222,16 @@ static void console_task(void *ctx){
         for(int i=0;i<n;i++){char ch=(char)bytes[i];
             if(ch=='\n' || ch=='\r'){if(used && !overflow){input[used]=0;if(!strncmp(input,"PNW1",4) || !strncmp(input,"PNW2 ",5))pn_device_workbench_diag_line(input);else execute(input);}else if(overflow)reply("PNT 0 err invalid");used=0;overflow=false;continue;}
             if(ch && used<sizeof input-1)input[used++]=ch;else overflow=true;}
-        poll_events();}
+        poll_events();
+        portENTER_CRITICAL(&failure_lock);
+        unsigned count=failure.count;
+        size_t size=failure.bytes;
+        uint32_t caps=failure.caps;
+        const char *allocator=failure.allocator;
+        failure.count=0;
+        portEXIT_CRITICAL(&failure_lock);
+        if(count)reply("PNT 0 alloc-failed bytes=%u caps=0x%x allocator=%s count=%u",(unsigned)size,(unsigned)caps,allocator,count);
+    }
 }
 void pn_device_test_console_start(pn_device_async_t *port,pn_test_console_shown_fn shown){
     if(!port || console.port)return;
@@ -215,6 +240,7 @@ void pn_device_test_console_start(pn_device_async_t *port,pn_test_console_shown_
     // 日志也改走驱动，与控制台共用同一发送环，整行写入不被拆开。/ Route logs through the driver too so they share the console's transmit ring and whole lines stay intact.
     usb_serial_jtag_vfs_use_driver();
     (void)esp_log_set_vprintf(log_line);
+    (void)heap_caps_register_failed_alloc_callback(allocation_failed);
 #if CONFIG_PM_ENABLE
     // 自动浅睡会让USB串口停止响应；诊断镜像常持禁浅睡锁，DFS降频保留。因此诊断镜像不能用于功耗测量。
     // Automatic light sleep stops the USB serial port; the diagnostic image permanently holds a no-light-sleep lock while keeping DFS, so it is unfit for power measurement.

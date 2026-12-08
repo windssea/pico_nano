@@ -439,7 +439,15 @@ static pn_status_t read_marks_load(library_t *s){
     pn_media_lease_t lease;pn_status_t status=pn_media_acquire(&s->state_media,PN_MEDIA_READ,&lease);if(status!=PN_OK)return status;
     pn_journal_files_t files;pn_journal_io_t io;status=pn_read_marks_files(&files,&s->state_media,&lease,s->state_dir,&io);
     if(status==PN_OK)status=pn_read_marks_load(&io,s->pool,s->read_marks);
-    (void)pn_media_release(&s->state_media,&lease);if(status==PN_EMPTY){memset(s->read_marks,0,sizeof *s->read_marks);status=PN_OK;}return status;
+    (void)pn_media_release(&s->state_media,&lease);
+    // 空快照由有效标志和空指针表示，首次书架绘制无需保留整张路径表。
+    // Cache a valid empty snapshot without pinning the full path table during shelf rendering.
+    if(status==PN_EMPTY || (status==PN_OK && !s->read_marks->count)){
+        pn_free(s->read_marks);
+        s->read_marks=NULL;
+        return PN_OK;
+    }
+    return status;
 }
 static pn_status_t read_marks_ensure(library_t *s){
     if(s->read_marks_valid)return PN_OK;

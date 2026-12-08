@@ -91,6 +91,7 @@ static void clear_pairing(pn_bt_sm_t *sm) {
 }
 
 static void clear_link_state(pn_bt_sm_t *sm) {
+    sm->security_deadline_ms = 0;
     sm->conn_epoch++;
     sm->link_up = false;
     sm->encrypted = false;
@@ -897,6 +898,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
     case PN_BT_EV_USER_PAIR_ACCEPT:
         if (sm->pair_kind == PN_BT_PAIR_JUST_WORKS) {
             clear_pairing(sm);
+            sm->security_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
             emit_simple(sm, effects, PN_BT_EFF_PAIR_ACCEPT);
             set_notice(sm, "已确认配对，正在加密验证…");
         }
@@ -1056,6 +1058,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         }
         sm->link_up = true;
         sm->state = PN_BT_SECURING;
+        sm->security_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
         set_notice(sm, "正在验证安全连接…");
         break;
 
@@ -1261,6 +1264,17 @@ void pn_bt_tick(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects) {
 
     /* 1. 解码器 150 ms 无松开合成 release（严格边界 elapsed >= 150）。/ 1. Decoder 150 ms synthetic release. */
     pn_bt_decoder_tick(&sm->decoder, now_ms);
+
+    if (sm->state == PN_BT_SECURING && sm->pair_kind == PN_BT_PAIR_NONE &&
+        sm->security_deadline_ms && now_ms >= sm->security_deadline_ms) {
+        bool bonded = sm->active_slot < PN_BT_MAX_PEERS &&
+                      sm->registry.peers[sm->active_slot].state == PN_BT_PEER_ACTIVE;
+        emit_simple(sm, effects, PN_BT_EFF_DISCONNECT);
+        clear_link_state(sm);
+        sm->state = PN_BT_IDLE;
+        if (bonded && (sm->reading_body_visible || sm->settings_visible)) schedule_next_reconnect(sm, now_ms);
+        set_notice(sm, "等待加密超时");
+    }
 
     /* 2. 扫描限时结束。/ 2. Limited scan timeout. */
     if (sm->state == PN_BT_SCANNING && sm->scan_deadline_ms > 0u && now_ms >= sm->scan_deadline_ms) {
@@ -1526,7 +1540,14 @@ void pn_bt_set_settings_visible(pn_bt_sm_t *sm, bool visible, uint64_t now_ms, p
     if (!sm) {
         return;
     }
+    bool entering = visible && !sm->settings_visible;
     sm->settings_visible = visible;
+    if (entering && sm->state == PN_BT_OFF && sm->registry.wanted &&
+        sm->block_reason == PN_BT_BLOCK_NONE && !sm->live_wifi && !sm->wifi_requested &&
+        !sm->sleep_requested && !sm->low_battery) {
+        int slot = find_first_active_peer(sm);
+        if (slot >= 0) initiate_connect_slot(sm, (uint8_t)slot, effects);
+    }
     if (!visible) {
         sm->pending_scan_after_start = false;
         if (sm->state == PN_BT_SCANNING) {
