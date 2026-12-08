@@ -63,8 +63,8 @@ typedef struct {
 /// 超宽/超高图在铺满时缩放后单边超过4096返回LIMIT。/ Cover scaling past 4096 on one side returns LIMIT.
 pn_status_t pn_wallpaper_prepare(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,
     pn_wallpaper_transform_t transform,size_t budget,pn_frame_t *out);
-/// 解码JPEG/PNG原图并居中裁剪为主页顶部横幅（684×146，柔化浅化以保证文字清晰）。
-/// Decode a JPEG/PNG image center-cropped into the Home top banner (684x146, softly washed for text legibility).
+/// 解码JPEG/PNG原图并居中裁剪为主页顶部横幅（684×146 原始4bpp灰阶；深浅在绘制阶段按设置实时混白）。
+/// Decode a JPEG/PNG image center-cropped into the Home top banner (684x146 raw 4bpp grayscale; shading is applied live when rendering).
 pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,size_t budget,pn_frame_t *out);
 /// 保留PNG灰度与透明度，错误不修改两个输出；不支持JPEG遮罩。
 /// Preserve PNG gray and alpha, leaving both outputs unchanged on errors; JPEG masks are unsupported.

@@ -8,6 +8,7 @@
  * English: catalog-list drawing preferring ready cover thumbnails over format placeholder cards, with complete paths retained by the controller.
  */
 #include "pn_shelf_view.h"
+#include "pn_home_prefs.h"
 #include "pn_workbench.h"
 #include <stdio.h>
 #include <string.h>
@@ -129,6 +130,22 @@ static void blit(pn_frame_t *frame,const pn_frame_t *cover,int x,int y){
         else{for(int cx=0;cx<cover->width;cx++)pn_frame_pixel(frame,x+cx,y+cy,pn_frame_get(cover,cx,cy));}
     }
 }
+/* 按深浅档位实时混白绘制原始灰阶首页横幅；原图档位直接走快速拷贝。/ Render a raw grayscale Home banner with live shade lookup; raw depth uses fast copy. */
+static void blit_banner(pn_frame_t *frame,const pn_frame_t *banner,int x,int y,uint8_t depth){
+    if(depth==PN_HOME_BANNER_DEPTH_RAW){blit(frame,banner,x,y);return;}
+    uint8_t lut[16];
+    for(unsigned i=0;i<16u;i++)lut[i]=pn_home_banner_shade((uint8_t)i,depth);
+    for(int cy=0;cy<banner->height;cy++){
+        if(!(x&1) && y+cy>=0 && y+cy<frame->height && x>=0 && x+banner->width<=frame->width){
+            const uint8_t *src=banner->pixels+(size_t)cy*banner->stride;
+            uint8_t *dst=frame->pixels+(size_t)(y+cy)*frame->stride+(size_t)x/2;
+            size_t pairs=(size_t)banner->width/2;
+            for(size_t i=0;i<pairs;i++){uint8_t b=src[i];dst[i]=(uint8_t)(lut[b&15u]|(lut[b>>4]<<4));}
+        }else{
+            for(int cx=0;cx<banner->width;cx++)pn_frame_pixel(frame,x+cx,y+cy,lut[pn_frame_get(banner,cx,cy)&15u]);
+        }
+    }
+}
 /* 面积平均缩放到w×h。/ Area-averaged scaling to w by h. */
 static void blit_scaled(pn_frame_t *frame,const pn_frame_t *cover,int x,int y,int w,int h){
     if(w==cover->width && h==cover->height){blit(frame,cover,x,y);return;}
@@ -208,12 +225,14 @@ static void mountain(pn_frame_t *frame,const int (*points)[2],size_t count,int b
         pn_frame_rect(frame,x,y,1,bottom-y,gray);
     }
 }
-/// 山形与纸页线只落在边角，文字区域保持白纸。/ Keep mountains and paper lines at the edges, leaving the text area white.
-static void home_ornament(pn_frame_t *frame){
+/// 山形与纸页线只落在边角，文字区域保持白纸；颜色随深浅档位实时映射。
+/// Keep mountains and paper lines at the edges, leaving the text area white; shade follows the banner depth preset.
+static void home_ornament(pn_frame_t *frame,uint8_t depth){
     static const int far[][2]={{318,176},{385,120},{420,140},{468,80},{508,122},{543,108},{620,160},{684,128}};
     static const int near[][2]={{394,178},{470,140},{516,158},{559,136},{613,172},{656,158},{684,174}};
-    mountain(frame,far,sizeof far/sizeof *far,180,14);mountain(frame,near,sizeof near/sizeof *near,180,13);
-    for(int i=0;i<5;i++)pn_w_line(frame,(float)(574+i*11),214.0f,632.0f,(float)(236+i*4),1.0f,14);
+    uint8_t far_g=pn_home_banner_shade(9,depth),near_g=pn_home_banner_shade(5,depth),line_g=pn_home_banner_shade(10,depth);
+    mountain(frame,far,sizeof far/sizeof *far,180,far_g);mountain(frame,near,sizeof near/sizeof *near,180,near_g);
+    for(int i=0;i<5;i++)pn_w_line(frame,(float)(574+i*11),214.0f,632.0f,(float)(236+i*4),1.0f,line_g);
 }
 /// 时长友好格式：不满1小时显示“X 分钟”，满1小时显示“X 小时 Y 分”。/ Friendly duration: "X 分钟" under 1 hour, "X 小时 Y 分" at or above 1 hour.
 static void format_duration_zh(uint64_t mins,char *out,size_t cap){
@@ -292,7 +311,7 @@ static pn_status_t home_row(const pn_catalog_page_t *page,pn_font_t *font,pn_fra
     return s;
 }
 static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options,int selected){
-    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit(frame,options->home_banner,0,50);else home_ornament(frame);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
+    int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit_banner(frame,options->home_banner,0,50,options->home_banner_depth);else home_ornament(frame,options->home_banner_depth);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
     if(s==PN_OK)s=pn_font_size(font,46);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"读书",32,122,300,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"拾起上次的阅读",32,162,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
@@ -525,7 +544,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     if(options->home)return home_render(page,font,frame,covers,options,selected);
     bool list=options->list_mode;size_t visible=pn_shelf_capacity(options);
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
-    if(options->entertainment)home_ornament(frame);
+    if(options->entertainment)home_ornament(frame,PN_HOME_BANNER_DEPTH_LIGHT);
     pn_status_t s=pn_w_status(font,frame);
     // 标题行：书库标题 + 统一高度（44px）的「A–Z」「排序」「摘录」「搜索」四枚柔和胶囊。
     // Title row: Library heading + four uniform-height (44 px) soft fog pills: A–Z, Sort, Excerpts, Search.

@@ -28,6 +28,7 @@
 #define PN_SETUI_SYSTEM_DEPTH 903 ///< 903..905 系统文字深浅 / Interface darkness presets
 #define PN_SETUI_CHAPTER_PERCENT 906 ///< 本章百分比 / Chapter percentage
 #define PN_SETUI_CHAPTER_PAGES 907 ///< 本章页码 / Chapter pages
+#define PN_SETUI_BANNER_DEPTH 908 ///< 908..911 首页横幅颜色深浅（浅/标准/深/原图）/ 908..911 Home banner shade (light/standard/dark/raw)
 #define PN_SETUI_SYSTEM_SIZE 900 ///< 900..902 系统字号 / System text size presets
 #define PN_SETUI_APPEARANCE 18 ///< 打开书架外观 / Open shelf appearance
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns

@@ -1,5 +1,6 @@
 /* 原生页面回归：导航、密度、长名、元数据与轻量焦点。/ Native-page regression: navigation, density, long titles, metadata and subtle focus. */
 #include "pn_shelf_view.h"
+#include "pn_home_prefs.h"
 #include "pn_stats_view.h"
 #include "pn_widgets.h"
 #include <assert.h>
@@ -249,9 +250,27 @@ int main(void){
      sorted.read_marks=rm;memcpy(before,bytes,684*1216/2);
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&sorted)==PN_OK && memcmp(before,bytes,684*1216/2));
      free(rm);
-     uint8_t *bpx=pn_alloc(&pool,684*146/2);pn_frame_t bframe;assert(bpx && pn_frame_bind(&bframe,bpx,684*146/2,684,146));pn_frame_clear(&bframe,12);
+     uint8_t *bpx=pn_alloc(&pool,684*146/2);pn_frame_t bframe;assert(bpx && pn_frame_bind(&bframe,bpx,684*146/2,684,146));pn_frame_clear(&bframe,4);
      pn_shelf_options_t custom_home=home;custom_home.home_header="腹有诗书气自华";custom_home.home_banner=&bframe;
-     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+     /* 自定义横幅四档深浅整条统一混白，无左右渐变；原图档位逐像素保留源灰阶。
+      * Custom banner applies all four shade presets uniformly across the full width; raw preserves exact source gray. */
+     static const uint8_t depths[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
+     uint8_t custom_px[4]={0},mtn_far[4]={0},mtn_near[4]={0};
+     for(int d=0;d<4;d++){
+         custom_home.home_banner=&bframe;custom_home.home_banner_depth=depths[d];
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         uint8_t left=pn_frame_get(&frame,20,60),mid=pn_frame_get(&frame,342,60),right=pn_frame_get(&frame,660,60);
+         assert(left==mid && mid==right && left==pn_home_banner_shade(4,depths[d]));
+         custom_px[d]=left;
+         /* 默认山水同样响应四档深浅。/ Default mountains follow the same four shade presets. */
+         custom_home.home_banner=NULL;
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         mtn_far[d]=pn_frame_get(&frame,468,120);mtn_near[d]=pn_frame_get(&frame,559,160);
+         assert(mtn_far[d]==pn_home_banner_shade(9,depths[d]) && mtn_near[d]==pn_home_banner_shade(5,depths[d]));
+     }
+     assert(custom_px[0]>custom_px[1] && custom_px[1]>custom_px[2] && custom_px[2]>custom_px[3] && custom_px[3]==4);
+     assert(mtn_far[0]>mtn_far[1] && mtn_far[1]>mtn_far[2] && mtn_far[2]>mtn_far[3]);
+     assert(mtn_near[0]>mtn_near[1] && mtn_near[1]>mtn_near[2] && mtn_near[2]>mtn_near[3]);
      pn_free(bpx);}
     /* 全局今日/本周不混用本书today_ms；底栏保持原纯图标像素。/ Global today/week never consume book today_ms; retain the existing icon-only navigation pixels. */
     memcpy(before,bytes,684*1216/2);strcpy(home.home_date,"10月20日 · 周二");

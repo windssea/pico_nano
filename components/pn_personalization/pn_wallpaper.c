@@ -126,18 +126,9 @@ pn_status_t pn_wallpaper_prepare_banner(pn_pool_t *pool,pn_media_t *media,const 
         int64_t ox=((int64_t)bw-(int64_t)dw)/2,oy=((int64_t)bh-(int64_t)dh)/2;
         pn_frame_clear(out,15);at.offset=0;
         pn_image_rect_t rect={(int)ox,(int)oy,(int)dw,(int)dh};
+        // 输出原始 4bpp 灰阶供缓存，渲染时按用户选择的横幅深浅档位统一混白。
+        // Output raw 4bpp grayscale for caching; rendering applies the chosen banner shade uniformly.
         status=pn_image_draw(&sub,&input,out,rect,&info);
-        if(status==PN_OK){
-            // 柔化并从左到右渐变浅化，让主页“读书”标题与日期在任意图片上保持清晰可读。
-            // Gently lighten with a left-to-right fade so the Home title and date stay legible over any photo.
-            for(int y=0;y<out->height;y++)for(int x=0;x<out->width;x++){
-                unsigned px=pn_frame_get(out,x,y);
-                unsigned wash=x<300?11u:x<460?(unsigned)(11-(x-300)*4/160):7u;
-                unsigned blended=(px*(16u-wash)+15u*wash+8u)/16u;
-                if(blended>15u)blended=15u;
-                pn_frame_pixel(out,x,y,(uint8_t)blended);
-            }
-        }
     }
     pn_status_t closed=pn_text_file_close(&file);
     return status==PN_OK?closed:status;

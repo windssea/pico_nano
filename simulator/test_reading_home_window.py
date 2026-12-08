@@ -48,4 +48,34 @@ with tempfile.TemporaryDirectory() as directory:
     assert out.startswith('navigation root=home count=1') and 'library_open name=01-file-name.epub' in out,out
     assert 'covers ready=' not in out,out
     assert book.read_bytes()==original and len(warm)>=3
-    print('reading home: actual EPUB metadata/PNG cover, empty/start, continue/return, warm cache, four tabs and no background overwrite passed')
+
+    # 首页横幅缓存原始灰阶，渲染时按「浅/标准/深/原图」四档整条统一混白并跨重启持久化。
+    # Home banner caches raw grayscale and applies the four shade presets uniformly across restarts.
+    wallpapers=root/'wallpapers';wallpapers.mkdir()
+    banners=root/'banners';banners.mkdir()
+    def solid_banner_png(val):
+        raw=b''.join(b'\0'+bytes([val])*684 for _ in range(146))
+        def chunk(tag,data):return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+        return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',684,146,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+    (banners/'dark-strip.png').write_bytes(solid_banner_png(68))
+    def run_banner(script,frame_name):
+        capture=root/frame_name;capture.mkdir()
+        result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state),'--cover-cache',str(cache),'--wallpaper-dir',str(wallpapers)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT=script,PN_SIM_FRAME_DIR=str(capture)),capture_output=True,text=True,timeout=120)
+        assert result.returncode==0 and 'used=0 live=0' in result.stdout,(result.stdout,result.stderr)
+        return result.stdout,[p.read_bytes().split(b'\n',3)[3] for p in sorted(capture.glob('*.pgm'))]
+
+    # 选中横幅并切到「浅」返回首页，验证整条浅化且左右一致。/ Pick banner and choose Light; Home renders uniformly washed.
+    out,light_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:200:520,tap:260:390,back,back,back,window-close','banner-light')
+    assert 'settings command=908 status=0' in out,out
+    home_light=light_frames[-1]
+    assert home_light[60*684+20]==home_light[60*684+342]==home_light[60*684+660]
+    # 切到「原图」并返回首页，验证整条显著变深且左右保持原图灰阶一致，重启后仍持久化。
+    # Switch to Raw and return Home; strip darkens uniformly to raw gray and persists across restart.
+    out,raw_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:596:390,back,back,back,window-close','banner-raw')
+    assert 'settings command=911 status=0' in out,out
+    home_raw=raw_frames[-1]
+    assert home_raw[60*684+20]==home_raw[60*684+342]==home_raw[60*684+660]
+    assert home_raw[60*684+342]<home_light[60*684+342]-80,(home_raw[60*684+342],home_light[60*684+342])
+    out,persist_frames=run_banner('window-close','banner-persist')
+    assert persist_frames[0][60*684+342]==home_raw[60*684+342]
+    print('reading home: actual EPUB metadata/PNG cover, empty/start, continue/return, warm cache, four tabs, banner shade presets and no background overwrite passed')

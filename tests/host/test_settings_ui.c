@@ -13,9 +13,11 @@
 static const char *capture;
 static unsigned presents;
 static unsigned last_sens_ink;
+static uint8_t last_banner_px;
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     (void)ctx;(void)profile;presents++;
     last_sens_ink=0;
+    last_banner_px=pn_frame_get(frame,548,260);
     for(int y=710;y<796;y+=2)for(int x=32;x<652;x+=2)if(pn_frame_get(frame,x,y)<=3)last_sens_ink++;
     if(capture){FILE *f=fopen(capture,"wb");assert(f);fprintf(f,"P5 684 1216 15 ");for(int y=0;y<1216;y++)for(int x=0;x<684;x++)fputc(pn_frame_get(frame,x,y),f);fclose(f);}
     return PN_OK;
@@ -257,14 +259,51 @@ int main(int argc,char **argv){
      assert(pn_home_banner_cache_save(&media,root,"demo.png",bpx,PN_HOME_BANNER_BYTES)==PN_OK);
      assert(pn_home_banner_cache_load(&media,root,"other.png",bout,PN_HOME_BANNER_BYTES)==PN_EMPTY);
      assert(pn_home_banner_cache_load(&media,root,"demo.png",bout,PN_HOME_BANNER_BYTES)==PN_OK && !memcmp(bpx,bout,PN_HOME_BANNER_BYTES));
+     /* v1 旧版已浅化缓存必须自动失效，触发按原始灰阶重解。/ Legacy v1 pre-washed banner cache must auto-invalidate so raw grayscale is rebuilt. */
+     {char cpath[512];snprintf(cpath,sizeof cpath,"%s/home_banner.raw",root);FILE *cf=fopen(cpath,"r+b");assert(cf);
+      assert(fseek(cf,4,SEEK_SET)==0);uint8_t v1[4]={1,0,0,0};assert(fwrite(v1,1,4,cf)==4);assert(fclose(cf)==0);}
+     assert(pn_home_banner_cache_load(&media,root,"demo.png",bout,PN_HOME_BANNER_BYTES)==PN_EMPTY);
      pn_home_banner_cache_clear(&media,root);
      assert(pn_home_banner_cache_load(&media,root,"demo.png",bout,PN_HOME_BANNER_BYTES)==PN_EMPTY);
      pn_free(bpx);pn_free(bout);}
+    /* 首页横幅深浅档位（0标准/1浅/2深/3原图）与界面字号/深浅独立持久化并验证非法值拒绝。
+     * Home banner shade presets (0 standard/1 light/2 dark/3 raw) persist alongside ui_size/ui_depth and reject invalid values. */
+    {pn_home_prefs_t hp=pn_home_prefs_default(),reread={0};
+     hp.ui_size=2;hp.ui_depth=1;hp.banner_depth=PN_HOME_BANNER_DEPTH_RAW;strcpy(hp.header,"测试横幅");
+     assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_OK && pn_home_prefs_load_dir(&media,root,&reread)==PN_OK);
+     assert(reread.ui_size==2 && reread.ui_depth==1 && reread.banner_depth==PN_HOME_BANNER_DEPTH_RAW && !strcmp(reread.header,"测试横幅"));
+     hp.banner_depth=4;assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_INVALID);
+     hp=pn_home_prefs_default();assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_OK);
+     assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_LIGHT)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_STANDARD));
+     assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_STANDARD)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK));
+     assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW));
+     assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW)==4);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,910)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,1010)==PN_SETUI_HOME_BANNER);
     assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_MOTTO,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_MOTTO_PRESET+1,present,NULL)==PN_OK && !strcmp(ui.home.header,"开卷有益") && !strcmp(pn_w_brand(),"开卷有益"));
     {pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && !strcmp(hp.header,"开卷有益"));}
     assert(pn_settings_ui_event(&ui,PN_SETUI_MOTTO_RESET,present,NULL)==PN_OK && !*ui.home.header && !*pn_w_brand());
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_HOME_BANNER,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEFAULT,present,NULL)==PN_OK);
+    {
+        static const int hb_cmds[]={
+            PN_SETUI_BACK,PN_SETUI_BANNER_DEFAULT,
+            PN_SETUI_BANNER_DEPTH,PN_SETUI_BANNER_DEPTH+1,PN_SETUI_BANNER_DEPTH+2,PN_SETUI_BANNER_DEPTH+3
+        };
+        scan_settings_hitboxes(&ui,hb_cmds,sizeof hb_cmds/sizeof hb_cmds[0]);
+        assert(pn_settings_ui_hit(&ui,260,390)==PN_SETUI_BANNER_DEPTH+0);
+        assert(pn_settings_ui_hit(&ui,372,390)==PN_SETUI_BANNER_DEPTH+1);
+        assert(pn_settings_ui_hit(&ui,484,390)==PN_SETUI_BANNER_DEPTH+2);
+        assert(pn_settings_ui_hit(&ui,596,390)==PN_SETUI_BANNER_DEPTH+3);
+        static const uint8_t want_depth[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
+        uint8_t mountain_px[4]={0};
+        for(int i=0;i<4;i++){
+            assert(pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEPTH+i,present,NULL)==PN_OK && ui.home.banner_depth==want_depth[i]);
+            pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.banner_depth==want_depth[i]);
+            /* 预览卡近山区域 (px+516=548, py+120=260) 应随四档逐级加深。/ Preview card near-mountain pixel deepens across all four presets. */
+            mountain_px[i]=last_banner_px;
+        }
+        assert(mountain_px[0]>mountain_px[1] && mountain_px[1]>mountain_px[2] && mountain_px[2]>mountain_px[3]);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEPTH+1,present,NULL)==PN_OK && ui.home.banner_depth==PN_HOME_BANNER_DEPTH_STANDARD);
+    }
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
     assert(pn_settings_ui_hit(&ui,100,1150)==PN_SETUI_HOME && pn_settings_ui_hit(&ui,260,1150)==PN_SETUI_SHELF && pn_settings_ui_hit(&ui,430,1150)==PN_SETUI_TRANSFER && pn_settings_ui_hit(&ui,600,1150)==-1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TRANSFER,present,NULL)==PN_OK && ui.request==PN_SETUI_TRANSFER && ui.active);ui.request=0;

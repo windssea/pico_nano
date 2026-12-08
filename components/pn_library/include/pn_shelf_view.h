@@ -74,7 +74,8 @@ typedef struct {
     bool home; ///< 首页读取实际最近快照，书库不画继续卡 / Home reads actual recent snapshots; library omits the continue card
     char home_date[40]; ///< owner准备的当地日期，空串表示未校时 / Owner-prepared local date; empty when unsynchronized
     const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示PicoNano / Custom Home top-left text; NULL/empty shows PicoNano
-    const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146），NULL使用默认山水 / Custom Home top banner frame (684x146); NULL uses default mountains
+    const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146原始灰阶），NULL使用默认山水 / Custom Home top banner frame (684x146 raw grayscale); NULL uses default mountains
+    uint8_t home_banner_depth; ///< 首页横幅颜色深浅（PN_HOME_BANNER_DEPTH_*，0为标准）/ Home banner shade (PN_HOME_BANNER_DEPTH_*, 0 standard)
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
