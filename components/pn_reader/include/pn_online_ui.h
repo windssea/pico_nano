@@ -48,12 +48,15 @@ typedef struct {
     pn_upload_kind_t kind; ///< 对应固定上传目录类别 / Target upload directory kind
     char name[128];        ///< UTF-8 文件名（不含路径）/ UTF-8 basename without path separators
     char stem[96];         ///< 展示名称（去扩展名）/ Display stem without extension
-    char path[192];        ///< 仓库相对路径（严格限于 assets/share/...）/ Relative repo path under assets/share/
+    char subtitle[96];     ///< 可选一行说明（如补字用途）/ Optional one-line summary (e.g. fallback font role)
+    char license[48];      ///< 可选许可协议简述 / Optional concise license name
+    char path[192];        ///< 仓库相对路径（严格限于 assets/share/... 或字体专用 assets/fonts/...）/ Relative repo path under assets/share/ or font-only assets/fonts/
     uint32_t size;         ///< 字节数 / File size in bytes
     uint16_t width;        ///< 原图宽（非图片为 0）/ Native image width (0 for non-image)
     uint16_t height;       ///< 原图高（非图片为 0）/ Native image height (0 for non-image)
     bool has_sha256;       ///< 是否含完整 SHA-256 / True if 32-byte SHA-256 is valid
     uint8_t sha256[32];    ///< 预期 SHA-256 摘要 / Expected SHA-256 digest
+    bool is_system_fallback; ///< 是否为全字集系统与阅读补字字库 / True for the full-charset system & reading fallback font
     bool installed;        ///< 本地存储卡固定目录中是否已存在 / Already present in target SD directory
 } pn_online_item_t;
 

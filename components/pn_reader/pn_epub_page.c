@@ -95,26 +95,32 @@ static void justify_row(layout_t *l,size_t end){
     if(align==PN_XHTML_ALIGN_CENTER || align==PN_XHTML_ALIGN_RIGHT || nodes[l->row].style.pre || nodes[l->row].style.heading)return;
     for(size_t i=l->row;i<end;i++)if(nodes[i].image_index!=UINT_MAX || nodes[i].style.pre)return;
     size_t vis_end=end;
-    while(vis_end>l->row && (nodes[vis_end-1].codepoint==' ' || nodes[vis_end-1].codepoint==9 || nodes[vis_end-1].codepoint==10))vis_end--;
+    while(vis_end>l->row && (nodes[vis_end-1].codepoint==' ' || nodes[vis_end-1].codepoint==9 || nodes[vis_end-1].codepoint==10 || nodes[vis_end-1].metrics.advance_64<=0))vis_end--;
     if(vis_end<=l->row+1)return;
     size_t first=l->row,last=vis_end-1;
-    while(first<last && (nodes[first].codepoint==' ' || nodes[first].codepoint==9 || nodes[first].codepoint==0x3000))first++;
+    while(first<last && (nodes[first].codepoint==' ' || nodes[first].codepoint==9 || nodes[first].codepoint==0x3000 || nodes[first].metrics.advance_64<=0))first++;
     if(first>=last)return;
     int32_t line_right=nodes[last].x_64+nodes[last].metrics.advance_64;
     int32_t extra=l->layout->width*64-line_right;
     if(extra<=0 || extra>l->layout->width*32)return;
     bool has_wide=false;
-    for(size_t i=first;i<=last;i++)if(wide_glyph(nodes[i].codepoint)){has_wide=true;break;}
-    size_t gaps=0;
+    for(size_t i=first;i<=last;i++)if(nodes[i].metrics.advance_64>0 && wide_glyph(nodes[i].codepoint)){has_wide=true;break;}
+    size_t gaps=0,prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=nodes[i-1].codepoint,curr=nodes[i].codepoint;
+        if(nodes[i].metrics.advance_64<=0)continue;
+        uint32_t prev=nodes[prev_idx].codepoint,curr=nodes[i].codepoint;
         if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))gaps++;
+        prev_idx=i;
     }
     if(!gaps)return;
     size_t seen=0;
+    prev_idx=first;
     for(size_t i=first+1;i<=last;i++){
-        uint32_t prev=nodes[i-1].codepoint,curr=nodes[i].codepoint;
-        if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
+        if(nodes[i].metrics.advance_64>0){
+            uint32_t prev=nodes[prev_idx].codepoint,curr=nodes[i].codepoint;
+            if(has_wide?!(pn_layout_word_char(prev) && pn_layout_word_char(curr)):(prev==' ' || prev==9))seen++;
+            prev_idx=i;
+        }
         if(seen)nodes[i].x_64+=(int32_t)(((int64_t)extra*(int64_t)seen+(int64_t)gaps/2)/(int64_t)gaps);
     }
 }

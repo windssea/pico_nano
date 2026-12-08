@@ -20,6 +20,9 @@ typedef struct {
 /// 仅接受单字体TrueType(glyf)或CFF(OTTO)源，最大32MiB；全部引擎分配走pool。
 /// Accept single-face TrueType (glyf) or CFF (OTTO) sources only, at most 32 MiB; all engine allocations use pool.
 pn_status_t pn_font_open(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels);
+/// 同 pn_font_open，但禁用内部界面回退引擎（供回退链各槽直接查字，避免重复加载应急UI子集）。
+/// Like pn_font_open, but disables the internal UI fallback engine so chain slots probe only their own face.
+pn_status_t pn_font_open_direct(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels);
 /// 深栈执行函数：同步执行fn(ctx)后返回true；不能提供深栈时返回false且不得执行。/ Deep-stack runner: run fn(ctx) synchronously and return true; return false without running when no deep stack is available.
 typedef bool (*pn_font_deep_runner_t)(void (*fn)(void *),void *ctx);
 /// 板级端口注册：CFF轮廓（OTTO）的FreeType解释器单帧约16KiB栈，载入/光栅这类字形交给runner在大栈上执行；未注册时直接调用（主机）。
@@ -32,6 +35,10 @@ void pn_font_close(pn_font_t *font);
 pn_status_t pn_font_move(pn_font_t *destination,pn_font_t *source,pn_pool_t *pool);
 /// 仅验证活动字体源/取消，不加载或绘制字形。/ Validate the active font source/cancellation without loading or drawing glyphs.
 pn_status_t pn_font_source_ready(const pn_font_t *);
+/// 读取引擎当前绑定的字体源快照（不执行IO，不转移所有权）。/ Read the font source snapshot bound to an open engine without I/O or ownership transfer.
+pn_status_t pn_font_source(const pn_font_t *,pn_text_source_t *);
+/// 判断两个字体源是否同源（避免回退链重复打开同一内置或外置字库）。/ Check whether two font sources denote the same face so fallback chains avoid duplicate opens.
+bool pn_font_source_same(const pn_text_source_t *,const pn_text_source_t *);
 /// 释放可重建的字形/度量缓存，保留字体源、字号和引擎；不访问文件或硬件。/ Free rebuildable glyph/metric caches while retaining the source, size and engine; no file or hardware I/O.
 void pn_font_trim(pn_font_t *font);
 /// 合成字重-4细..12特粗，0原字形；按字号比例加/减描边，字宽不变以保持分页；改变时丢弃本引擎字形缓存。
@@ -102,6 +109,8 @@ pn_status_t pn_font_validate(pn_font_t *);
 
 /// 完整系统源是否仍有效；仅查询，不重新打开。/ Whether the complete system source remains valid; query without reopening.
 bool pn_font_system_available(void);
+/// 获取当前已核验且有效的TF完整系统字体源；缺卡或失效时静默返回false。/ Obtain the currently verified TF complete system font source; silently returns false when absent or invalid.
+bool pn_font_system_source(pn_text_source_t *);
 /// 整书编译可选预留8192项字宽表，受原字形预算约束；失败保留旧缓存，不进行IO或改变度量。/ Optionally reserve 8192 metric slots for whole-book compilation within the existing glyph budget; failure preserves the old cache, with no I/O or changed metrics.
 bool pn_font_index_metrics(pn_font_t *);
 /// 仅报告需先关闭消费者的保留外置源；不校验取消/介质，不是可读取证明。

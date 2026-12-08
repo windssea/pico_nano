@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "fonts": [
+    {
+      "id": "harmonyos-sans-sc",
+      "name": "HarmonyOS_Sans_SC_Regular.ttf",
+      "stem": "HarmonyOS Sans SC 完整中文字库",
+      "subtitle": "全字集系统与阅读补字 · 含简繁与完整标点符号",
+      "description": "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用",
+      "ext": "ttf",
+      "path": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+      "size": 8261128,
+      "sha256": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+      "license": "HarmonyOS Sans 许可协议",
+      "license_path": "assets/fonts/HarmonyOS_Sans_LICENSE.txt",
+      "license_sha256": "327e0147d4a3ca2d89e81abce45b210576b0f9fe2b29d900f64b58039f12a102",
+      "source": "Huawei HarmonyOS Sans",
+      "role": "system-fallback",
+      "zip_name": "PicoNano-font-harmonyos-sc.zip",
+      "zip_size": 5602474,
+      "zip_sha256": "339fc3dcffade6612cfe8b03da456fb693ad68db4063454689f4b860fc8c3388"
+    }
+  ]
+}

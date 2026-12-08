@@ -34,6 +34,10 @@ class InstallerPage(unittest.TestCase):
         root = Path(temporary.name)
         for path in ("installer", "assets/share", "assets/dicts", "releases/pico_nano-0.0.57-esp32s3"):
             copytree(ROOT / path, root / path)
+        fonts_dst = root / "assets/fonts"
+        fonts_dst.mkdir(parents=True, exist_ok=True)
+        for name in ("HarmonyOS_Sans_SC_Regular.ttf", "HarmonyOS_Sans_LICENSE.txt", "packs-manifest.json"):
+            copyfile(ROOT / "assets/fonts" / name, fonts_dst / name)
         (root / "docs").mkdir(parents=True, exist_ok=True)
         for doc in ("docs/CHANGELOG.md", "docs/INSTALLATION.md"):
             copyfile(ROOT / doc, root / doc)
@@ -103,6 +107,14 @@ class InstallerPage(unittest.TestCase):
             self.assertTrue((self.site / item["path"]).is_file())
             self.assertGreater(item.get("width", 0), 0)
             self.assertGreater(item.get("height", 0), 0)
+        font_cat = cats["font"]
+        self.assertGreaterEqual(font_cat["count"], 1)
+        self.assertTrue((self.site / font_cat["pack"]["path"]).is_file())
+        harmony = next(i for i in font_cat["items"] if i["name"] == "HarmonyOS_Sans_SC_Regular.ttf")
+        self.assertTrue((self.site / harmony["path"]).is_file())
+        self.assertTrue((self.site / harmony["licensePath"]).is_file())
+        self.assertTrue((self.site / harmony["pack"]["path"]).is_file())
+        self.assertEqual(harmony.get("role"), "system-fallback")
         self.assertTrue((self.site / "assets/share/manifest.json").is_file())
         ids = {attrs["id"] for _, attrs in Page(self.site).elements if "id" in attrs}
         for required_id in ("share-section", "share-tabs", "share-grid", "share-lightbox", "share-pack-gitee"):

@@ -32,7 +32,7 @@ static const cat_spec_t CAT_SPECS[PN_ONLINE_MAX_CATS] = {
     {"background", "阅读背景", "阅读页底纹与纸感背景图",           PN_UPLOAD_BACKGROUND, true,  false},
     {"banner",     "首页横幅", "主页顶部横幅装饰图",               PN_UPLOAD_BANNER,     true,  false},
     {"cover",      "图书封面", "与书同名的电子书封面图",           PN_UPLOAD_COVER,      true,  false},
-    {"font",       "阅读字体", "TTF / OTF 开源中文与西文字体",     PN_UPLOAD_FONT,       false, false},
+    {"font",       "字体",     "全字集补字与开源阅读字体（TTF / OTF）", PN_UPLOAD_FONT,       false, false},
     {"book",       "公开书籍", "EPUB / TXT 公版与开源电子书",      PN_UPLOAD_BOOK,       false, false},
 };
 
@@ -67,8 +67,11 @@ static bool parse_sha256_hex(const char *hex, uint8_t out[32]) {
     return true;
 }
 
-static bool safe_relative_share_path(const char *path) {
-    if (!path || strncmp(path, "assets/share/", 13u) != 0) return false;
+static bool safe_relative_share_path(const char *path, pn_upload_kind_t kind) {
+    if (!path) return false;
+    bool ok_prefix = strncmp(path, "assets/share/", 13u) == 0 ||
+                     (kind == PN_UPLOAD_FONT && strncmp(path, "assets/fonts/", 13u) == 0);
+    if (!ok_prefix) return false;
     size_t len = strlen(path);
     if (len <= 13u || len >= 192u) return false;
     for (size_t i = 0; i < len; i++) {
@@ -160,13 +163,16 @@ pn_status_t pn_online_parse_manifest(const char *json, size_t len, pn_online_cat
             if (out->item_count >= PN_ONLINE_MAX_ITEMS) break;
             const cJSON *j_name = cJSON_GetObjectItemCaseSensitive(entry, "name");
             const cJSON *j_stem = cJSON_GetObjectItemCaseSensitive(entry, "stem");
+            const cJSON *j_sub = cJSON_GetObjectItemCaseSensitive(entry, "subtitle");
+            const cJSON *j_lic = cJSON_GetObjectItemCaseSensitive(entry, "license");
+            const cJSON *j_role = cJSON_GetObjectItemCaseSensitive(entry, "role");
             const cJSON *j_path = cJSON_GetObjectItemCaseSensitive(entry, "path");
             const cJSON *j_size = cJSON_GetObjectItemCaseSensitive(entry, "size");
             const cJSON *j_sha = cJSON_GetObjectItemCaseSensitive(entry, "sha256");
             const cJSON *j_w = cJSON_GetObjectItemCaseSensitive(entry, "width");
             const cJSON *j_h = cJSON_GetObjectItemCaseSensitive(entry, "height");
             if (!cJSON_IsString(j_name) || !cJSON_IsString(j_path) || !cJSON_IsNumber(j_size)) continue;
-            if (!safe_basename(j_name->valuestring) || !safe_relative_share_path(j_path->valuestring)) continue;
+            if (!safe_basename(j_name->valuestring) || !safe_relative_share_path(j_path->valuestring, spec->kind)) continue;
             double sz = j_size->valuedouble;
             if (sz <= 0.0 || sz > 64.0 * 1024.0 * 1024.0) continue;
 
@@ -186,6 +192,15 @@ pn_status_t pn_online_parse_manifest(const char *json, size_t len, pn_online_cat
                 copy_str(it->stem, sizeof it->stem, j_stem->valuestring);
             } else {
                 strip_ext(it->name, it->stem, sizeof it->stem);
+            }
+            if (cJSON_IsString(j_sub) && *j_sub->valuestring) {
+                copy_str(it->subtitle, sizeof it->subtitle, j_sub->valuestring);
+            }
+            if (cJSON_IsString(j_lic) && *j_lic->valuestring) {
+                copy_str(it->license, sizeof it->license, j_lic->valuestring);
+            }
+            if (cJSON_IsString(j_role) && !strcmp(j_role->valuestring, "system-fallback")) {
+                it->is_system_fallback = true;
             }
             copy_str(it->path, sizeof it->path, j_path->valuestring);
             it->size = (uint32_t)sz;
@@ -305,7 +320,7 @@ const char *pn_online_apply_hint(pn_upload_kind_t kind) {
         case PN_UPLOAD_BACKGROUND: return "可在阅读内「排版 → 阅读背景」中选择应用";
         case PN_UPLOAD_BANNER:     return "可在「设置 → 书架与主页 → 首页横幅」中选择应用";
         case PN_UPLOAD_COVER:      return "与书同名的封面会在书架自动生效";
-        case PN_UPLOAD_FONT:       return "可在「设置 → 字体管理」或书内字体中选用";
+        case PN_UPLOAD_FONT:       return "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用";
         case PN_UPLOAD_BOOK:       return "已加入书库，返回书架即可阅读";
         default:                   return "已保存至设备存储卡";
     }
@@ -414,6 +429,8 @@ static pn_status_t render_grid(pn_font_t *font, pn_frame_t *frame, const pn_onli
     } else if (cat->is_image && view->thumbs_loaded < on_page) {
         snprintf(sub, sizeof sub, "共 %u 项 · 正在加载缩略图 %u/%u · 点击可预览下载",
                  (unsigned)cat->count, (unsigned)view->thumbs_loaded, on_page);
+    } else if (cat->kind == PN_UPLOAD_FONT) {
+        snprintf(sub, sizeof sub, "共 %u 款 · 存入 /piconano/fonts，下载即自动补字", (unsigned)cat->count);
     } else {
         snprintf(sub, sizeof sub, "共 %u 项 · 点击任意素材预览并下载到设备", (unsigned)cat->count);
     }
@@ -457,10 +474,23 @@ static pn_status_t render_grid(pn_font_t *font, pn_frame_t *frame, const pn_onli
         pn_w_card(frame, LIST_Y, (int)on_page);
         for (unsigned i = 0; i < on_page && s == PN_OK; i++) {
             const pn_online_item_t *it = &catalog->items[cat->first_item + start + i];
-            char sz[32];
+            char sz[32], row_sub[144];
             format_size(it->size, sz, sizeof sz);
-            s = pn_w_card_row(font, frame, it->stem, sz, it->installed ? "已下载" : "下载",
+            if (it->license[0]) {
+                snprintf(row_sub, sizeof row_sub, "%s · %s", sz, it->license);
+            } else if (it->subtitle[0]) {
+                snprintf(row_sub, sizeof row_sub, "%s · %s", sz, it->subtitle);
+            } else {
+                copy_str(row_sub, sizeof row_sub, sz);
+            }
+            s = pn_w_card_row(font, frame, it->stem, row_sub, it->installed ? "已安装" : "下载",
                               cat_icon(cat->kind), PN_ROW_CHEVRON, LIST_Y + (int)i * CAT_ROW_H, i + 1u == on_page);
+        }
+        int note_y = LIST_Y + (int)on_page * CAT_ROW_H + 24;
+        if (s == PN_OK && cat->kind == PN_UPLOAD_FONT && note_y + 172 < PAGER_Y) {
+            s = pn_w_callout(font, frame,
+                "下载完整中文字库后，退出在线下载即自动用于系统界面与阅读缺字兜底，也可在「设置 → 字体管理」中选用。",
+                note_y, 152, 4u);
         }
     }
 
@@ -487,7 +517,10 @@ static pn_status_t render_detail(pn_font_t *font, pn_frame_t *frame, const pn_on
     if (view->item_index >= cat->count) return render_grid(font, frame, view);
     const pn_online_item_t *it = &catalog->items[cat->first_item + view->item_index];
 
-    pn_status_t s = pn_w_header(font, frame, "< 返回", cat->title, it->installed ? "已下载" : NULL);
+    pn_status_t s = pn_w_header(font, frame, "< 返回", cat->title, it->installed ? (cat->kind == PN_UPLOAD_FONT ? "已安装" : "已下载") : NULL);
+
+    char meta[160], sz[32];
+    format_size(it->size, sz, sizeof sz);
 
     if (cat->is_image) {
         if (view->detail_preview) {
@@ -512,40 +545,82 @@ static pn_status_t render_detail(pn_font_t *font, pn_frame_t *frame, const pn_on
             }
         }
         pn_w_outline(frame, PREV_X - 2, PREV_Y - 2, PN_ONLINE_PREV_W + 4, PN_ONLINE_PREV_H + 4, 2, PN_UI_INK);
-    } else {
-        pn_w_round_fill(frame, PN_UI_MARGIN, 240, 620, 320, PN_UI_CARD_RADIUS, PN_UI_SURFACE);
-        pn_w_round_stroke(frame, PN_UI_MARGIN, 240, 620, 320, PN_UI_CARD_RADIUS, 1.0f, PN_UI_RULE);
-        pn_w_icon(frame, cat_icon(cat->kind), PN_UI_WIDTH / 2 - 40, 310, 80, PN_UI_INK);
-        if (s == PN_OK && pn_font_size(font, 28) == PN_OK) {
-            s = pn_w_text_ex(font, frame, it->name, PN_UI_MARGIN + 24, 444, 572, PN_ALIGN_CENTER, PN_UI_INK, true);
-        }
-        if (s == PN_OK && pn_font_size(font, 24) == PN_OK) {
-            s = pn_w_text_ex(font, frame, pn_online_apply_hint(cat->kind), PN_UI_MARGIN + 24, 496, 572,
-                             PN_ALIGN_CENTER, PN_UI_MUTED, false);
-        }
-    }
 
-    int info_y = cat->is_image ? 794 : 640;
-    if (s == PN_OK && pn_font_size(font, 30) == PN_OK) {
-        s = pn_w_text_ex(font, frame, it->stem, PN_UI_MARGIN, info_y, 620, PN_ALIGN_CENTER, PN_UI_INK, true);
-    }
-    char meta[128], sz[32];
-    format_size(it->size, sz, sizeof sz);
-    if (it->width && it->height) {
-        snprintf(meta, sizeof meta, "%u×%u · %s · 目录 /%s",
-                 (unsigned)it->width, (unsigned)it->height, sz, pn_upload_directory(it->kind));
+        int info_y = 794;
+        if (s == PN_OK && pn_font_size(font, 30) == PN_OK) {
+            s = pn_w_text_ex(font, frame, it->stem, PN_UI_MARGIN, info_y, 620, PN_ALIGN_CENTER, PN_UI_INK, true);
+        }
+        if (it->width && it->height) {
+            snprintf(meta, sizeof meta, "%u×%u · %s · 目录 /%s",
+                     (unsigned)it->width, (unsigned)it->height, sz, pn_upload_directory(it->kind));
+        } else {
+            snprintf(meta, sizeof meta, "%s · 目录 /%s", sz, pn_upload_directory(it->kind));
+        }
+        if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
+            s = pn_w_text_ex(font, frame, meta, PN_UI_MARGIN, info_y + 42, 620, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        }
+        if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
+            const char *hint = (view->status_line && *view->status_line)
+                             ? view->status_line
+                             : (it->installed ? pn_online_apply_hint(it->kind) : "下载后自动做 SHA-256 校验并安全写入存储卡");
+            s = pn_w_text_lines_centered_ex(font, frame, hint, PN_UI_MARGIN + 16, info_y + 84, 588, 2, 32,
+                                            it->installed ? PN_UI_INK : PN_UI_MUTED, false, NULL);
+        }
     } else {
-        snprintf(meta, sizeof meta, "%s · 目录 /%s", sz, pn_upload_directory(it->kind));
-    }
-    if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
-        s = pn_w_text_ex(font, frame, meta, PN_UI_MARGIN, info_y + 42, 620, PN_ALIGN_CENTER, PN_UI_MUTED, false);
-    }
-    if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
-        const char *hint = (view->status_line && *view->status_line)
-                         ? view->status_line
-                         : (it->installed ? pn_online_apply_hint(it->kind) : "下载后自动做 SHA-256 校验并安全写入存储卡");
-        s = pn_w_text_lines_centered_ex(font, frame, hint, PN_UI_MARGIN + 16, info_y + 84, 588, 2, 32,
-                                        it->installed ? PN_UI_INK : PN_UI_MUTED, false, NULL);
+        // 字体/书籍详情卡：顶部纸墨信息卡 + 许可与用途说明 + 底部进度与一键安装按钮（兼顾 100% / 112% 界面字号）。
+        // Font/book detail card: paper-ink info panel + license & fallback usage callout + action button (safe at 100% and 112% UI scale).
+        pn_w_round_fill(frame, PN_UI_MARGIN, 148, 620, 404, PN_UI_CARD_RADIUS, PN_UI_SURFACE);
+        pn_w_round_stroke(frame, PN_UI_MARGIN, 148, 620, 404, PN_UI_CARD_RADIUS, it->installed ? 2.0f : 1.0f,
+                          it->installed ? PN_UI_INK : PN_UI_RULE);
+        pn_w_icon(frame, cat_icon(cat->kind), PN_UI_WIDTH / 2 - 36, 178, 72, PN_UI_INK);
+        if (s == PN_OK && pn_font_size(font, 28) == PN_OK) {
+            s = pn_w_text_lines_centered_ex(font, frame, it->stem, PN_UI_MARGIN + 24, 294, 572, 2, 40, PN_UI_INK, true, NULL);
+        }
+        if (s == PN_OK && pn_font_size(font, 21) == PN_OK) {
+            s = pn_w_text_ex(font, frame, it->name, PN_UI_MARGIN + 24, 384, 572, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        }
+        if (s == PN_OK && pn_font_size(font, 21) == PN_OK) {
+            char lic_line[128];
+            if (it->license[0]) {
+                snprintf(lic_line, sizeof lic_line, "许可：%s · 大小 %s", it->license, sz);
+            } else {
+                snprintf(lic_line, sizeof lic_line, "大小 %s · 目录 /%s", sz, pn_upload_directory(it->kind));
+            }
+            s = pn_w_text_ex(font, frame, lic_line, PN_UI_MARGIN + 24, 424, 572, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        }
+        if (s == PN_OK) {
+            int pill_w = it->installed ? 220 : 260, pill_h = 46;
+            int pill_x = PN_UI_WIDTH / 2 - pill_w / 2, pill_y = 472;
+            pn_w_round_fill(frame, pill_x, pill_y, pill_w, pill_h, 23, it->installed ? PN_UI_INK : PN_UI_PAPER);
+            pn_w_round_stroke(frame, pill_x, pill_y, pill_w, pill_h, 23, 1.5f, it->installed ? PN_UI_INK : PN_UI_RULE);
+            if (pn_font_size(font, 22) == PN_OK) {
+                s = pn_w_text_ex(font, frame, it->installed ? "已安装到本机" : "未安装 · 可一键获取",
+                                 pill_x + 12, pill_y + 31, pill_w - 24, PN_ALIGN_CENTER,
+                                 it->installed ? PN_UI_PAPER : PN_UI_MUTED, it->installed);
+            }
+        }
+
+        if (s == PN_OK && pn_font_size(font, 24) == PN_OK) {
+            const char *sub_line = it->subtitle[0] ? it->subtitle : pn_online_apply_hint(it->kind);
+            s = pn_w_text_lines_centered_ex(font, frame, sub_line, PN_UI_MARGIN + 12, 602, 596, 2, 36, PN_UI_INK, false, NULL);
+        }
+        snprintf(meta, sizeof meta, "目标目录 /%s · SHA-256 与结构校验", pn_upload_directory(it->kind));
+        if (s == PN_OK && pn_font_size(font, 21) == PN_OK) {
+            s = pn_w_text_ex(font, frame, meta, PN_UI_MARGIN + 12, 686, 596, PN_ALIGN_CENTER, PN_UI_MUTED, false);
+        }
+        if (s == PN_OK && cat->kind == PN_UPLOAD_FONT) {
+            s = pn_w_callout(font, frame,
+                "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用。全程经完整性校验后原子落盘，不改动已有字体。",
+                716, 176, 4u);
+        }
+        if (s == PN_OK && pn_font_size(font, 22) == PN_OK) {
+            const char *hint = (view->status_line && *view->status_line)
+                             ? view->status_line
+                             : (it->installed ? "已就绪：退出在线下载后自动生效，也可重新下载覆盖校验"
+                                              : "点击下方按钮即开始下载并自动校验安装");
+            s = pn_w_text_lines_centered_ex(font, frame, hint, PN_UI_MARGIN + 16, 932, 588, 2, 32,
+                                            it->installed ? PN_UI_INK : PN_UI_MUTED, false, NULL);
+        }
     }
 
     // 下载进度条 / Download progress bar
@@ -564,7 +639,10 @@ static pn_status_t render_detail(pn_font_t *font, pn_frame_t *frame, const pn_on
             snprintf(label, sizeof label, "下载中 %u%%（点击取消）", (unsigned)view->download_percent);
             s = pn_w_button(font, frame, label, PN_UI_MARGIN, DL_BTN_Y, 620, DL_BTN_H, 0u);
         } else {
-            s = pn_w_button(font, frame, it->installed ? "已下载 · 重新下载" : "下载到设备",
+            const char *btn_label = it->installed
+                ? (cat->kind == PN_UPLOAD_FONT ? "已安装 · 重新下载" : "已下载 · 重新下载")
+                : (cat->kind == PN_UPLOAD_FONT ? "一键下载安装" : "下载到设备");
+            s = pn_w_button(font, frame, btn_label,
                             PN_UI_MARGIN, DL_BTN_Y, 620, DL_BTN_H, it->installed ? 0u : PN_W_SELECTED);
         }
     }

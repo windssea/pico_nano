@@ -425,7 +425,7 @@ function renderShareCategory(share, catId) {
     const metaEl = document.createElement("p");
     metaEl.className = "share-card-meta";
     const dims = item.width && item.height ? `${item.width}×${item.height}` : "";
-    metaEl.textContent = [dims, kib(item.size || 0)].filter(Boolean).join(" · ");
+    metaEl.textContent = [dims, item.license || "", kib(item.size || 0)].filter(Boolean).join(" · ");
     const actions = document.createElement("div");
     actions.className = "share-card-actions";
     const dl = document.createElement("a");
@@ -434,6 +434,15 @@ function renderShareCategory(share, catId) {
     dl.download = item.name;
     dl.textContent = cat.kind === "image" ? "下载原图" : "下载文件";
     actions.append(dl);
+    if (cat.kind === "font" && item.licensePath) {
+      const lic = document.createElement("a");
+      lic.className = "share-preview-link";
+      lic.href = item.licensePath;
+      lic.target = "_blank";
+      lic.rel = "noopener noreferrer";
+      lic.textContent = "许可协议";
+      actions.append(lic);
+    }
     if (cat.kind === "image") {
       const prevBtn = document.createElement("button");
       prevBtn.type = "button";

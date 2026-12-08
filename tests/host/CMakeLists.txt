@@ -438,6 +438,7 @@ foreach(case ble_prefs ble_turner font_io source_cache reader_toolbar font_compo
     target_link_libraries(test_${case} PRIVATE pn_core)
     add_test(NAME ${case} COMMAND test_${case})
 endforeach()
+target_compile_definitions(test_online_ui PRIVATE PN_REPO_ROOT="${PN_ROOT}")
 target_link_options(test_font_cache PRIVATE -Wl,--wrap=FT_Load_Glyph)
 # 字体身份夹具从固定测试目录解析，不依赖构建目录深度。/ Resolve font-identity fixtures from a fixed test directory, independent of build-directory depth.
 set_tests_properties(font_identity font_identity_immutable style_ui PROPERTIES WORKING_DIRECTORY "${PN_ROOT}/tests")
@@ -751,6 +752,12 @@ add_test(NAME toc_ui COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/t
 add_executable(test_font_chain test_font_chain.c)
 target_link_libraries(test_font_chain PRIVATE pn_core)
 add_test(NAME font_chain COMMAND test_font_chain ${PN_ROOT}/tests/fixtures/font-fallback.ttf)
+
+add_executable(test_font_fallback_chain test_font_fallback_chain.c)
+target_include_directories(test_font_fallback_chain PRIVATE ${PN_ROOT}/components/pn_reader)
+target_link_libraries(test_font_fallback_chain PRIVATE pn_core)
+target_compile_options(test_font_fallback_chain PRIVATE -UNDEBUG)
+add_test(NAME font_fallback_chain COMMAND test_font_fallback_chain ${PN_ROOT}/tests/fixtures/font-fallback.ttf ${PN_ROOT}/assets/fonts/HarmonyOS_Sans_SC_Regular.ttf)
 
 add_executable(test_vertical_brackets test_vertical_brackets.c)
 target_include_directories(test_vertical_brackets PRIVATE ${PN_ROOT}/components/pn_reader)

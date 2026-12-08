@@ -12,6 +12,11 @@ import shutil
 import struct
 import zipfile
 
+try:
+    from . import build_font_packs
+except ImportError:
+    import build_font_packs
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GITEE_SHARE_REPO = "windssea/pico_nano"
 GITEE_SHARE_TAG = "share-assets"
@@ -101,8 +106,8 @@ SHARE_CATEGORIES = (
         "dir": "font",
         "title": "字体分享",
         "shortTitle": "字体",
-        "badge": "TTF / OTF 开源字体",
-        "description": "可合法再分发的开源阅读字体（TTF / OTF），支持网页实时试看字形并下载导入设备。",
+        "badge": "TTF / OTF 开源与补字字体",
+        "description": "可合法再分发的阅读与全字集补字字体（TTF / OTF）；下载完整中文字库后自动用于系统与阅读缺字兜底，也可在字体管理中选用。",
         "uploadTarget": "传书页「字体」（/piconano/fonts/）",
         "extensions": (".ttf", ".otf"),
         "previewMode": "font",
@@ -182,9 +187,47 @@ def scan_share_assets(root, gitee_repo=GITEE_SHARE_REPO, gitee_tag=GITEE_SHARE_T
         folder = share_root / spec["dir"]
         items = []
         pack_entries = []
+        seen_names = set()
+        if spec["id"] == "font":
+            curated_fonts, curated_packs = build_font_packs.read_font_packs_manifest(root)
+            for cf in curated_fonts:
+                font_file = root / cf["path"]
+                lic_file = root / cf["license_path"]
+                font_data = font_file.read_bytes()
+                lic_data = lic_file.read_bytes()
+                entry = {
+                    "id": cf["id"],
+                    "name": cf["name"],
+                    "stem": cf["stem"],
+                    "subtitle": cf.get("subtitle", ""),
+                    "description": cf.get("description", ""),
+                    "ext": cf["ext"],
+                    "relPath": cf["path"],
+                    "path": cf["path"],
+                    "size": cf["size"],
+                    "sha256": cf["sha256"],
+                    "license": cf["license"],
+                    "licensePath": cf["license_path"],
+                    "source": cf.get("source", ""),
+                    "role": cf.get("role", ""),
+                    "pack": {
+                        "fileName": cf["zip_name"],
+                        "path": f"assets/share-packs/{cf['zip_name']}",
+                        "giteeUrl": gitee_share_download_url(cf["zip_name"], gitee_repo, gitee_tag),
+                        "size": cf["zip_size"],
+                        "sha256": cf["zip_sha256"],
+                    },
+                }
+                items.append(entry)
+                seen_names.add(cf["name"])
+                pack_entries.append((f"PicoNano-{spec['id']}/{font_file.name}", font_data))
+                pack_entries.append((f"PicoNano-{spec['id']}/{lic_file.name}", lic_data))
+                packs[cf["zip_name"]] = curated_packs[cf["zip_name"]]
         if folder.is_dir():
             for path in sorted(folder.iterdir(), key=lambda p: p.name):
                 if not path.is_file() or path.name.startswith(".") or path.name.lower() == "readme.md":
+                    continue
+                if path.name in seen_names:
                     continue
                 ext = path.suffix.lower()
                 if ext not in spec["extensions"]:
@@ -541,10 +584,16 @@ def build(out, latest_only=False):
     share_out.mkdir(parents=True, exist_ok=True)
     for cat in share_manifest["categories"]:
         for item in cat["items"]:
-            src = ROOT / "assets/share" / item["relPath"]
-            dst = share_out / item["relPath"]
+            src = ROOT / item["path"]
+            dst = out / item["path"]
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
+            lic_rel = item.get("licensePath")
+            if lic_rel:
+                lic_src = ROOT / lic_rel
+                lic_dst = out / lic_rel
+                lic_dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(lic_src, lic_dst)
     (share_out / "manifest.json").write_text(json.dumps(share_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if share_packs:
         packs_out = out / "assets/share-packs"

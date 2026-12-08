@@ -333,8 +333,8 @@
         "fileName": "PicoNano-share-mask.zip",
         "path": "assets/share-packs/PicoNano-share-mask.zip",
         "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-mask.zip",
-        "size": 4379622,
-        "sha256": "c10929db002430e2a958812cef65cb7a103533012b806d79138c47ca33f7872d"
+        "size": 4380825,
+        "sha256": "b4da302f9a2cd4dee6b8f9a45d334a9b75b78b34c2dc4346a1efcdc4e0e9f588"
       }
     },
     {
@@ -789,8 +789,8 @@
         "fileName": "PicoNano-share-wallpaper.zip",
         "path": "assets/share-packs/PicoNano-share-wallpaper.zip",
         "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-wallpaper.zip",
-        "size": 2259843,
-        "sha256": "bb21c5af27775ceb6b321f44ec3d8b0b780da1f4f1cac16706437e9fdc1dc200"
+        "size": 2259894,
+        "sha256": "ac12cb1fd95dcc39d0b5c2d7670126bc8eb2cb198a6d5a4938710a53b18a9ba8"
       }
     },
     {
@@ -1179,8 +1179,8 @@
         "fileName": "PicoNano-share-background.zip",
         "path": "assets/share-packs/PicoNano-share-background.zip",
         "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-background.zip",
-        "size": 65505,
-        "sha256": "432aa873f6745bbf9c43ca3244a1c09c8449b24dc32c73fcaa8402854f79bf9e"
+        "size": 65615,
+        "sha256": "a1965ea1e9df81a281403af024336e5e992c7c919de4a5d7cd1361dd1b321c65"
       }
     },
     {
@@ -1558,8 +1558,8 @@
         "fileName": "PicoNano-share-banner.zip",
         "path": "assets/share-packs/PicoNano-share-banner.zip",
         "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-banner.zip",
-        "size": 380222,
-        "sha256": "3f98986d40d1020c9962323bab14639042f440a7c307a8663c87d82e750f8f0e"
+        "size": 380228,
+        "sha256": "1f3beac992cd3f4f1b76e2fbb5c80ad32005f4ce9855b75e3e06bc5e0911182a"
       }
     },
     {
@@ -1948,8 +1948,8 @@
         "fileName": "PicoNano-share-cover.zip",
         "path": "assets/share-packs/PicoNano-share-cover.zip",
         "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-cover.zip",
-        "size": 274170,
-        "sha256": "31c810340a350790e70caa5f5da912674a20dcc44837379d990c53fda89901e8"
+        "size": 274169,
+        "sha256": "343704a07f567072ad1aadb86e68b8b57839a9a102f3eb6988023b3fc8a04fba"
       }
     },
     {
@@ -1958,17 +1958,48 @@
       "dir": "font",
       "title": "字体分享",
       "shortTitle": "字体",
-      "badge": "TTF / OTF 开源字体",
-      "description": "可合法再分发的开源阅读字体（TTF / OTF），支持网页实时试看字形并下载导入设备。",
+      "badge": "TTF / OTF 开源与补字字体",
+      "description": "可合法再分发的阅读与全字集补字字体（TTF / OTF）；下载完整中文字库后自动用于系统与阅读缺字兜底，也可在字体管理中选用。",
       "uploadTarget": "传书页「字体」（/piconano/fonts/）",
       "previewMode": "font",
       "extensions": [
         ".ttf",
         ".otf"
       ],
-      "count": 0,
-      "totalSize": 0,
-      "items": []
+      "count": 1,
+      "totalSize": 8261128,
+      "items": [
+        {
+          "id": "harmonyos-sans-sc",
+          "name": "HarmonyOS_Sans_SC_Regular.ttf",
+          "stem": "HarmonyOS Sans SC 完整中文字库",
+          "subtitle": "全字集系统与阅读补字 · 含简繁与完整标点符号",
+          "description": "下载后自动用于系统与阅读缺字兜底，也可在字体管理中选用",
+          "ext": "ttf",
+          "relPath": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+          "path": "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf",
+          "size": 8261128,
+          "sha256": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+          "license": "HarmonyOS Sans 许可协议",
+          "licensePath": "assets/fonts/HarmonyOS_Sans_LICENSE.txt",
+          "source": "Huawei HarmonyOS Sans",
+          "role": "system-fallback",
+          "pack": {
+            "fileName": "PicoNano-font-harmonyos-sc.zip",
+            "path": "assets/share-packs/PicoNano-font-harmonyos-sc.zip",
+            "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-font-harmonyos-sc.zip",
+            "size": 5602474,
+            "sha256": "339fc3dcffade6612cfe8b03da456fb693ad68db4063454689f4b860fc8c3388"
+          }
+        }
+      ],
+      "pack": {
+        "fileName": "PicoNano-share-font.zip",
+        "path": "assets/share-packs/PicoNano-share-font.zip",
+        "giteeUrl": "https://gitee.com/windssea/pico_nano/releases/download/share-assets/PicoNano-share-font.zip",
+        "size": 5602530,
+        "sha256": "8e142659cded05ab699eca2fbc7afe53846dc1f00ee8948a2e5ee3655bb00985"
+      }
     },
     {
       "id": "book",

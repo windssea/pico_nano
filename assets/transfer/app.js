@@ -639,7 +639,9 @@ function renderOnlineCategory(preferredId){
   sendBtn.textContent=busy?'拉取中…':token?'发送到设备':'加入待传';
   sendBtn.onclick=()=>{importOnlineAsset(cat.id,item,Boolean(token)).catch(()=>{});};
   actions.append(sendBtn);
-  info.append(title,meta,actions);card.append(info);grid.append(card);
+  info.append(title,meta);
+  if(item.description){const desc=document.createElement('p');desc.className='online-card-meta';desc.textContent=item.description;info.append(desc);}
+  info.append(actions);card.append(info);grid.append(card);
  }
 }
 async function loadOnlineCatalog(preferredSourceId){

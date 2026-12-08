@@ -31,7 +31,7 @@ pn_status_t pn_transfer_hub_render(pn_font_t *font,pn_frame_t *frame,const pn_tr
     else snprintf(lan,sizeof lan,"%s",info->hotspot?"先在热点传书网页里保存家庭网络":wireless_off);
     if(s==PN_OK)s=pn_w_card_row(font,frame,"局域网传书",lan,NULL,PN_ICON_TRANSFER,PN_ROW_ROOT_TEXT | (info->lan?PN_ROW_CHEVRON:0u),CHANNEL_Y+ROW_H,false);
     char online[96];
-    if(info->online)snprintf(online,sizeof online,"连网预览下载锁屏壁纸、遮罩、背景与素材");
+    if(info->online)snprintf(online,sizeof online,"连网下载锁屏壁纸、遮罩、补字字体与素材");
     else snprintf(online,sizeof online,"%s",info->hotspot?"先在设置或热点传书里保存家庭网络":wireless_off);
     if(s==PN_OK)s=pn_w_card_row(font,frame,"在线下载",online,NULL,PN_ICON_IMAGE,PN_ROW_ROOT_TEXT | (info->online?PN_ROW_CHEVRON:0u),CHANNEL_Y+ONLINE_ROW*ROW_H,false);
     if(s==PN_OK)s=pn_w_card_row(font,frame,"USB 传输",info->usb?"连接电脑直接复制，期间暂停阅读":"此运行环境未接入 USB 读卡",NULL,PN_ICON_IMPORT,PN_ROW_ROOT_TEXT | (info->usb?PN_ROW_CHEVRON:0u),CHANNEL_Y+USB_ROW*ROW_H,true);

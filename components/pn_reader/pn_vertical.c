@@ -83,7 +83,7 @@ static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsign
 }
 pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,uint32_t previous,uint32_t next,int u,int baseline,int advance,int px,bool italic,bool prepared,uint8_t ink,int reverse){
     int center=view->width-baseline+px*3/8;
-    if(cp==32 || cp==0x3000)return PN_OK;
+    if(cp==32 || cp==0x3000 || pn_font_codepoint_ignored(cp))return PN_OK;
     int direction=bracket_direction(cp);
     if(direction || (role!=0 && cp>=33 && cp<127 && !(cp>='0' && cp<='9'))){
         uint32_t reference=0;

@@ -1671,7 +1671,7 @@ static bool refresh_last(pn_catalog_item_t *last){
 static void system_font_ready(void){
     pn_w_handoff_font_close();
     static uint32_t reported_epoch;static bool reported;
-    if(sd_media.available && !usb.open && !transfer.impl){
+    if(sd_media.available && !usb.open && !transfer.impl && !online_assets.impl){
         bool opening=!pn_font_system_available();uint64_t started=now_ms();(void)started;
         // 有效性检查也会返回协作取消；取消不是源失效，不能拆掉仍有效的界面缓存。
         // Availability also observes cooperative cancellation; cancellation is not source invalidation and must not tear down valid UI caches.
@@ -2960,7 +2960,7 @@ static void paint_online(bool full){
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,684u*1216u/2u);pn_frame_t frame;pn_font_t font={0};
     pn_w_font_scope_t scope={0};(void)pn_w_font_scope_begin(&scope,&pool,NULL);
     pn_status_t s=pn_frame_bind(&frame,pixels,684u*1216u/2u,684,1216)?PN_OK:PN_NO_MEMORY;
-    if(s==PN_OK){pn_text_source_t builtin=pn_font_builtin_source();s=pn_font_open(&font,&pool,&builtin,28);}
+    if(s==PN_OK){pn_text_source_t builtin=pn_font_builtin_source();s=pn_font_open(&font,&pool,&builtin,28);if(s==PN_OK)font.interface_text=true;}
     if(s==PN_OK)s=pn_device_online_render(&online_assets,&font,&frame);
     if(s==PN_OK)s=present(NULL,&frame,full?PN_REFRESH_GC16:PN_REFRESH_GL16);
     pn_w_font_scope_end(&scope);

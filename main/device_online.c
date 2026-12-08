@@ -40,7 +40,9 @@ static const char *TAG = "pn_online";
 #define ONLINE_PREVIEW_IMG_MAX (2u * 1024u * 1024u)
 #define ONLINE_PAGE_RAW_MAX (512u * 1024u) ///< 当前页单图原字节缓存上限（点开详情与下载零二次拉取）/ Per-slot raw cache cap for instant detail & install
 #define ONLINE_DECODE_POOL_LIMIT (3u * 1024u * 1024u)
-#define ONLINE_UPLOAD_POOL_LIMIT (512u * 1024u)
+// 全字集 CJK TTF 校验阶段需在 PSRAM 池中加载字表，保持 3 MiB 预算避免大字体误报内存不足。
+// Full-charset CJK TTF validation loads SFNT tables in the PSRAM pool; keep a 3 MiB budget to prevent false OOM.
+#define ONLINE_UPLOAD_POOL_LIMIT (3u * 1024u * 1024u)
 #define ONLINE_THUMB_MAGIC 0x31544E50u ///< "PNT1"
 #define ONLINE_THUMB_CACHE_DIR PN_SD_PRIVATE "/online_thumbs"
 
@@ -891,6 +893,11 @@ static void do_download_item(online_t *s) {
     }
 
     if (st == PN_OK) {
+        xSemaphoreTake(s->lock, portMAX_DELAY);
+        s->download_percent = 100;
+        snprintf(s->status_line, sizeof s->status_line, "正在校验完整性与文件格式…");
+        s->dirty = true;
+        xSemaphoreGive(s->lock);
         st = s->work_item.has_sha256 ? pn_upload_complete(&upload, &s->work_req.digest) : pn_upload_complete_stream(&upload);
     } else if (upload_open) {
         (void)pn_upload_cancel(&upload);
@@ -908,7 +915,11 @@ static void do_download_item(online_t *s) {
         if (ci < s->catalog.cat_count && ii < s->catalog.categories[ci].count) {
             s->catalog.items[s->catalog.categories[ci].first_item + ii].installed = true;
         }
-        snprintf(s->status_line, sizeof s->status_line, "下载完成！%s", pn_online_apply_hint(s->work_item.kind));
+        if (s->work_item.kind == PN_UPLOAD_FONT && (s->work_item.is_system_fallback || !strcmp(s->work_item.name, "HarmonyOS_Sans_SC_Regular.ttf"))) {
+            snprintf(s->status_line, sizeof s->status_line, "安装完成！退出后自动用于系统与阅读缺字兜底，也可在字体管理选用");
+        } else {
+            snprintf(s->status_line, sizeof s->status_line, "下载完成！%s", pn_online_apply_hint(s->work_item.kind));
+        }
         ESP_LOGI(TAG, "Installed online asset: %s/%s (%lu B) stack_hwm=%u",
                  pn_upload_directory(s->work_item.kind), s->work_item.name, (unsigned long)s->work_item.size,
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
@@ -916,6 +927,8 @@ static void do_download_item(online_t *s) {
         snprintf(s->status_line, sizeof s->status_line, "已取消下载。");
     } else if (st == PN_CORRUPT) {
         snprintf(s->status_line, sizeof s->status_line, "下载校验未通过（摘要或格式异常），未写入文件。");
+    } else if (st == PN_NO_MEMORY) {
+        snprintf(s->status_line, sizeof s->status_line, "临时内存不足，未能完成校验，原文件未改动。");
     } else if (st == PN_LIMIT) {
         snprintf(s->status_line, sizeof s->status_line, "存储卡剩余空间不足或文件超出限制。");
     } else {

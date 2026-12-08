@@ -62,6 +62,12 @@ def share_release_body(manifest_doc, github_repo):
         pack = cat.get("pack")
         if pack:
             lines.append(f"- **{cat['title']}**（{cat['count']} 项）：`{pack['fileName']}` → 上传至{cat['uploadTarget']}")
+            if cat["id"] == "font":
+                for item in cat.get("items", []):
+                    item_pack = item.get("pack")
+                    if item_pack:
+                        lic = f"（{item['license']}）" if item.get("license") else ""
+                        lines.append(f"  - **{item.get('stem', item['name'])}**{lic}：`{item_pack['fileName']}`")
         else:
             lines.append(f"- **{cat['title']}**：待补充（放入 `assets/share/{cat['dir']}/` 后自动同步）")
     dicts = manifest_doc.get("dictionaries", [])

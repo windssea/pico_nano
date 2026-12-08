@@ -275,6 +275,15 @@ static memo_t *memo_find(const pn_text_file_t *f,bool exact){
 bool pn_text_file_immutable(const pn_text_source_t *source){
     return source && source->read_at==read_at && source->validate==validate && source->ctx && memo_usable(source->ctx);
 }
+bool pn_text_file_same(const pn_text_source_t *a,const pn_text_source_t *b){
+    if(!a || !b)return false;
+    if(a->read_at!=read_at || a->validate!=validate || !a->ctx || b->read_at!=read_at || b->validate!=validate || !b->ctx)return false;
+    const pn_text_file_t *fa=a->ctx,*fb=b->ctx;
+    if(fa==fb)return true;
+    if(!fa->handle || !fb->handle || fa->size!=fb->size)return false;
+    if(fa->media==fb->media && !strcmp(fa->path,fb->path))return true;
+    return fa->identity_known && fb->identity_known && !memcmp(fa->identity.sha256,fb->identity.sha256,32);
+}
 static void memo_store(const pn_text_file_t *f,const pn_book_id_t *id){
     if(!memo_usable(f) || strlen(f->path)>=PN_TEXT_FILE_PATH_MAX)return;
     memo_t *m=memo_find(f,false);if(!m){m=&memo[memo_next];memo_next=(memo_next+1u)%MEMO_SLOTS;}

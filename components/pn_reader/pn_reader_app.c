@@ -376,14 +376,14 @@ static pn_status_t paint_text(app_t *a,pn_frame_t *frame,const pn_page_glyph_t *
             pn_reader_excerpt_mask_t *mask=a->highlight_count && a->style.reading_line?&excluded:NULL;
             if(a->highlight_count)txt_row_highlights(a,&viewport,glyphs,i,r,hpx,qpx,mask);
             size_t l=i;
-            while(l<r && (glyphs[l].source.codepoint<=32 || glyphs[l].source.codepoint==0x3000 || pn_chapter_hidden(glyphs[l].chapter_mark)))l++;
+            while(l<r && (glyphs[l].source.codepoint<=32 || glyphs[l].source.codepoint==0x3000 || glyphs[l].advance_64<=0 || pn_chapter_hidden(glyphs[l].chapter_mark)))l++;
             if(a->style.reading_line && l<r && !(glyphs[l].heading && a->style.chapter_style)){
                 int gx0=0,gx1=pn_flow_inline(&a->style),gy=g->baseline+guide_below,row_px=glyphs[l].heading?hpx:glyphs[l].quote?qpx:a->style.pixels;
                 if(follow){
                     int min_x=INT_MAX,max_x=0;
                     for(size_t k=l;k<r;k++){
                         uint32_t cp=glyphs[k].source.codepoint;
-                        if(cp==10 || cp==9 || cp==' ' || cp==0x3000)continue;
+                        if(cp==10 || cp==9 || cp==' ' || cp==0x3000 || glyphs[k].advance_64<=0)continue;
                         int x0=glyphs[k].x_64/64,x1=(glyphs[k].x_64+glyphs[k].advance_64+63)/64;
                         if(x0<min_x)min_x=x0;
                         if(x1>max_x)max_x=x1;
@@ -726,7 +726,7 @@ static pn_status_t warm_glyph(void *ctx,const pn_page_glyph_t *g){
     pn_status_t s=changed?ensure_size(a,want_px):PN_OK;
     pn_font_choice_t choice;
     if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,g->heading?0:g->quote?1:2,chain(a),g->heading?a->style.chapter_face:g->quote?a->style.quote_face:PN_FONT_FACE_BODY,g->source.codepoint,&choice);
-    if(s==PN_OK)s=pn_font_warm(choice.font,g->source.codepoint,g->x_64);
+    if(s==PN_OK)s=choice.ignored?PN_EMPTY:pn_font_warm(choice.font,choice.codepoint,g->x_64);
     if(changed){pn_status_t r=ensure_size(a,a->style.pixels);if(s==PN_OK)s=r;}
     return s;
 }

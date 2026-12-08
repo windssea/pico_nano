@@ -70,7 +70,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
  if(status==PN_OK && u->mode==0){
   bool system=s->current.primary.kind==PN_FONT_RESIDENT;
   status=font_card(font,frame,s->inherited?"当前：跟随全局字体":"恢复全局字体（当前：本书独立）",s->inherited?"已使用全局默认 · 点选下方仅对本书生效":"点此清除本书独立设置，恢复跟随全局默认",INHERIT_Y,DEFAULT_H,s->inherited,!s->inherited,false);
-  if(status==PN_OK)status=font_card(font,frame,"系统字体",system && !s->inherited?"本书独立指定 · 自动补字":"仅设置本书 · 自动补字",RESIDENT_Y,DEFAULT_H,system && !s->inherited,false,true);
+  if(status==PN_OK)status=font_card(font,frame,"系统字体",system && !s->inherited?"本书独立指定 · 自动多层补字":"仅设置本书 · 自动多层补字",RESIDENT_Y,DEFAULT_H,system && !s->inherited,false,true);
   char count[128];snprintf(count,sizeof count,"已安装 %zu 款",s->page.total);
   if(status==PN_OK)status=label(font,frame,"外置字体",32,TARGET_Y,300,26,PN_UI_MUTED,PN_ALIGN_LEFT);
   if(status==PN_OK)status=label(font,frame,count,352,TARGET_Y,300,24,PN_UI_MUTED,PN_ALIGN_RIGHT);
@@ -80,7 +80,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
    if(active)snprintf(note,sizeof note,"%s",s->inherited?"当前全局默认":"本书单独指定");else snprintf(note,sizeof note,"%llu KB · 点选应用",(unsigned long long)((s->page.items[i].size+1023)/1024));
    status=font_card(font,frame,name,note,LIST_Y0+(int)i*LIST_PITCH,LIST_PITCH-8,active,s->focus_visible && i==u->selected,true);
   }
-  if(status==PN_OK && !s->page.count)status=label(font,frame,"暂无外置字体，请在传书中上传",32,LIST_Y0+64,620,28,PN_UI_MUTED,PN_ALIGN_LEFT);
+  if(status==PN_OK && !s->page.count)status=label(font,frame,"暂无外置字体，可在「传书 → 在线下载 → 字体」安装",32,LIST_Y0+64,620,24,PN_UI_MUTED,PN_ALIGN_LEFT);
   if(status==PN_OK)status=label(font,frame,"点名称应用本书，点右侧查看详情",32,948,620,24,PN_UI_MUTED,PN_ALIGN_CENTER);
   snprintf(count,sizeof count,"%zu / %zu",s->page.total?s->page.index/PN_CATALOG_PAGE_DEFAULT+1:1,s->page.total?(s->page.total+PN_CATALOG_PAGE_DEFAULT-1)/PN_CATALOG_PAGE_DEFAULT:1);
   if(status==PN_OK)status=label(font,frame,count,228,PAGER_Y+54,228,28,PN_UI_INK,PN_ALIGN_CENTER);
@@ -89,13 +89,13 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
   pn_w_round_fill(frame,476,PAGER_Y,176,88,20,next?PN_UI_SURFACE:PN_UI_PAPER);
   pn_w_icon(frame,PN_ICON_BACK,102,PAGER_Y+26,36,previous?PN_UI_INK:PN_UI_RULE);
   pn_w_icon(frame,PN_ICON_CHEVRON,546,PAGER_Y+26,36,next?PN_UI_INK:PN_UI_RULE);
-  if(status==PN_OK)status=label(font,frame,"阅读字体独立设置，界面保持固定",32,1170,620,22,PN_UI_MUTED,PN_ALIGN_CENTER);
+  if(status==PN_OK)status=label(font,frame,"缺字自动依次回退完整字库与内置中/西文字库",32,1170,620,22,PN_UI_MUTED,PN_ALIGN_CENTER);
  }else if(status==PN_OK){
   int original=font->pixels;status=pn_font_size(font,36);
   if(status==PN_OK)status=pn_w_text_lines(font,frame,*s->info.family?pn_brand_label(s->info.family):"系统字体",PN_UI_MARGIN,196,620,2,48,NULL);
   pn_status_t restored=pn_font_size(font,original);if(status==PN_OK)status=restored;
   char value[128];
-  if(status==PN_OK){if(s->info.glyphs)snprintf(value,sizeof value,"字重 %u · 字形 %" PRIu32,s->info.weight,s->info.glyphs);else snprintf(value,sizeof value,"%s","默认阅读字库，缺字由系统回退");status=sized_text(font,frame,value,28,332,PN_ALIGN_LEFT);}
+  if(status==PN_OK){if(s->info.glyphs)snprintf(value,sizeof value,"字重 %u · 字形 %" PRIu32,s->info.weight,s->info.glyphs);else snprintf(value,sizeof value,"%s","默认阅读字库，缺字自动多层回退补齐");status=sized_text(font,frame,value,28,332,PN_ALIGN_LEFT);}
   if(status==PN_OK){if(s->checked)snprintf(value,sizeof value,"样例检查：缺字 %u / %u",s->missing,s->checked);else snprintf(value,sizeof value,"请预览原文检查缺字");status=sized_text(font,frame,value,28,384,PN_ALIGN_LEFT);}
   if(status==PN_OK)status=sized_text(font,frame,s->inherited?"当前本书：跟随全局字体 · 仅用于电子书阅读":"当前本书：独立字体 · 仅用于电子书阅读",28,436,PN_ALIGN_LEFT);
   const char *labels[]={"预览原文","应用本书","设为默认阅读字体","取消"};

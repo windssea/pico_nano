@@ -458,7 +458,7 @@ static void paint_guides(app_t *a,pn_frame_t *frame,const pn_epub_page_t *page){
         if(!n)break;
         if(n->style.heading)heading=true;
         if(n->image_index!=UINT_MAX){illustrated=true;continue;}
-        if(n->codepoint==9 || n->codepoint==10 || n->codepoint==' ' || n->codepoint==0x3000)continue;
+        if(n->codepoint==9 || n->codepoint==10 || n->codepoint==' ' || n->codepoint==0x3000 || n->metrics.advance_64<=0)continue;
         text=true;
         if(n->metrics.descent>descent)descent=n->metrics.descent;
         if(n->metrics.pixels>row_px)row_px=n->metrics.pixels;
@@ -1535,7 +1535,7 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
 pn_status_t pn_epub_app_step(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return navigate(app,action,NULL,now,present,ctx,false);}
 pn_status_t pn_epub_app_step_yield(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return navigate(app,action,NULL,now,present,ctx,true);}
 /// 此字形入口跳过图片节点；图片在正常空闲的整页预绘中处理。/ This glyph entry skips image nodes, which normal-idle full-page prerender handles separately.
-static pn_status_t warm_glyph(void *ctx,const pn_epub_page_node_t *n){app_t *a=ctx;if(n->image_index!=UINT_MAX || n->codepoint==9 || n->codepoint==10)return PN_EMPTY;pn_status_t s=font_size(a,n->metrics.pixels);pn_font_choice_t choice;if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),n->codepoint,&choice);return s==PN_OK?pn_font_warm(choice.font,n->codepoint,n->x_64):s;}
+static pn_status_t warm_glyph(void *ctx,const pn_epub_page_node_t *n){app_t *a=ctx;if(n->image_index!=UINT_MAX || n->codepoint==9 || n->codepoint==10)return PN_EMPTY;pn_status_t s=font_size(a,n->metrics.pixels);pn_font_choice_t choice;if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),n->codepoint,&choice);if(s!=PN_OK)return s;return choice.ignored?PN_EMPTY:pn_font_warm(choice.font,choice.codepoint,n->x_64);}
 typedef struct {app_t *app;const pn_epub_page_t *page;size_t budget;bool prepared,images;} bitmap_work_t; ///< 仅回调期借用邻页 / Neighbor borrowing lasts only for a callback
 /// 一个字形是可保留的最小绘制单元；仍在前后检查输入，介质/字体验证不屏蔽。
 /// One glyph is the smallest retained painting unit; check input before/after it without suppressing media/font validation.

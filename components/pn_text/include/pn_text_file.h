@@ -47,6 +47,8 @@ pn_status_t pn_text_file_identity_pooled(pn_pool_t *,const pn_text_source_t *,pn
 pn_status_t pn_text_file_identity_reuse(const pn_text_source_t *target,const pn_text_source_t *verified);
 /// 只询问端口是否由设备同代READ租约排除外部修改；不是内容身份或摘要证明。/ Query whether a device same-generation READ lease excludes external writes; never content identity or digest proof.
 bool pn_text_file_immutable(const pn_text_source_t *);
+/// 判断两个文本源是否指向同一物理文件（同句柄、同介质同路径同大小或同已验证摘要），不执行IO。/ Check whether two text sources refer to the same physical file without performing I/O.
+bool pn_text_file_same(const pn_text_source_t *,const pn_text_source_t *);
 /// 校验读绕过小块缓存；未知port返回UNSUPPORTED，原source保持有效。/ Verification reads bypass small-block caches; unknown ports return UNSUPPORTED and leave the source valid.
 pn_status_t pn_text_file_read_uncached(const pn_text_source_t *,uint64_t,uint8_t *,size_t,size_t *);
 /// 摘要读块同时严格探测编码/检查点，常见UTF编码只扫一次；GBK保持完整重试。/ Strictly probe encoding/checkpoints while reading digest blocks, scanning common UTF encodings once; GBK retains a complete retry.

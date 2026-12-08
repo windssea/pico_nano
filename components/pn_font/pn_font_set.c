@@ -45,5 +45,6 @@ pn_status_t pn_font_set_verify_retained(const pn_font_set_t *set){
     if(s->primary.impl)status=pn_font_asset_verify_retained(&s->primary);
     else{status=pn_text_file_verify_retained(s->pool,&s->default_source);if(status==PN_UNSUPPORTED)status=s->default_source.validate?s->default_source.validate(s->default_source.ctx):PN_OK;}
     if(status==PN_OK && s->fallback.impl)status=pn_font_asset_verify_retained(&s->fallback);
+    if(status==PN_OK)status=pn_font_chain_verify_retained(&s->chain);
     return status;
 }

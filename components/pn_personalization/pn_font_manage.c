@@ -233,7 +233,7 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
             s=pn_w_card_row(&f->ui,&f->canvas,pn_brand_label(item->name),line,NULL,PN_ICON_FONT,PN_ROW_CHEVRON,y,i+1==shown);
             // 默认标记只在副标题“· 阅读默认”，不另画会压住长文件名的对勾。/ The default mark lives in the “· 阅读默认” subtitle, without a check icon that overlapped long names.
             if(s==PN_OK)sample_tile(f,i,y);}
-        if(s==PN_OK && !f->page.count)s=pn_w_callout(&f->ui,&f->canvas,"还没有安装字体。用“传书”把 TTF 或 OTF 字体放进 fonts 目录。",list_y,92,2u);
+        if(s==PN_OK && !f->page.count)s=pn_w_callout(&f->ui,&f->canvas,"阅读缺字已自动由内置字库补齐；可在「传书 → 在线下载 → 字体」一键安装完整中文字库，或上传 TTF / OTF 字体。",list_y,126,3u);
         if(s==PN_OK && *f->message){int original=f->ui.pixels;s=pn_font_size(&f->ui,22);if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,f->message,PN_UI_MARGIN,PAGER_Y-16,620,PN_ALIGN_LEFT,4,false);pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
         if(s==PN_OK){int original=f->ui.pixels;
             char count[128];if(f->motion.impl){size_t end=((size_t)f->render_offset+rows*PN_W_CARD_ROW_H+PN_W_CARD_ROW_H-1)/PN_W_CARD_ROW_H;if(end>f->page.total)end=f->page.total;snprintf(count,sizeof count,"共 %zu 款 · %zu–%zu",f->page.total,(size_t)f->render_offset/PN_W_CARD_ROW_H+1,end);}else if(f->page.total)snprintf(count,sizeof count,"共 %zu 款 · %zu / %zu",f->page.total,f->page.index/rows+1,(f->page.total+rows-1)/rows);else snprintf(count,sizeof count,"共 0 款");
