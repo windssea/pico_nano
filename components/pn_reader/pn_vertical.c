@@ -44,9 +44,11 @@ static ink_bounds_t ink_bounds(const pn_frame_t *tile){
 }
 
 static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,int center,int u,int advance,int px,uint32_t reference,bool italic,bool prepared,uint8_t ink,int reverse){
-    int h=px+px/2,w=advance+px/3+2;if(w<2)w=2;
-    // 同一缓冲先量汉字，再绘标点；两侧预留斜体外伸。/ Reuse one tile for the neighboring Han glyph and the mark, with space for italic overhang.
+    // 两侧预留左/右字形外伸与斜体缓冲，避免重音字母（如 é）或斜体字形被截断。
+    // Reserve leading/trailing overhang padding so accented Latin (e.g. é) and italics never clip.
     int pad=px/4;
+    int draw_pad=reference?0:pad;
+    int h=px+px/2,w=advance+2*pad+2;if(w<2)w=2;
     if(reference && w<px+2*pad+2)w=px+2*pad+2;
     size_t bytes=(size_t)((w+1)/2)*h;
     uint8_t *data=pn_alloc_tagged(pool,PN_MEM_LAYOUT,bytes);if(!data)return PN_NO_MEMORY;
@@ -62,7 +64,7 @@ static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsign
         }else if(s==PN_EMPTY)s=PN_OK;
     }
     pn_frame_clear(&tile,15);
-    if(s==PN_OK)s=pn_style_fonts_draw(styles,role,chain,face,&tile,cp,0,px,italic,prepared,0,0);
+    if(s==PN_OK)s=pn_style_fonts_draw(styles,role,chain,face,&tile,cp,draw_pad*64,px,italic,prepared,0,0);
     if(s==PN_OK && reference){
         ink_bounds_t b=ink_bounds(&tile);
         // 只缩放列宽，固定两端并插值灰阶；前后留白和沿列位置沿用原字形。/ Fit only across the column, interpolating gray with fixed endpoints and retaining inline bearings.
@@ -76,16 +78,20 @@ static pn_status_t draw_sideways(pn_pool_t *pool,pn_style_fonts_t *styles,unsign
             }
         }
     }else if(s==PN_OK){
-        for(int j=0;j<h;j++)for(int i=0;i<w;i++)
-            blend_pixel(view,center-h/2+h-1-j,u+i,pn_frame_get(&tile,i,j),u+i<reverse?15:ink);
+        for(int j=0;j<h;j++)for(int i=0;i<w;i++){
+            int dy=u+i-draw_pad;
+            blend_pixel(view,center-h/2+h-1-j,dy,pn_frame_get(&tile,i,j),dy<reverse?15:ink);
+        }
     }
     pn_free(data);return s;
 }
 pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned role,pn_font_chain_t *chain,unsigned face,pn_frame_t *view,uint32_t cp,uint32_t previous,uint32_t next,int u,int baseline,int advance,int px,bool italic,bool prepared,uint8_t ink,int reverse){
     int center=view->width-baseline+px*3/8;
-    if(cp==32 || cp==0x3000 || pn_font_codepoint_ignored(cp))return PN_OK;
+    if(cp==32 || cp==0x00a0 || cp==0x3000 || (cp>=0x2000 && cp<=0x200a) || cp==0x202f || cp==0x205f || pn_font_codepoint_ignored(cp))return PN_OK;
     int direction=bracket_direction(cp);
-    if(direction || (role!=0 && cp>=33 && cp<127 && !(cp>='0' && cp<='9'))){
+    // 竖排正文/引文中的非全格拉丁及扩展欧洲字符（含 é / ± 等，0x21..0x1FFF 非数字）统一顺时针侧转，与 ASCII 同基线排布避免重叠。
+    // Rotate non-full-cell Latin/European glyphs (0x21..0x1FFF, excl. digits) sideways in body/quote text so accented letters like é share the ASCII baseline without overlap.
+    if(direction || (role!=0 && cp>=33 && cp<0x2000 && !(cp>='0' && cp<='9'))){
         uint32_t reference=0;
         if(direction){
             reference=direction>0?next:previous;
@@ -96,7 +102,7 @@ pn_status_t pn_vertical_glyph(pn_pool_t *pool,pn_style_fonts_t *styles,unsigned 
         return draw_sideways(pool,styles,role,chain,face,view,cp,center,u,advance,px,reference,italic,prepared,ink,reverse);
     }
     uint32_t mapped=punctuation(cp);int x=center-px/2,y=u+px*7/8;
-    if((cp>='0' && cp<='9') || (role==0 && cp<127)){
+    if((cp>='0' && cp<='9') || (role==0 && cp<0x2000)){
         pn_font_choice_t digit;
         if(pn_style_fonts_choose(styles,role,chain,face,cp,&digit)==PN_OK)x+=(px-(digit.advance_64+32)/64)/2;
     }

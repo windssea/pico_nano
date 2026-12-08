@@ -34,8 +34,11 @@ static const char *SAMPLE_MANIFEST =
         "{\"name\":\"HarmonyOS_Sans_SC_Regular.ttf\",\"stem\":\"HarmonyOS Sans SC 完整中文字库\","
          "\"subtitle\":\"全字集系统与阅读补字 · 含简繁与完整标点符号\","
          "\"license\":\"HarmonyOS Sans 许可协议\",\"role\":\"system-fallback\","
+         "\"giteeUrl\":\"https://gitee.com/windssea/pico_nano/releases/download/share-assets/HarmonyOS_Sans_SC_Regular.ttf\","
          "\"path\":\"assets/fonts/HarmonyOS_Sans_SC_Regular.ttf\",\"size\":8261128,"
          "\"sha256\":\"297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1\"},"
+        "{\"name\":\"untrusted_url.ttf\",\"path\":\"assets/fonts/untrusted_url.ttf\","
+         "\"giteeUrl\":\"https://evil.example.com/x.ttf\",\"size\":1024},"
         "{\"name\":\"evil.ttf\",\"path\":\"assets/fonts/../secret.ttf\",\"size\":100},"
         "{\"name\":\"evil.bin\",\"path\":\"assets/fonts/evil.bin\",\"size\":100}"
       "]},"
@@ -96,9 +99,9 @@ int main(int argc, char **argv) {
     assert(cat->cat_count == PN_ONLINE_MAX_CATS);
     assert(strcmp(cat->categories[0].id, "wallpaper") == 0 && cat->categories[0].count == 0);
     assert(strcmp(cat->categories[1].id, "mask") == 0 && cat->categories[1].count == 1);
-    assert(strcmp(cat->categories[5].id, "font") == 0 && cat->categories[5].count == 1);
+    assert(strcmp(cat->categories[5].id, "font") == 0 && cat->categories[5].count == 2);
     assert(strcmp(cat->categories[6].id, "book") == 0 && cat->categories[6].count == 1);
-    assert(cat->item_count == 3);
+    assert(cat->item_count == 4);
     const pn_online_item_t *mask = &cat->items[cat->categories[1].first_item];
     assert(mask->kind == PN_UPLOAD_MASK);
     assert(mask->has_sha256 && mask->sha256[0] == 0x01u && mask->sha256[31] == 0xefu);
@@ -108,10 +111,14 @@ int main(int argc, char **argv) {
     assert(font_item->kind == PN_UPLOAD_FONT);
     assert(strcmp(font_item->name, "HarmonyOS_Sans_SC_Regular.ttf") == 0);
     assert(strcmp(font_item->path, "assets/fonts/HarmonyOS_Sans_SC_Regular.ttf") == 0);
+    assert(strcmp(font_item->gitee_url, "https://gitee.com/windssea/pico_nano/releases/download/share-assets/HarmonyOS_Sans_SC_Regular.ttf") == 0);
     assert(font_item->is_system_fallback);
     assert(font_item->has_sha256);
     assert(strstr(font_item->license, "HarmonyOS") != NULL);
     assert(strlen(font_item->subtitle) > 0u);
+    // 非官方 Gitee 前缀的 giteeUrl 必须被清空拦截。/ Untrusted giteeUrl prefixes must be stripped.
+    const pn_online_item_t *untrusted = &cat->items[cat->categories[5].first_item + 1u];
+    assert(untrusted->gitee_url[0] == 0);
 
     // 3. 真实仓库 assets/share/manifest.json 解析与已安装状态检测 / Parse real repository manifest & test installed detection
     pn_online_catalog_t *real_cat = calloc(1, sizeof *real_cat);

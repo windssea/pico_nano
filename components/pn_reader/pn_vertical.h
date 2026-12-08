@@ -27,5 +27,19 @@ static inline void pn_flow_rect(pn_frame_t *f,bool vertical,int x,int y,int w,in
     if(vertical)pn_frame_rect(f,f->width-y-h,x,h,w,ink);else pn_frame_rect(f,x,y,w,h,ink);
 }
 static inline bool pn_vertical_full_cell(uint32_t cp){return !pn_font_codepoint_ignored(cp) && (cp>=0x2000 || (cp>='0' && cp<='9'));}
+/// 绘制横排或竖排真缺字的空心方框，确保 TXT、EPUB 与测试视觉一致。
+/// Draw the hollow missing-glyph box in horizontal or vertical flow so TXT, EPUB and tests match exactly.
+static inline void pn_flow_missing_box(pn_frame_t *viewport,bool vertical,int inline_px,int baseline,int px,uint8_t ink){
+    int size=px-4;if(size<6)size=6;
+    int x=inline_px,y=baseline-px;
+    if(vertical){
+        y=inline_px+2;
+        x=viewport->width-baseline-px/8+2;
+    }
+    pn_frame_rect(viewport,x,y,size,1,ink);
+    pn_frame_rect(viewport,x,y+size,size,1,ink);
+    pn_frame_rect(viewport,x,y,1,size,ink);
+    pn_frame_rect(viewport,x+size,y,1,size,ink);
+}
 /// 绘制直排字格；相邻码点用于匹配括号字面宽度，页界传零。/ Paint a vertical cell using the adjacent codepoints to fit brackets. Pass zero at a page edge.
 pn_status_t pn_vertical_glyph(pn_pool_t *,pn_style_fonts_t *,unsigned,pn_font_chain_t *,unsigned,pn_frame_t *,uint32_t,uint32_t,uint32_t,int,int,int,int,bool,bool,uint8_t ink,int reverse);

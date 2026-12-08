@@ -51,6 +51,7 @@ typedef struct {
     char subtitle[96];     ///< 可选一行说明（如补字用途）/ Optional one-line summary (e.g. fallback font role)
     char license[48];      ///< 可选许可协议简述 / Optional concise license name
     char path[192];        ///< 仓库相对路径（严格限于 assets/share/... 或字体专用 assets/fonts/...）/ Relative repo path under assets/share/ or font-only assets/fonts/
+    char gitee_url[192];   ///< 可选官方 Gitee Release 直链（仅允许固定官方仓库前缀）/ Optional pinned Gitee Release direct URL
     uint32_t size;         ///< 字节数 / File size in bytes
     uint16_t width;        ///< 原图宽（非图片为 0）/ Native image width (0 for non-image)
     uint16_t height;       ///< 原图高（非图片为 0）/ Native image height (0 for non-image)

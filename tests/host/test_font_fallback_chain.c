@@ -103,13 +103,6 @@ static pn_status_t measure_adv(void *ctx, uint32_t cp, int32_t *out) {
     return PN_OK;
 }
 
-static void draw_missing_box(pn_frame_t *frame, int x, int baseline, int px) {
-    int size = px * 3 / 4;
-    if (size < 6) size = 6;
-    int top = baseline - size;
-    pn_w_outline(frame, x + 2, top, size, size, 2, 0);
-}
-
 /// 使用同源排版与绘制渲染一页 684x1216 样张，统计真缺字数并验证度量/绘制一致。
 /// Paginate and render a 684x1216 sample page via the shared pipeline, counting true missing glyphs and verifying measure/draw parity.
 static unsigned render_sample_page(pn_pool_t *pool, pn_font_chain_t *chain, bool vertical,
@@ -184,7 +177,7 @@ static unsigned render_sample_page(pn_pool_t *pool, pn_font_chain_t *chain, bool
         }
         if (ds == PN_EMPTY) {
             missing++;
-            if (!vertical) draw_missing_box(&view, page.glyphs[i].x_64 / 64, page.glyphs[i].baseline, chain->primary->pixels);
+            pn_flow_missing_box(&view, vertical, page.glyphs[i].x_64 / 64, page.glyphs[i].baseline, chain->primary->pixels, 0);
         } else {
             assert(ds == PN_OK);
         }
@@ -339,6 +332,34 @@ int main(int argc, char **argv) {
                                             "竖排 · 零宽跳过与多层兜底", sample_no_tf, &page_frame);
     assert(miss_vert == 1u);
     if (dump_dir) save_pgm(dump_dir, "reading_fallback_vertical.pgm", &page_frame);
+
+    // 验证竖排侧转重音西文（Caf + é）同基线不重叠，且真缺字（Emoji）正确绘制空心方框。
+    // Verify vertical rotated accented Latin (Caf + é) shares baseline without overlap and true missing glyphs paint a box.
+    {
+        uint8_t vbuf[160 * 240 / 2];
+        pn_frame_t vframe;
+        assert(pn_frame_bind(&vframe, vbuf, sizeof vbuf, 160, 240));
+        pn_frame_clear(&vframe, 15u);
+        int vpx = 34, vbase = 70;
+        pn_font_choice_t cf = {0}, ce = {0};
+        assert(pn_font_chain_choose(&chain, 'f', &cf) == PN_OK);
+        assert(pn_font_chain_choose(&chain, 0x00e9, &ce) == PN_OK);
+        int adv_f = (cf.advance_64 + 32) / 64, adv_e = (ce.advance_64 + 32) / 64;
+        assert(pn_vertical_glyph(&pool, &empty_sf, 2u, &chain, PN_FONT_FACE_BODY, &vframe, 'f', 'a', 0x00e9, 20, vbase, adv_f, vpx, false, false, 0, 0) == PN_OK);
+        int f_bot = -1;
+        for (int y = 0; y < vframe.height; y++) for (int x = 0; x < vframe.width; x++) if (pn_frame_get(&vframe, x, y) < 15u && y > f_bot) f_bot = y;
+        pn_frame_clear(&vframe, 15u);
+        assert(pn_vertical_glyph(&pool, &empty_sf, 2u, &chain, PN_FONT_FACE_BODY, &vframe, 0x00e9, 'f', ' ', 20 + adv_f, vbase, adv_e, vpx, false, false, 0, 0) == PN_OK);
+        int e_top = vframe.height, e_bot = -1;
+        for (int y = 0; y < vframe.height; y++) for (int x = 0; x < vframe.width; x++) if (pn_frame_get(&vframe, x, y) < 15u) { if (y < e_top) e_top = y; if (y > e_bot) e_bot = y; }
+        assert(f_bot >= 0 && e_bot >= e_top && e_top >= f_bot - 1);
+
+        // 竖排真缺字方框必须实际绘出四条边框墨迹。/ Vertical missing-glyph box must paint visible border ink.
+        pn_frame_clear(&vframe, 15u);
+        assert(pn_vertical_glyph(&pool, &empty_sf, 2u, &chain, PN_FONT_FACE_BODY, &vframe, 0x1f600, 0, 0, 60, vbase, vpx, vpx, false, false, 0, 0) == PN_EMPTY);
+        pn_flow_missing_box(&vframe, true, 60, vbase, vpx, 0);
+        assert(frame_has_ink(&vframe));
+    }
 
     // 确认生僻/繁体字在无 TF 时缺失、开启 TF 完整系统字库后自动补齐。
     // Verify a rare/traditional CJK glyph missing from built-in subset resolves automatically once TF system font opens.

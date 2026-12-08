@@ -115,6 +115,7 @@ class ShareGiteeSyncTest(unittest.TestCase):
                 names3 = [a.name for a in assets3]
                 self.assertIn("PicoNano-font-harmonyos-sc.zip", names3)
                 self.assertIn("PicoNano-share-font.zip", names3)
+                self.assertIn("HarmonyOS_Sans_SC_Regular.ttf", names3)
                 body3 = sync_gitee_share.share_release_body(manifest3, "windssea/pico_nano")
                 self.assertIn("PicoNano-font-harmonyos-sc.zip", body3)
                 font_cat3 = next(c for c in manifest3["categories"] if c["id"] == "font")

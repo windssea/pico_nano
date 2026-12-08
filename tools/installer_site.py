@@ -204,6 +204,7 @@ def scan_share_assets(root, gitee_repo=GITEE_SHARE_REPO, gitee_tag=GITEE_SHARE_T
                     "ext": cf["ext"],
                     "relPath": cf["path"],
                     "path": cf["path"],
+                    "giteeUrl": gitee_share_download_url(cf["name"], gitee_repo, gitee_tag),
                     "size": cf["size"],
                     "sha256": cf["sha256"],
                     "license": cf["license"],

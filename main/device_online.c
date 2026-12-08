@@ -51,6 +51,9 @@ typedef struct {
     const char *label;
 } mirror_t;
 
+static const char *const GITEE_MANIFEST_URL =
+    "https://gitee.com/windssea/pico_nano/releases/download/share-assets/share-manifest.json";
+
 static const mirror_t MIRRORS[] = {
     {"https://cdn.jsdelivr.net/gh/windssea/pico_nano@main/", "国内 CDN 镜像"},
     {"https://windssea.github.io/pico_nano/",                "官方站点"},
@@ -450,7 +453,16 @@ static void do_fetch_manifest(online_t *s) {
 
     uint8_t *json = NULL;
     size_t len = 0;
-    pn_status_t st = fetch_buffer_with_fallback(s, "assets/share/manifest.json", ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    bool from_gitee = false;
+    // 优先拉取 Gitee share-assets 清单（国内直连且实时同步补字字体与素材），不可达时自动回退 CDN/官方站点。
+    // Prefer Gitee share-assets manifest first (domestic speed + live font/asset sync), falling back to CDN/Pages/Raw.
+    ESP_LOGI(TAG, "GET [Gitee] share-manifest.json");
+    pn_status_t st = fetch_buffer_url(s, GITEE_MANIFEST_URL, ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    if (st == PN_OK) {
+        from_gitee = true;
+    } else if (st != PN_CANCELLED) {
+        st = fetch_buffer_with_fallback(s, "assets/share/manifest.json", ONLINE_MANIFEST_MAX, false, 0, &json, &len);
+    }
     if (st != PN_OK) {
         if (st == PN_CANCELLED) return;
         xSemaphoreTake(s->lock, portMAX_DELAY);
@@ -481,7 +493,8 @@ static void do_fetch_manifest(online_t *s) {
         return;
     }
 
-    snprintf(parsed->source_label, sizeof parsed->source_label, "%s", MIRRORS[s->active_mirror].label);
+    snprintf(parsed->source_label, sizeof parsed->source_label, "%s",
+             from_gitee ? "Gitee 国内镜像" : MIRRORS[s->active_mirror].label);
     pn_media_lease_t lease;
     if (pn_media_acquire(s->sd_media, PN_MEDIA_READ, &lease) == PN_OK) {
         pn_online_mark_installed(parsed, s->sd_root);
@@ -837,13 +850,20 @@ static void do_download_item(online_t *s) {
             }
         }
     } else if (st == PN_OK) {
-        // 流式拉取远端文件并按 64 KiB 块写入共享上传事务。/ Stream remote bytes in 64 KiB chunks into pn_upload_chunk.
+        // 流式拉取远端文件并按 64 KiB 块写入共享上传事务；有官方 Gitee 直链时优先走国内直链，失败自动回退镜像。
+        // Stream remote bytes in 64 KiB chunks into pn_upload_chunk; prefer pinned Gitee URL when present, falling back to mirrors.
         esp_http_client_handle_t h = NULL;
+        if (s->work_item.gitee_url[0]) {
+            int code = 0;
+            ESP_LOGI(TAG, "GET [Gitee] %s", s->work_item.name);
+            h = http_open_https(s, s->work_item.gitee_url, 0, &code);
+        }
         unsigned start = s->active_mirror < MIRROR_COUNT ? s->active_mirror : 0u;
         for (unsigned step = 0; step < MIRROR_COUNT && !h; step++) {
             unsigned idx = (start + step) % MIRROR_COUNT;
             if (!build_mirror_url(s, idx, s->work_item.path)) continue;
             int code = 0;
+            ESP_LOGI(TAG, "GET [%s] %s", MIRRORS[idx].label, s->work_item.path);
             h = http_open_https(s, s->mirror_url, 0, &code);
             if (h) s->active_mirror = idx;
         }
@@ -856,7 +876,7 @@ static void do_download_item(online_t *s) {
             while (st == PN_OK) {
                 if (atomic_load(&s->stop) || atomic_load(&s->cancel_dl)) { st = PN_CANCELLED; break; }
                 int n = esp_http_client_read(h, (char *)chunk + fill, (int)(PN_UPLOAD_CHUNK - fill));
-                if (n == -ESP_ERR_HTTP_EAGAIN && ++stalls <= 3u) continue;
+                if (n == -ESP_ERR_HTTP_EAGAIN && ++stalls <= 6u) continue;
                 if (n < 0) { st = PN_IO; break; }
                 if (n > 0) {
                     fill += (size_t)n;

@@ -82,6 +82,20 @@ static bool safe_relative_share_path(const char *path, pn_upload_kind_t kind) {
     return true;
 }
 
+static bool safe_gitee_download_url(const char *url) {
+    static const char PREFIX[] = "https://gitee.com/windssea/pico_nano/releases/download/";
+    const size_t plen = sizeof(PREFIX) - 1u;
+    if (!url || strncmp(url, PREFIX, plen) != 0) return false;
+    size_t len = strlen(url);
+    if (len <= plen || len >= 192u) return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)url[i];
+        if (c <= 0x20u || c == '\\') return false;
+        if (url[i] == '.' && url[i + 1u] == '.') return false;
+    }
+    return true;
+}
+
 static bool safe_basename(const char *name) {
     if (!name || !*name || strlen(name) >= 128u) return false;
     if (!strcmp(name, ".") || !strcmp(name, "..")) return false;
@@ -167,6 +181,7 @@ pn_status_t pn_online_parse_manifest(const char *json, size_t len, pn_online_cat
             const cJSON *j_lic = cJSON_GetObjectItemCaseSensitive(entry, "license");
             const cJSON *j_role = cJSON_GetObjectItemCaseSensitive(entry, "role");
             const cJSON *j_path = cJSON_GetObjectItemCaseSensitive(entry, "path");
+            const cJSON *j_gitee = cJSON_GetObjectItemCaseSensitive(entry, "giteeUrl");
             const cJSON *j_size = cJSON_GetObjectItemCaseSensitive(entry, "size");
             const cJSON *j_sha = cJSON_GetObjectItemCaseSensitive(entry, "sha256");
             const cJSON *j_w = cJSON_GetObjectItemCaseSensitive(entry, "width");
@@ -203,6 +218,9 @@ pn_status_t pn_online_parse_manifest(const char *json, size_t len, pn_online_cat
                 it->is_system_fallback = true;
             }
             copy_str(it->path, sizeof it->path, j_path->valuestring);
+            if (cJSON_IsString(j_gitee) && safe_gitee_download_url(j_gitee->valuestring)) {
+                copy_str(it->gitee_url, sizeof it->gitee_url, j_gitee->valuestring);
+            }
             it->size = (uint32_t)sz;
             if (cJSON_IsNumber(j_w) && j_w->valuedouble > 0 && j_w->valuedouble <= 65535) it->width = (uint16_t)j_w->valuedouble;
             if (cJSON_IsNumber(j_h) && j_h->valuedouble > 0 && j_h->valuedouble <= 65535) it->height = (uint16_t)j_h->valuedouble;

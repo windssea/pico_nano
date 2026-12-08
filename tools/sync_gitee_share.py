@@ -25,8 +25,21 @@ def build_share_bundle(root, gitee_repo=installer_site.GITEE_SHARE_REPO, tag=ins
     dictionaries = installer_site.read_dictionaries(root, gitee_repo, tag)
 
     assets = []
+    seen_asset_names = set()
     for pack_name, pack_bytes in sorted(share_packs.items()):
         assets.append(Asset(pack_name, pack_bytes))
+        seen_asset_names.add(pack_name)
+    # 附带可直装的原始补字字体文件，供设备端在线下载优先走 Gitee 国内加速链路（仍经 SHA-256 与结构校验）。
+    # Also attach direct curated font files so on-device online download can stream from Gitee with SHA-256 verification.
+    for cat in share_manifest.get("categories", []):
+        if cat.get("id") != "font":
+            continue
+        for item in cat.get("items", []):
+            if item.get("giteeUrl") and item["name"] not in seen_asset_names:
+                font_file = root / item["path"]
+                if font_file.is_file():
+                    assets.append(Asset(item["name"], font_file.read_bytes()))
+                    seen_asset_names.add(item["name"])
     if compat_zip is not None:
         assets.append(Asset("PicoNano.zip", compat_zip))
     for item in dictionaries:
