@@ -1614,8 +1614,9 @@ void pn_device_ble_poll(pn_media_t *media, const char *dir, bool body_visible,
     if (!s_ble.inited) return;
     if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(50)) != pdTRUE) return;
 
-    /* 1. 处理由 WiFi 归还延迟到产品任务执行的启栈请求。/ 1. Execute deferred stack start from WiFi release. */
-    if (s_ble.deferred_start && !s_ble.stack_initialized && s_ble.sm.live_bt && s_ble.sm.state == PN_BT_STARTING) {
+    /* 1. 处理由 WiFi 归还或解锁延迟到产品任务执行的启栈请求（锁屏期间绝不启栈）。/ 1. Execute deferred stack start (never while sleep-locked). */
+    if (s_ble.deferred_start && !s_ble.stack_initialized && s_ble.sm.live_bt && s_ble.sm.state == PN_BT_STARTING &&
+        !s_ble.sm.sleep_requested && s_ble.sm.block_reason != PN_BT_BLOCK_SLEEP) {
         s_ble.deferred_start = false;
         uint32_t r_ep = s_ble.sm.radio_epoch;
         int rc = ble_start_stack_locked(r_ep);
@@ -1794,17 +1795,35 @@ void pn_device_ble_wifi_release(void) {
 void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
     if (!s_ble.inited) return;
     uint32_t wait = timeout_ms > 0u ? timeout_ms : 2500u;
-    if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(wait)) != pdTRUE) return;
+    if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(wait)) != pdTRUE) {
+        ESP_LOGW(BLE_TAG, "prepare_sleep mutex timeout (%u ms)", (unsigned)wait);
+        return;
+    }
     uint64_t now = ble_now_ms();
+    s_ble.deferred_start = false;
     pn_bt_effects_t eff;
     bool ready = pn_bt_prepare_sleep(&s_ble.sm, now, &eff);
     if (!ready) {
         ble_apply_effects_locked(NULL, NULL, &eff, false, false, now, NULL);
     }
+    /* 兜底保障：即使进入时处于 STOPPING 或 deferred_start，也确保 NimBLE 与控制器彻底关闭且状态机归位。
+     * Safeguard: guarantee full NimBLE/controller teardown and SM settlement even if entered from STOPPING or deferred_start. */
+    s_ble.deferred_start = false;
     if (s_ble.stack_initialized) {
         ble_stop_stack_locked(wait);
     }
+    if (s_ble.sm.live_bt) {
+        pn_bt_event_t sev;
+        memset(&sev, 0, sizeof(sev));
+        sev.kind = PN_BT_EV_STACK_STOPPED;
+        sev.radio_epoch = s_ble.sm.radio_epoch;
+        ble_feed_internal_ev_locked(NULL, NULL, &sev, false, false, now, NULL);
+    }
+    ble_clear_queues();
     ble_sync_toolbar_locked();
+    ESP_LOGI(BLE_TAG, "Lock BLE shutdown done: stack=%d live_bt=%d state=%d block=%d",
+             (int)s_ble.stack_initialized, (int)s_ble.sm.live_bt,
+             (int)s_ble.sm.state, (int)s_ble.sm.block_reason);
     xSemaphoreGive(s_ble.mutex);
 }
 

@@ -3228,8 +3228,10 @@ static void resume_reader_impl(void){
 }
 static void resume_reader(void){
     resume_reader_impl();
-    bool woke_body=!locked && reader_active() && !status_page && !shelf_mode && !reading_menu && !toolbar_open && !footnote_ui.active && !lp_menu.active && !focus_page();
-    pn_device_ble_resume_from_sleep(woke_body,now_ms());
+    if(!locked){
+        bool woke_body=reader_active() && !status_page && !shelf_mode && !reading_menu && !toolbar_open && !footnote_ui.active && !lp_menu.active && !focus_page();
+        pn_device_ble_resume_from_sleep(woke_body,now_ms());
+    }
 }
 /// 失败后按0.5/1/2/4/8秒退避；正常输入owner在间隔内继续接收电源键。/ Back off for 0.5/1/2/4/8 seconds; the normal input owner keeps accepting power keys between attempts.
 static void lock_sleep_retry(const char *reason,int error){
@@ -3297,7 +3299,8 @@ static void lock_sleep_wait(void){
     if(!pn_device_async_pause(&async_port,false))ESP_LOGW(TAG,"Input resume acknowledgement timed out");
 }
 static void lock_and_sleep_impl(const char *hint){
-    // 锁屏前高优拆除 BLE 协议栈并释放射频；蓝牙绝不作锁屏唤醒源。/ Tear down BLE and release RF before lock-screen sleep; BLE never wakes sleep.
+    // 无论正常浅睡还是 PN_DIAG_NO_LOCK_SLEEP 诊断锁屏，锁屏前一律同步拆除 NimBLE 协议栈与蓝牙控制器并释放射频；蓝牙绝不作锁屏唤醒源。
+    // Unconditionally tear down NimBLE and the BT controller before entering lock (normal light sleep or PN_DIAG_NO_LOCK_SLEEP); BLE never wakes lock.
     pn_device_ble_prepare_sleep(2500u);
     resource_previews_close();lock_started_at=now_ms();lock_retry_at=0;lock_failures=0;lock_failure_reason=NULL;lock_first_error=0;
     lock_slept=false;lock_sleep_totals=(pn_device_sleep_stats_t){0};

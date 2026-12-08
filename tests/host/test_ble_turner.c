@@ -394,6 +394,8 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     assert(eff.count == 0u && sm.learn.last_test_action == PN_BT_ACT_PREVIOUS);
     assert(pn_bt_learn_next_or_save(&sm, t += 20u, &eff) == PN_OK);
     assert(sm.learn.phase == PN_BT_LEARN_SAVE && has_effect(&eff, PN_BT_EFF_PERSIST_MAP));
+    assert(strcmp(sm.learn.notice, "按键配置已保存") == 0);
+    assert(strcmp(sm.notice, "自定义按键配置已保存") == 0);
     assert(sm.map_loaded[sm.active_slot] && sm.maps[sm.active_slot].count == 2u);
 
     /* 回到阅读正文验证刚保存的 16 B 学习帧生效。/ Verify saved 16 B learned frame drives reading body. */
@@ -505,15 +507,27 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     pn_bt_sm_step(&sm, &ev, t += 10u, &eff);
     assert(has_effect(&eff, PN_BT_EFF_PAIR_REJECT) && has_effect(&eff, PN_BT_EFF_DISCONNECT));
 
-    /* 6. 锁屏拆栈与唤醒恢复策略：睡眠前必拆栈；唤醒在书架不重连；回到阅读正文才触发有限重连。 */
+    /* 6. 锁屏拆栈与唤醒恢复策略：睡眠前必拆栈、取消配对/按键配置草稿、阻断空口输入；锁屏期间不启栈不唤醒；唤醒在书架不重连；回到阅读正文才触发有限重连。 */
+    uint32_t pre_lock_epoch = sm.conn_epoch;
     bool sleep_now = pn_bt_prepare_sleep(&sm, t += 100u, &eff);
     assert(!sleep_now && has_effect(&eff, PN_BT_EFF_STOP_STACK) && sm.state == PN_BT_STOPPING);
+    assert(sm.sleep_requested && sm.block_reason == PN_BT_BLOCK_SLEEP);
+    assert(sm.pair_kind == PN_BT_PAIR_NONE && sm.learn.phase == PN_BT_LEARN_OFF);
+    assert(sm.conn_epoch != pre_lock_epoch);
     memset(&ev, 0, sizeof(ev));
     ev.kind = PN_BT_EV_STACK_STOPPED;
     ev.radio_epoch = sm.radio_epoch;
     pn_bt_sm_step(&sm, &ev, t += 10u, &eff);
     assert(sm.state == PN_BT_SUSPENDED && sm.block_reason == PN_BT_BLOCK_SLEEP && has_effect(&eff, PN_BT_EFF_SLEEP_READY));
     assert(!sm.live_bt);
+    /* 锁屏期间：任何 GATT 通知均被拒收，且正文可见或定时推进绝不重开蓝牙协议栈。/ While locked, GATT frames are dropped and body/tick never restart BLE. */
+    uint32_t unready_before = sm.dropped_unready_frames;
+    assert(pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_prev, 16u, t += 10u, &eff) == PN_BT_ACT_NONE);
+    assert(eff.count == 0u && sm.dropped_unready_frames == unready_before + 1u);
+    pn_bt_set_reading_body(&sm, true, t += 10u, &eff);
+    assert(!sm.live_bt && count_effect(&eff, PN_BT_EFF_START_STACK) == 0u);
+    pn_bt_tick(&sm, t += 5000u, &eff);
+    assert(!sm.live_bt && sm.state == PN_BT_SUSPENDED && sm.block_reason == PN_BT_BLOCK_SLEEP && count_effect(&eff, PN_BT_EFF_START_STACK) == 0u);
 
     /* 唤醒到非阅读正文（书架）不自动启动栈。/ Wake to shelf does NOT auto-start BLE. */
     pn_bt_resume_from_sleep(&sm, false, t += 100u, &eff);

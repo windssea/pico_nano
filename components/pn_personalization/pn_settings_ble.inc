@@ -1,7 +1,7 @@
 /*
  * SPDX-FileCopyrightText: 2026 pico_nano contributors
  * SPDX-License-Identifier: Apache-2.0
- * 中文：设置 V2「网络与蓝牙 → 蓝牙翻页器」主页签、扫描/配对模式与 16 B 按键学习向导绘制/命中/事件处理。
+ * 中文：设置 V2「网络与蓝牙 → 蓝牙翻页器」主页签、扫描/配对模式与 16 B 按键配置向导绘制/命中/事件处理。
  * English: Settings V2 "Network & Bluetooth -> BLE Page Turner" tab, scan/pairing mode and 16 B learning wizard rendering, hit-testing and events.
  * 冻结：只读冻结快照 pn_bt_view_model_t 绘制，绝不直接调用射频、NVS 或文件系统；所有控制意图通过 ui->request 交由产品 owner 执行。
  * Frozen: renders strictly from the frozen pn_bt_view_model_t snapshot; never calls radio, NVS or filesystem directly; emits all intents via ui->request.
@@ -255,7 +255,7 @@ static pn_status_t draw_ble_tab(su_t *u) {
         char pname[48];
         ble_format_peer_label(ble, ble->active_slot, pname, sizeof(pname));
         snprintf(title, sizeof(title), "已连接 · %s", pname);
-        snprintf(detail, sizeof(detail), "回到阅读正文即可翻页，如需改键点「按键学习」。");
+        snprintf(detail, sizeof(detail), "回到阅读正文即可翻页，如需改键点「按键配置」。");
     } else if (ble->state == PN_BT_CONNECTING || ble->state == PN_BT_SECURING ||
                ble->state == PN_BT_DISCOVERING || ble->state == PN_BT_SUBSCRIBING ||
                ble->state == PN_BT_STARTING) {
@@ -331,7 +331,7 @@ static pn_status_t draw_ble_tab(su_t *u) {
     bool can_forget = has_sel && ble->peers[u->ble_selected_slot].state != PN_BT_PEER_FORGET_PENDING;
     if (s == PN_OK) s = pn_font_size(font, 24);
     if (s == PN_OK) s = pn_w_button(font, f, sel_connected ? "断开" : "连接", 32, BLE_ACT_Y, 196, BLE_ACT_H, can_conn ? 0u : PN_W_DISABLED);
-    if (s == PN_OK) s = pn_w_button(font, f, "按键学习", 244, BLE_ACT_Y, 196, BLE_ACT_H, can_learn ? 0u : PN_W_DISABLED);
+    if (s == PN_OK) s = pn_w_button(font, f, "按键配置", 244, BLE_ACT_Y, 196, BLE_ACT_H, can_learn ? 0u : PN_W_DISABLED);
     if (s == PN_OK) s = pn_w_button(font, f, "忘记", 456, BLE_ACT_Y, 196, BLE_ACT_H, can_forget ? 0u : PN_W_DISABLED);
 
     /* 主按钮：扫描附近翻页器（y=916..996）。/ Primary button: Scan nearby turners. */
@@ -348,7 +348,7 @@ static pn_status_t draw_ble_tab(su_t *u) {
         char pname[48], tail[5], body[192];
         ble_format_peer_label(ble, u->ble_selected_slot, pname, sizeof(pname));
         pn_bt_addr_tail_hex(&ble->peers[u->ble_selected_slot].addr, tail);
-        snprintf(body, sizeof(body), "设备：%s（尾码 %s）。将清除此设备的配对密钥与 16 字节按键学习记录。", pname, tail);
+        snprintf(body, sizeof(body), "设备：%s（尾码 %s）。将清除此设备的配对密钥与 16 字节按键配置记录。", pname, tail);
         s = draw_ble_confirm_modal(font, f, "忘记此翻页器？", body, "保留", "确认忘记");
     }
     pn_status_t r = pn_font_size(font, orig);
@@ -479,9 +479,9 @@ static pn_status_t draw_ble_learn(su_t *u) {
 
     char title[80];
     if (l->peer_slot < PN_BT_MAX_PEERS && ble->peers[l->peer_slot].name[0]) {
-        snprintf(title, sizeof(title), "%s · 按键学习", ble->peers[l->peer_slot].name);
+        snprintf(title, sizeof(title), "%s · 按键配置", ble->peers[l->peer_slot].name);
     } else {
-        snprintf(title, sizeof(title), "翻页器 · 按键学习");
+        snprintf(title, sizeof(title), "翻页器 · 按键配置");
     }
     pn_status_t s = pn_w_header(font, f, "< 返回", title, NULL);
 
@@ -503,10 +503,10 @@ static pn_status_t draw_ble_learn(su_t *u) {
     const char *ghead = l->phase == PN_BT_LEARN_BASELINE ? "请松开所有按键"
         : l->phase == PN_BT_LEARN_WAIT_RELEASE ? "请松开按键（无松开包 150 ms 自动确认）"
         : l->phase == PN_BT_LEARN_VERIFY ? "请再次按下同一按键以核对稳定帧"
-        : l->phase == PN_BT_LEARN_REVIEW ? "试按核对：按任意已学键查看命中动作"
-        : l->phase == PN_BT_LEARN_SAVE ? "学习映射已保存"
+        : l->phase == PN_BT_LEARN_REVIEW ? "试按核对：按任意已配置键查看命中动作"
+        : l->phase == PN_BT_LEARN_SAVE ? "按键配置已保存"
         : "请按下目标功能键";
-    const char *gbody = l->notice[0] ? l->notice : "16 字节整帧学习仅在阅读正文生效，试按区不翻页不锁屏。";
+    const char *gbody = l->notice[0] ? l->notice : "16 字节按键配置仅在阅读正文生效，试按区不翻页不锁屏。";
     if (s == PN_OK) s = pn_font_size(font, 26);
     if (s == PN_OK) s = pn_w_text_ex(font, f, ghead, 56, BLE_LEARN_GUIDE_Y + 46, 572, PN_ALIGN_LEFT, PN_UI_INK, true);
     if (s == PN_OK) s = pn_font_size(font, 22);
@@ -584,16 +584,16 @@ static pn_status_t draw_ble_learn(su_t *u) {
     if (s == PN_OK) s = pn_font_size(font, 25);
     if (s == PN_OK) s = pn_w_button(font, f, "恢复本设备默认解码", PN_UI_MARGIN, BLE_LEARN_DEF_Y, 620, BLE_LEARN_DEF_H, can_def ? 0u : PN_W_DISABLED);
 
-    const char *msg = *u->message ? u->message : "恢复默认解码只清除按键学习记录，不会删除蓝牙配对。";
+    const char *msg = *u->message ? u->message : "恢复默认解码只清除按键配置记录，不会删除蓝牙配对。";
     if (s == PN_OK) s = pn_w_callout(font, f, msg, BLE_LEARN_MSG_Y, BLE_LEARN_MSG_H, 2u);
 
     if (s == PN_OK && u->ble_default_modal) {
         s = draw_ble_confirm_modal(font, f, "恢复默认解码？",
-                                   "将清除此翻页器的 16 字节自定义按键学习记录，保留蓝牙配对与密钥。",
+                                   "将清除此翻页器的 16 字节自定义按键配置记录，保留蓝牙配对与密钥。",
                                    "取消", "确认恢复");
     } else if (s == PN_OK && u->ble_discard_modal) {
-        s = draw_ble_confirm_modal(font, f, "放弃未保存的学习？",
-                                   "当前学习草稿尚未保存，返回将保留设备原有的按键配置。",
+        s = draw_ble_confirm_modal(font, f, "放弃未保存的配置？",
+                                   "当前配置草稿尚未保存，返回将保留设备原有的按键配置。",
                                    "继续编辑", "放弃返回");
     }
     pn_status_t r = pn_font_size(font, orig);

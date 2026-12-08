@@ -1,4 +1,4 @@
-"""SDL 蓝牙翻页器全链路回归：扫描→Just Works→正文翻页→WiFi 暂停/恢复→锁屏不唤醒→跨重启持久化→16B 按键学习→忘记设备。
+"""SDL 蓝牙翻页器全链路回归：扫描→Just Works→正文翻页→WiFi 暂停/恢复→锁屏不唤醒→跨重启持久化→16B 按键配置→忘记设备。
 SDL BLE page-turner end-to-end regression: scan -> Just Works -> body turns -> WiFi pause/resume -> sleep no-wake -> restart persistence -> 16B learning -> forget."""
 import os
 import pathlib

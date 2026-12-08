@@ -129,11 +129,19 @@ static const char *ble_state_name(pn_bt_state_t s){
     default:return "?";
     }
 }
+static const char *ble_block_name(pn_bt_block_reason_t b){
+    switch(b){
+    case PN_BT_BLOCK_NONE:return "none";case PN_BT_BLOCK_WIFI:return "wifi";
+    case PN_BT_BLOCK_SLEEP:return "sleep";case PN_BT_BLOCK_LOW_BATTERY:return "low_battery";
+    case PN_BT_BLOCK_LOW_MEMORY:return "low_memory";case PN_BT_BLOCK_ERROR:return "error";
+    case PN_BT_BLOCK_USER_DISCONNECTED:return "user_disconnected";default:return "?";
+    }
+}
 static const char *ble_rf_name(pn_bt_rf_owner_t r){return r==PN_BT_RF_BLE?"ble":r==PN_BT_RF_WIFI?"wifi":"none";}
 static void ble_report(unsigned long seq){
     pn_device_ble_diag_t d;pn_device_ble_diag_snapshot(&d);
-    reply("PNT %lu ble compiled=%d stack=%d wanted=%d state=%s block=%d rf=%s active=%u peers=%u scan=%u pair=%d",
-          seq,(int)d.compiled,(int)d.stack_running,(int)d.wanted,ble_state_name(d.state),(int)d.block_reason,
+    reply("PNT %lu ble compiled=%d stack=%d wanted=%d state=%s block=%s rf=%s active=%u peers=%u scan=%u pair=%d",
+          seq,(int)d.compiled,(int)d.stack_running,(int)d.wanted,ble_state_name(d.state),ble_block_name(d.block_reason),
           ble_rf_name(d.rf_owner),(unsigned)d.active_slot,(unsigned)d.peer_count,(unsigned)d.scan_count,(int)d.pair_kind);
     reply("PNT %lu ble-meta enc=%d hid=%d sub=%d ch=%u act=%lu stale=%lu unready=%lu starts=%lu stops=%lu mem_ref=%lu hwm=%lu",
           seq,(int)d.encrypted,(int)d.hid_verified,(int)d.input_subscribed,(unsigned)d.channel_count,

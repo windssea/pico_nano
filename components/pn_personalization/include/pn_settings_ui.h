@@ -161,7 +161,7 @@
 #define PN_SETUI_BLE_TOGGLE 1002 ///< 切换「启用蓝牙翻页器」总开关 / Toggle master BLE page-turner switch
 #define PN_SETUI_BLE_PEER 1004 ///< 1004..1007 选中已配对设备槽 0..3 / Select paired peer slot 0..3
 #define PN_SETUI_BLE_CONNECT 1008 ///< 连接或断开当前选中的已配对设备 / Connect or disconnect selected paired peer
-#define PN_SETUI_BLE_LEARN 1009 ///< 进入当前 READY 设备的 16 B 按键学习向导 / Open 16 B key learning for selected READY peer
+#define PN_SETUI_BLE_LEARN 1009 ///< 进入当前 READY 设备的 16 B 按键配置向导 / Open 16 B key-config wizard for selected READY peer
 #define PN_SETUI_BLE_FORGET 1010 ///< 打开忘记设备二次确认弹窗 / Open forget confirmation modal
 #define PN_SETUI_BLE_FORGET_OK 1011 ///< 确认忘记选中设备 / Confirm forgetting selected peer
 #define PN_SETUI_BLE_FORGET_CANCEL 1012 ///< 取消忘记弹窗 / Dismiss forget modal
@@ -173,8 +173,8 @@
 #define PN_SETUI_BLE_SCAN_NEXT 1025 ///< 扫描列表下一组 / Next scan page
 #define PN_SETUI_BLE_PAIR_ACCEPT 1026 ///< 确认 Just Works 配对弹窗 / Accept Just Works pairing prompt
 #define PN_SETUI_BLE_PAIR_REJECT 1027 ///< 拒绝或取消当前配对弹窗 / Reject or cancel active pairing prompt
-#define PN_SETUI_BLE_LEARN_RETRY 1028 ///< 按键学习：重新录入当前步骤 / Key learning: retry current step
-#define PN_SETUI_BLE_LEARN_NEXT 1029 ///< 按键学习：继续 / 跳过 / 保存 / Key learning: continue / skip / save
+#define PN_SETUI_BLE_LEARN_RETRY 1028 ///< 按键配置：重新录入当前步骤 / Key config: retry current step
+#define PN_SETUI_BLE_LEARN_NEXT 1029 ///< 按键配置：继续 / 跳过 / 保存 / Key config: continue / skip / save
 #define PN_SETUI_BLE_LEARN_OPT 1030 ///< 1030..1033 可选扩展动作（菜单/全刷/书签/锁屏）/ Optional learning action (tools/refresh/bookmark/lock)
 #define PN_SETUI_BLE_LEARN_DEFAULT 1034 ///< 打开「恢复本设备默认解码」确认弹窗 / Open restore-default confirmation
 #define PN_SETUI_BLE_LEARN_DEFAULT_OK 1035 ///< 确认恢复默认解码 / Confirm restoring default decoding

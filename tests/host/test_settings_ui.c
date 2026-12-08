@@ -167,7 +167,7 @@ static void ble_ui_regression_and_shots(pn_pool_t *pool,pn_media_t *media,const 
         pn_settings_ui_set_ble(&ui,&vm);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK);ui.request=0;
 
-        /* 16 B 按键学习模式（步骤 4/5 可选键 + 试按核对）。/ 16 B key learning wizard. */
+        /* 16 B 按键配置模式（步骤 4/5 可选键 + 试按核对）。/ 16 B key-config wizard. */
         vm.state=PN_BT_READY;vm.active_slot=0u;
         vm.learn.phase=PN_BT_LEARN_WAIT_PRESS;vm.learn.step_index=3u;vm.learn.peer_slot=0u;
         vm.learn.optional_choice=PN_BT_ACT_TOOLS;
@@ -184,6 +184,7 @@ static void ble_ui_regression_and_shots(pn_pool_t *pool,pn_media_t *media,const 
             scan_settings_hitboxes(&ui,learn_cmds,sizeof learn_cmds/sizeof learn_cmds[0]);
         }
         if(si==0u)CAPTURE_SHOT("08_ble_learn_wizard.pgm");
+        if(si==1u)CAPTURE_SHOT("10_ble_learn_112pct.pgm");
         pn_settings_ui_close(&ui);
     }
     /* 恢复默认 100% 字号。/ Restore 100% UI size. */

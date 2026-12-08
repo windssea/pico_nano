@@ -550,7 +550,7 @@ pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effe
         sm->maps[slot] = l->draft;
         sm->map_loaded[slot] = true;
         l->phase = PN_BT_LEARN_SAVE;
-        snprintf(l->notice, sizeof(l->notice), "按键学习已保存");
+        snprintf(l->notice, sizeof(l->notice), "按键配置已保存");
         pn_bt_effect_t e;
         memset(&e, 0, sizeof(e));
         e.kind = PN_BT_EFF_PERSIST_MAP;
@@ -559,7 +559,7 @@ pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effe
         e.peer_slot = slot;
         e.addr = sm->registry.peers[slot].addr;
         emit_effect(effects, &e);
-        set_notice(sm, "自定义按键学习已保存");
+        set_notice(sm, "自定义按键配置已保存");
         return PN_OK;
     }
     return PN_OK;
@@ -602,7 +602,7 @@ static void learn_feed_frame(pn_bt_sm_t *sm, const pn_bt_channel_t *ch,
                              const uint8_t *bytes, size_t len, uint64_t now_ms) {
     pn_bt_learn_state_t *l = &sm->learn;
     if (len == 0u || len > PN_BT_FRAME_MAX) {
-        snprintf(l->notice, sizeof(l->notice), "该按键帧超过 16 字节，暂不支持学习");
+        snprintf(l->notice, sizeof(l->notice), "该按键帧超过 16 字节，暂不支持配置");
         return;
     }
     l->has_last_frame = true;
@@ -638,9 +638,9 @@ static void learn_feed_frame(pn_bt_sm_t *sm, const pn_bt_channel_t *ch,
         }
         l->last_test_action = matched;
         if (matched == PN_BT_ACT_NONE) {
-            snprintf(l->notice, sizeof(l->notice), "试按未命中已学按键（仅测试，不翻页）");
+            snprintf(l->notice, sizeof(l->notice), "试按未命中已配置按键（仅测试，不翻页）");
         } else {
-            snprintf(l->notice, sizeof(l->notice), "试按命中已学动作（仅测试，不执行）");
+            snprintf(l->notice, sizeof(l->notice), "试按命中已配置动作（仅测试，不执行）");
         }
         return;
     }

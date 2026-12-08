@@ -267,7 +267,7 @@ typedef struct {
     char pair_name[PN_BT_NAME_MAX];              ///< 配对目标名称 / Pairing peer name
     char pair_passkey[7];                        ///< 零补齐 6 位配对码（仅 DISPLAY）/ Zero-padded 6-digit passkey (DISPLAY only)
     uint32_t pair_remain_sec;                    ///< 配对弹窗剩余秒数 / Remaining pairing prompt seconds
-    pn_bt_learn_state_t learn;                   ///< 当前按键学习向导快照 / Active learning wizard snapshot
+    pn_bt_learn_state_t learn;                   ///< 当前按键配置向导快照 / Active key-config wizard snapshot
     char notice[96];                             ///< 最新状态/错误反馈文案 / Latest status or error notice
 } pn_bt_view_model_t;
 
