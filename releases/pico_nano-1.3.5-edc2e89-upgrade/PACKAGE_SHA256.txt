@@ -1,0 +1,2 @@
+3ed88cd7f6d6bb4ad9fa45a5629a9d4d4540cb942d1f34f6e17e60256c01644c  PicoNano-edc2e89-upgrade.zip
+ee05d5b90bc9c6fd408638856f044e367133582d08da160d208af5c75398ef01  PicoNano-web-installer-edc2e89.zip
