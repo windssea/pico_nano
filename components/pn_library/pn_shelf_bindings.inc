@@ -1,9 +1,46 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 书架原型原生像素与书目共享布局。 / Native prototype pixels and catalog-driven shelf placement. */
-extern const uint8_t pn_shelf_art_bytes[];
-enum { BINDING_ROWS=PN_SPINE_ROWS, ART_W=684, ART_H=778, ART_Y=264, PLATE_H=62, PLATE_HEAD=14 };
-static pn_frame_t binding_art(void){
-    return (pn_frame_t){.width=ART_W,.height=ART_H,.stride=ART_W/2,.pixels=(uint8_t *)pn_shelf_art_bytes};
+#include "pn_font_zbank.h"
+extern const uint8_t pn_shelf_art_zbytes[],pn_shelf_heads_bytes[];
+extern const uint32_t pn_shelf_art_zoffsets[];
+enum { BINDING_ROWS=PN_SPINE_ROWS, ART_W=684, ART_H=778, ART_Y=264, PLATE_H=62, PLATE_HEAD=14, ART_STRIDE=ART_W/2 };
+enum { ART_BYTES=(ART_H+BINDING_ROWS*PLATE_H)*ART_STRIDE, ART_BLOCK=32768 };
+static const pn_font_zbank_t shelf_bank={
+    pn_shelf_art_zbytes,pn_shelf_art_zoffsets,(ART_BYTES+ART_BLOCK-1)/ART_BLOCK,ART_BLOCK,ART_BYTES
+};
+
+// 绘制线程按原始行读取，失败时以纸白填满片段。/ The render owner reads original scanlines; fill a failed slice with paper white.
+static void binding_read(int row,int byte_x,uint8_t *out,size_t bytes){
+    size_t n=0;
+    if(pn_font_zbank_read(&shelf_bank,(size_t)row*ART_STRIDE+byte_x,out,bytes,&n)!=PN_OK || n!=bytes)
+        memset(out,0xff,bytes);
+}
+
+// 沿用封面盒滤波的采样边界和整数取整，每次至多累加64列。/ Preserve cover box sampling and rounding, accumulating at most 64 columns at a time.
+static void binding_blit(pn_frame_t *frame,grid_box_t source,grid_box_t dest){
+    if(dest.w<=0 || dest.h<=0)return;
+    uint8_t line[ART_STRIDE];
+    for(int dy=0;dy<dest.h;dy++){
+        int y0=dy*source.h/dest.h,y1=(dy+1)*source.h/dest.h;
+        if(y1<=y0)y1=y0+1;
+        for(int left=0;left<dest.w;left+=64){
+            int cols=dest.w-left<64?dest.w-left:64;
+            unsigned sums[64]={0};
+            for(int sy=y0;sy<y1;sy++){
+                binding_read(source.y+sy,source.x/2,line,(size_t)source.w/2);
+                for(int col=0;col<cols;col++){
+                    int dx=left+col,x0=dx*source.w/dest.w,x1=(dx+1)*source.w/dest.w;
+                    if(x1<=x0)x1=x0+1;
+                    for(int sx=x0;sx<x1;sx++)sums[col]+=(line[sx/2]>>((sx&1)*4))&15u;
+                }
+            }
+            for(int col=0;col<cols;col++){
+                int dx=left+col,nx=(dx+1)*source.w/dest.w-dx*source.w/dest.w;
+                unsigned n=(unsigned)(nx>0?nx:1)*(unsigned)(y1-y0);
+                pn_frame_pixel(frame,dest.x+dx,dest.y+dy,(uint8_t)((sums[col]+n/2)/n));
+            }
+        }
+    }
 }
 
 static unsigned binding_first(size_t count,unsigned row){
@@ -95,7 +132,7 @@ static int binding_lean(unsigned row,unsigned column,unsigned n,unsigned front){
 }
 static int head_shift(const binding_t *book){return book->sine*book->face.h/1024;}
 static const uint8_t *binding_heads(const binding_t *b){
-    return pn_shelf_art_bytes+(size_t)(ART_H+BINDING_ROWS*PLATE_H)*(ART_W/2)+b->row*ART_W+b->source_x;
+    return pn_shelf_heads_bytes+b->row*ART_W+b->source_x;
 }
 static int binding_padding(const binding_t *book,bool right){
     const uint8_t *heads=binding_heads(book);
@@ -165,41 +202,39 @@ static int binding_hit(const pn_catalog_page_t *page,const pn_shelf_options_t *o
     }
     return nearest;
 }
-static const uint8_t *binding_plate(unsigned row){
-    return pn_shelf_art_bytes+(size_t)(ART_H+row*PLATE_H)*(ART_W/2);
-}
 static void binding_sparse_book(pn_frame_t *frame,const binding_t *b){
     const uint8_t *heads=binding_heads(b);
-    pn_frame_t art=binding_art();int foot=native_y(tiers[b->row].foot),start=native_y(tiers[b->row].start);
-    for(int dx=0;dx<b->width;dx++){
-        int sx=b->source_x+dx,x=b->face.x+dx;
-        if(heads[dx]==255)continue;
-        int top=start+heads[dx];
-        for(int y=top;y<foot;y++){
-            uint8_t g=pn_frame_get(&art,sx,y);
+    int foot=native_y(tiers[b->row].foot),start=native_y(tiers[b->row].start);
+    uint8_t line[ART_STRIDE];
+    int first=foot;
+    for(int dx=0;dx<b->width;dx++)if(heads[dx]!=255 && start+heads[dx]<first)first=start+heads[dx];
+    for(int y=first;y<foot;y++){
+        binding_read(y,b->source_x/2,line,(size_t)b->width/2);
+        for(int dx=0;dx<b->width;dx++){
+            int top=start+heads[dx];
+            if(heads[dx]==255 || y<top)continue;
+            uint8_t g=(uint8_t)((line[dx/2]>>((dx&1)*4))&15u);
             if(y==top)g=(uint8_t)((g+15)/2);
-            pn_frame_pixel(frame,x,ART_Y+y,g);
+            pn_frame_pixel(frame,b->face.x+dx,ART_Y+y,g);
         }
-        // 书底只保留一条局部接触影，不铺到空书位。/ Contact shadows extend only under each physical book.
+    }
+    for(int dx=0;dx<b->width;dx++)if(heads[dx]!=255){
+        int x=b->face.x+dx;
         uint8_t grain=pn_frame_get(frame,x,ART_Y+foot);
         pn_frame_pixel(frame,x,ART_Y+foot,grain>1?grain-2:0);
     }
 }
-static void binding_background(pn_frame_t *frame,unsigned row){
+static void binding_plate_rows(pn_frame_t *frame,unsigned row,int first,int count){
     int foot=native_y(tiers[row].foot);
-    const uint8_t *plate=binding_plate(row);
-    for(int y=0;y<PLATE_H;y++)
-        memcpy(frame->pixels+(size_t)(ART_Y+foot-PLATE_HEAD+y)*frame->stride,plate+(size_t)y*(ART_W/2),ART_W/2);
+    for(int y=first;y<first+count;y++)
+        binding_read(ART_H+(int)row*PLATE_H+y,0,frame->pixels+(size_t)(ART_Y+foot-PLATE_HEAD+y)*frame->stride,ART_STRIDE);
 }
-static void binding_clear_focus(pn_frame_t *frame,unsigned row){
-    int foot=native_y(tiers[row].foot);
-    const uint8_t *plate=binding_plate(row);
-    for(int dy=0;dy<3;dy++)
-        memcpy(frame->pixels+(size_t)(ART_Y+foot+6+dy)*frame->stride,plate+(size_t)(PLATE_HEAD+6+dy)*(ART_W/2),ART_W/2);
-}
+static void binding_background(pn_frame_t *frame,unsigned row){binding_plate_rows(frame,row,0,PLATE_H);}
+static void binding_clear_focus(pn_frame_t *frame,unsigned row){binding_plate_rows(frame,row,PLATE_HEAD+6,3);}
 
 static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w,int h){
-    (void)columns;pn_frame_t art=binding_art();
+    (void)columns;
+    uint8_t line[ART_STRIDE];int line_y=-1;
     const uint8_t faces[]={3};binding_t books[PN_SPINES_PER_ROW];
     binding_layout(faces,1,books,PN_SPINES_PER_ROW);
     int foot=native_y(tiers[0].foot),height=w*(foot+48)/ART_W;
@@ -208,8 +243,7 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
         x+=(w-fitted)/2;w=fitted;height=h;
     }
     y+=(h-height)/2;
-    pn_frame_t plate={.width=ART_W,.height=PLATE_H,.stride=ART_W/2,.pixels=(uint8_t *)binding_plate(0)};
-    blit_scaled(frame,&plate,x,y+(foot-PLATE_HEAD)*w/ART_W,w,PLATE_H*w/ART_W);
+    binding_blit(frame,(grid_box_t){0,ART_H,ART_W,PLATE_H},(grid_box_t){x,y+(foot-PLATE_HEAD)*w/ART_W,w,PLATE_H*w/ART_W});
     for(unsigned i=0;i<PN_SPINES_PER_ROW;i++){
         const binding_t *b=&books[i];const uint8_t *heads=binding_heads(b);
         int reach=abs(head_shift(b))+3;
@@ -218,7 +252,11 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
             int fx,fy;binding_local(b,dx*ART_W/w,ART_Y+dy*ART_W/w,&fx,&fy);
             if(fx<0 || fy<0 || fx>=b->width*1024 || fy>=b->face.h*1024)continue;
             int sx=fx/1024,sy=b->face.y-ART_Y+fy/1024;
-            if(heads[sx]!=255 && sy>=heads[sx])pn_frame_pixel(frame,x+dx,y+dy,pn_frame_get(&art,b->source_x+sx,sy));
+            if(heads[sx]!=255 && sy>=heads[sx]){
+                if(line_y!=sy){binding_read(sy,0,line,sizeof line);line_y=sy;}
+                int ax=b->source_x+sx;
+                pn_frame_pixel(frame,x+dx,y+dy,(uint8_t)((line[ax/2]>>((ax&1)*4))&15u));
+            }
         }
     }
 }
@@ -261,13 +299,14 @@ static void binding_focus(pn_frame_t *frame,const binding_t *b){
     pn_frame_rect(frame,b->face.x+(b->width-width)/2,ART_Y+native_y(tiers[b->row].foot)+6,width,3,PN_UI_INK);
 }
 // 从现有书架插画和内置封面中稳定抽取，无需读卡或分配像素。/ Pick reproducibly from existing shelf illustrations and built-in covers without I/O or allocation.
-static pn_status_t binding_fallback(const char *path,pn_frame_t *cover){
+static pn_status_t binding_fallback(const char *path,pn_frame_t *cover,grid_box_t *source){
     uint32_t hash=2166136261u;
     for(const unsigned char *p=(const unsigned char *)path;*p;p++)hash=(hash^*p)*16777619u;
     unsigned pick=(hash^(hash>>16))%(BINDING_ROWS+2);
     if(pick>=BINDING_ROWS)return pn_builtin_cover_frame(path,cover);
-    pn_frame_t art=binding_art();grid_box_t area=print_area(tiers[pick].print,0);
-    *cover=view_of(&art,area.x,area.y-ART_Y,area.w,area.h);
+    *source=print_area(tiers[pick].print,0);
+    source->y-=ART_Y;
+    cover->width=source->w;cover->height=source->h;
     return PN_OK;
 }
 static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_covers_t *covers,const binding_t *b,size_t slot,pn_font_t *font,pn_frame_t *frame,bool favorite,const pn_shelf_options_t *o){
@@ -278,11 +317,14 @@ static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_co
         grid_box_t p=b->print;
         pn_frame_rect(frame,p.x,p.y,p.w,p.h,14);
         bool fallback=!pn_shelf_cover_frame(covers,slot,&cover);
-        if(fallback)st=binding_fallback(item->path,&cover);
+        grid_box_t source={0};
+        if(fallback)st=binding_fallback(item->path,&cover,&source);
         if(st==PN_OK){
             int width=p.w,height=width*cover.height/cover.width;
             if(height>p.h){height=p.h;width=height*cover.width/cover.height;}
-            blit_scaled(frame,&cover,p.x+(p.w-width)/2,p.y+(p.h-height)/2,width,height);
+            grid_box_t dest={p.x+(p.w-width)/2,p.y+(p.h-height)/2,width,height};
+            if(source.w)binding_blit(frame,source,dest);
+            else blit_scaled(frame,&cover,dest.x,dest.y,width,height);
             if(fallback){
                 int strip=23;pn_frame_rect(frame,p.x,p.y+p.h-strip,p.w,strip,14);
                 st=pn_font_size(font,17);
@@ -334,7 +376,7 @@ static pn_status_t binding_item(const pn_catalog_item_t *item,const pn_shelf_cov
         pn_frame_t tile;uint8_t *scratch=frame->pixels+(size_t)TAB_Y*frame->stride;
         if(!pn_frame_bind(&tile,scratch,(size_t)(frame->height-TAB_Y)*frame->stride,b->width,b->face.h))return PN_INVALID;
         for(int y=0;y<tile.height;y++)
-            memcpy(tile.pixels+(size_t)y*tile.stride,pn_shelf_art_bytes+(size_t)(b->face.y-ART_Y+y)*(ART_W/2)+b->source_x/2,tile.stride);
+            binding_read(b->face.y-ART_Y+y,b->source_x/2,tile.pixels+(size_t)y*tile.stride,tile.stride);
         binding_t local=*b;
         local.label.x-=b->face.x;local.label.y-=b->face.y;local.face.x=0;local.face.y=0;
         st=binding_print(item,covers,&local,slot,font,&tile,favorite,o);
