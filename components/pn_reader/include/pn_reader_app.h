@@ -7,6 +7,8 @@
  * Frozen: one owner; no formatting or hardware power operations; retain session on close failure.
  */
 #pragma once
+/// 已知 TXT 的首段探测范围，超过此位置的续读使用整书检查点。/ Prefix probe extent; deeper TXT restores use whole-source checkpoints.
+#define PN_TXT_OPEN_PREFIX_BYTES (256u*1024u)
 #include "pn_font_preferences.h"
 #include "pn_catalog.h"
 #include "pn_reader.h"

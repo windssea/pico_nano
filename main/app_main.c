@@ -2170,9 +2170,15 @@ static bool identity_precompute_start(const char *path,pn_book_format_t format){
     if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,false);return false;}
     pn_device_power_busy(PN_POWER_PRODUCT,true);return true;
 }
+/// 百分比只用来避开重复的首页预读，打开时以内部进度及完整源为准。/ Use preview progress only to schedule work; opening uses the journal and authenticated source.
+static bool deep_txt_preview(const pn_catalog_item_t *item){
+    return item && item->identified && item->format==PN_BOOK_TXT && item->progress<=10000 &&
+        item->size<=PN_TEXT_FILE_MAX_BYTES && item->size*item->progress/10000u>PN_TXT_OPEN_PREFIX_BYTES;
+}
 /// 不被磁盘身份缓存挡住的整书预验证；来源证明仍由完整SHA产生。/ Preverify whole books even when disk metadata exists; only a complete SHA creates source proof.
 static bool identity_warm_start(const char *path,pn_book_format_t format){
     if(format!=PN_BOOK_TXT && format!=PN_BOOK_EPUB)return false;
+    if(shelf_covers && shelf_covers->has_last && deep_txt_preview(&shelf_covers->last) && !strcmp(path,shelf_covers->last.path))return false;
     if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,true))return false;
     if(format==PN_BOOK_EPUB){
         uint64_t size;int64_t mtime;pn_book_id_t id;
@@ -2388,11 +2394,14 @@ static void start_reader_impl(void){
     if(loading==PN_CANCELLED)return;
     if(loading!=PN_OK)ESP_LOGW(TAG,"Opening feedback unavailable: %d",(int)loading);
     uint64_t opened_at=now_ms();(void)opened_at;
-    // 最近记录已知身份且大小一致：不在首屏前读完整本书，完整核对在阅读空闲时后台完成。
-    // A recent record with known identity and matching size: never read the whole book before the first screen; full checks finish in the background while reading is idle.
+    // TXT按持久续读位置选择验证时机。/ The TXT reader selects verification timing from durable progress.
     bool fast=selected_identified && selected_size && strcmp(trust_failed_path,selected_path);
     pn_status_t status=fast?pn_reader_app_open_trusted(&reader,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms(),&selected_expected,selected_size)
         :pn_reader_app_open_on_media(&reader,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms());
+    if(fast && status==PN_STALE_JOB){
+        pn_identity_cache_forget(&identity_cache,selected_path);
+        snprintf(trust_failed_path,sizeof trust_failed_path,"%s",selected_path);
+    }
     ESP_LOGI(TAG,"Book prepare format=%u status=%d elapsed=%llu ms",(unsigned)selected_format,(int)status,(unsigned long long)(now_ms()-opened_at));
     if(status==PN_OK && selected_identified){pn_book_id_t actual;status=epub.impl?pn_epub_app_identity(&epub,&actual):pn_reader_app_identity(&reader,&actual);if(status==PN_OK && memcmp(actual.sha256,selected_expected.sha256,32))status=PN_STALE_JOB;}
     if(status==PN_OK)status=first_page_or_index();
@@ -2401,6 +2410,7 @@ static void start_reader_impl(void){
 /// 封面/索引之后才准备继续阅读；不显示、不改选书或记录，每次输入安静周期至多一次。/ Prepare Continue only after covers/indexing; no display, selection or record changes, at most once per quiet-input activity.
 static bool tick_prepare_book(uint64_t now){
     if(!home_mode || !shelf_draw_valid || !panel_known || !shelf_covers || !shelf_covers->has_last || !shelf_covers->last.identified || (shelf_covers->last.format!=PN_BOOK_TXT && shelf_covers->last.format!=PN_BOOK_EPUB) || !data_ready || !sd_media.available || reader_active() || now<last_input || now-last_input<1500 || pn_cover_work_pending(&cover_work) || pn_shelf_covers_pending(shelf_covers,shelf_page))return false;
+    if(deep_txt_preview(&shelf_covers->last))return false;
     if(pn_hot_session_source_pending(&hot_session)){
         pn_device_power_busy(PN_POWER_PRODUCT,true);pn_status_t s=pn_hot_session_source_step(&hot_session,now);(void)s;
         if(s!=PN_BUSY)ESP_LOGI(TAG,"Idle book prepare status=%d ready=%u",(int)s,(unsigned)hot_session.prepared);

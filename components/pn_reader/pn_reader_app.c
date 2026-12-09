@@ -583,8 +583,66 @@ static pn_status_t open_state(app_t *a,const char *directory,uint64_t now){
 static void decoder_checkpoint(void *ctx,uint64_t offset,bool paragraph){app_t *a=ctx;if(offset<=4)a->checkpoint_count=0;if(a->checkpoint_count<512)a->checkpoints[a->checkpoint_count++]=(pn_reader_anchor_t){.begin=offset,.paragraph=paragraph};}
 /// 复核期间检查点写入独立数组，完成后一次换入，阅读中借用的数组不缩短。/ Verification checkpoints go to a separate array swapped in on completion, so the borrowed array never shrinks mid-reading.
 static void verify_checkpoint(void *ctx,uint64_t offset,bool paragraph){app_t *a=ctx;if(offset<=4)a->verify_count=0;if(a->verify_count<512)a->verify_points[a->verify_count++]=(pn_reader_anchor_t){.begin=offset,.paragraph=paragraph};}
-/// 快开只探测前256KiB，足够确定编码并排出首屏。/ Fast opening probes only the first 256 KiB, enough to settle the encoding and lay out the first screen.
-#define FAST_PREFIX_BYTES (256u*1024u)
+// 最近一次通过完整解码和摘要的深页书保留至多64个锚点，固定两槽复用内部存储。/ Keep at most 64 anchors from the last fully decoded and hashed deep restore in two fixed internal slots.
+typedef struct {
+    pn_journal_files_t files;
+    pn_record_t record;
+} decoder_cache_t;
+#define DECODER_HEADER 37u
+#define DECODER_STRIDE 8u
+static bool decoder_cache_read(app_t *a,const pn_record_t *record,pn_text_encoding_t *encoding){
+    const uint8_t *data=record->payload;
+    if(record->size<DECODER_HEADER+4 || record->size>DECODER_HEADER+64*4 ||
+        (record->size-DECODER_HEADER)%4 || memcmp(data,"PND1",4) ||
+        memcmp(data+4,a->book.sha256,32) || data[36]<PN_TEXT_UTF8 || data[36]>PN_TEXT_GBK)return false;
+    size_t count=(record->size-DECODER_HEADER)/4;
+    for(size_t i=0;i<count;i++){
+        const uint8_t *q=data+DECODER_HEADER+i*4;
+        uint32_t packed=q[0]|((uint32_t)q[1]<<8)|((uint32_t)q[2]<<16)|((uint32_t)q[3]<<24);
+        uint32_t offset=packed>>1;
+        if(offset>=a->book_file.size || (i && offset<=a->checkpoints[i-1].begin) || (!i && offset>3))return false;
+        a->checkpoints[i]=(pn_reader_anchor_t){.begin=offset,.paragraph=(packed&1)!=0};
+    }
+    a->checkpoint_count=count;*encoding=(pn_text_encoding_t)data[36];return true;
+}
+static void decoder_cache_save(const app_t *a,pn_journal_io_t *io,pn_record_t *record,pn_text_encoding_t encoding){
+    uint8_t *data=record->payload;
+    memcpy(data,"PND1",4);memcpy(data+4,a->book.sha256,32);data[36]=(uint8_t)encoding;
+    size_t n=DECODER_HEADER;
+    for(size_t i=0;i<a->checkpoint_count;i+=DECODER_STRIDE){
+        uint32_t packed=(uint32_t)a->checkpoints[i].begin*2u+a->checkpoints[i].paragraph;
+        for(unsigned j=0;j<4;j++)data[n++]=(uint8_t)(packed>>(8*j));
+    }
+    (void)pn_journal_save(io,data,n);
+}
+static pn_status_t inspect_deep_restore(app_t *a,const pn_text_source_t *source,pn_text_encoding_t *encoding){
+    decoder_cache_t *cache=pn_alloc_tagged(a->pool,PN_MEM_INDEX,sizeof *cache);
+    pn_journal_io_t io={0};
+    if(cache){
+        char path_a[PN_JOURNAL_PATH_MAX],path_b[PN_JOURNAL_PATH_MAX];
+        snprintf(path_a,sizeof path_a,"%s/txt-decoder.a",a->state_directory);
+        snprintf(path_b,sizeof path_b,"%s/txt-decoder.b",a->state_directory);
+        (void)pn_journal_files_init(&cache->files,&a->state_media,&a->state_lease,path_a,path_b,&io);
+    }
+    bool hit=io.read && pn_journal_load(&io,&cache->record)==PN_OK && decoder_cache_read(a,&cache->record,encoding);
+    pn_profile_span_t span;pn_profile_begin(&span,a->pool,hit?"txt.restore.verify":"txt.restore.inspect");
+    pn_book_id_t actual;
+    pn_status_t s;
+    if(hit){
+        // 缓存只证明这份摘要的解码结果；本次必须再证明实际文件是该内容。/ The record certifies decoding only for its digest; authenticate the current file independently.
+        s=pn_text_file_identity_pooled(a->pool,source,&actual);
+    }else{
+        s=pn_text_file_identity_cached(source,&actual);
+        if(s==PN_OK && memcmp(actual.sha256,a->book.sha256,32))s=PN_STALE_JOB;
+        if(s==PN_OK || s==PN_EMPTY)s=pn_text_file_inspect(a->pool,source,&actual,encoding,decoder_checkpoint,a);
+    }
+    if(s==PN_OK && memcmp(actual.sha256,a->book.sha256,32))s=PN_STALE_JOB;
+    if(!hit && s==PN_OK && io.write_sync)decoder_cache_save(a,&io,&cache->record,*encoding);
+    pn_profile_end(&span,s);
+    pn_profile_io_t counts={.bytes=a->book_file.io_bytes,.reads=a->book_file.io_reads,.seeks=a->book_file.io_seeks};
+    pn_profile_observe(a->pool,"txt.restore.source-io",s,0,&counts);
+    pn_free(cache);return s;
+}
 static pn_status_t pn_reader_app_open_on_media_impl(pn_reader_app_t *app,pn_pool_t *pool,pn_media_t *media,const char *book_path,
     const char *font_path,const char *state_dir,int pixels,uint64_t now,const pn_book_id_t *trusted,uint64_t trusted_size){
     if(!app || !pool || !book_path || !*book_path || pixels<28 || pixels>PN_STYLE_BODY_MAX_PIXELS || (state_dir && !*state_dir))return PN_INVALID;
@@ -600,12 +658,20 @@ static pn_status_t pn_reader_app_open_on_media_impl(pn_reader_app_t *app,pn_pool
     pn_text_source_t source={0},font_source=pn_font_reading_source(),fallback_source={0};pn_text_encoding_t encoding;
     if(status==PN_OK)status=pn_media_acquire(a->book_media,PN_MEDIA_READ,&a->book_lease);
     if(status==PN_OK)status=pn_text_file_open(&a->book_file,a->book_media,&a->book_lease,book_path,&source);
-    // 最近记录给出身份且大小一致时不在首屏前读完整本书：先探测开头，完整SHA与探测交给后台复核。
-    // With a recent-record identity and matching size, never read the whole book before the first screen: probe the start now and leave the full SHA/probe to background verification.
     bool fast=status==PN_OK && trusted && state_dir && source.size==trusted_size;
-    if(status==PN_OK && fast){status=pn_text_file_inspect_prefix(&source,FAST_PREFIX_BYTES,&encoding,decoder_checkpoint,a);if(status==PN_OK){a->book=*trusted;a->verify_book=true;a->opened_encoding=encoding;a->book_source=source;}}
-    else if(status==PN_OK)status=pn_text_file_inspect(pool,&source,&a->book,&encoding,decoder_checkpoint,a);
-    if(status==PN_OK && state_dir)status=open_state(a,state_dir,now);
+    if(fast){
+        a->book=*trusted;
+        status=open_state(a,state_dir,now);
+        if(status==PN_OK && a->has_restore && a->restored.source_offset>PN_TXT_OPEN_PREFIX_BYTES){
+            status=inspect_deep_restore(a,&source,&encoding);
+        }else if(status==PN_OK){
+            status=pn_text_file_inspect_prefix(&source,PN_TXT_OPEN_PREFIX_BYTES,&encoding,decoder_checkpoint,a);
+            if(status==PN_OK){a->verify_book=true;a->opened_encoding=encoding;a->book_source=source;}
+        }
+    }else if(status==PN_OK){
+        status=pn_text_file_inspect(pool,&source,&a->book,&encoding,decoder_checkpoint,a);
+        if(status==PN_OK && state_dir)status=open_state(a,state_dir,now);
+    }
     pn_font_preferences_t selected_fonts={0};bool has_selected_fonts=false,fonts_from_book=false;
     if(status==PN_OK && a->persistent){pn_journal_files_t global_files,book_files;pn_journal_io_t global_io,book_io;
         status=pn_layout_open_part(&a->global_bank,&global_files,&a->state_media,&a->state_lease,a->state_directory,NULL,PN_LAYOUT_FONTS,&global_io);

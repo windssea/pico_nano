@@ -7,6 +7,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_reader_app.h"
 #include <assert.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +29,42 @@ static void write_book(const char *path,size_t bytes,const char *tail){
     while(written+sizeof line-1<=bytes){assert(fputs(line,f)>=0);written+=sizeof line-1;}
     if(tail)assert(fputs(tail,f)>=0);
     assert(fclose(f)==0);
+}
+static void check_deep_restore(pn_pool_t *pool,const char *book,const char *state,const pn_book_id_t *id,uint64_t *now,shot_t *full,shot_t *fast){
+    pn_reader_app_t app={0};
+    // 已保存的深页在无页表时也须逐像素恢复，并拒绝同长替换。/ Restore deep journal progress without a page table and reject equal-length edits.
+    assert(pn_reader_app_open(&app,pool,book,NULL,state,44,(*now)++)==PN_OK);
+    assert(pn_reader_app_step(&app,PN_APP_OPEN,(*now)++,capture,full)==PN_OK);
+    assert(pn_reader_app_jump_percent(&app,7000,(*now)++,capture,full)==PN_OK);
+    assert(pn_reader_app_step(&app,PN_APP_NEXT,(*now)++,capture,full)==PN_OK);
+    pn_txt_progress_t deep;assert(pn_reader_app_progress(&app,&deep)==PN_OK && deep.source_offset>PN_TXT_OPEN_PREFIX_BYTES);
+    assert(pn_reader_app_close(&app,(*now)++)==PN_OK);
+    char indexes[512],saved[512],bad[640],hex[65];
+    snprintf(indexes,sizeof indexes,"%s/indexes",state);
+    snprintf(saved,sizeof saved,"%s/indexes-%u",state,deep.encoding);
+    assert(!rename(indexes,saved) || errno==ENOENT);
+    assert(!mkdir(indexes,0700));
+    for(size_t i=0;i<32;i++)snprintf(hex+2*i,3,"%02x",id->sha256[i]);
+    snprintf(bad,sizeof bad,"%s/%s.pni",indexes,hex);
+    FILE *broken=fopen(bad,"wb");assert(broken && fputs("truncated",broken)>=0 && !fclose(broken));
+    assert(pn_reader_app_open_trusted(&app,pool,NULL,book,NULL,state,44,(*now)++,id,deep.source_size)==PN_OK);
+    assert(!pn_reader_app_verify_pending(&app) && pn_reader_app_step(&app,PN_APP_OPEN,(*now)++,capture,fast)==PN_OK);
+    assert(!memcmp(full->pixels,fast->pixels,sizeof full->pixels));
+    assert(pn_reader_app_close(&app,(*now)++)==PN_OK);
+    // 复用解码记录及破坏两槽后重建，均须恢复同一帧。/ Reuse the decoder record, then corrupt both slots and rebuild the same frame.
+    for(unsigned i=0;i<2;i++){
+        if(i){
+            for(char slot='a';slot<='b';slot++){
+                snprintf(bad,sizeof bad,"%s/txt-decoder.%c",state,slot);
+                FILE *f=fopen(bad,"wb");assert(f && fputs("damaged",f)>=0 && !fclose(f));
+            }
+        }
+        assert(pn_reader_app_open_trusted(&app,pool,NULL,book,NULL,state,44,(*now)++,id,deep.source_size)==PN_OK);
+        assert(pn_reader_app_step(&app,PN_APP_OPEN,(*now)++,capture,fast)==PN_OK && !memcmp(full->pixels,fast->pixels,sizeof full->pixels));
+        assert(pn_reader_app_close(&app,(*now)++)==PN_OK);
+    }
+    FILE *replace=fopen(book,"r+b");assert(replace && !fseek(replace,-4,SEEK_END) && fputc('X',replace)!=EOF && !fclose(replace));
+    assert(pn_reader_app_open_trusted(&app,pool,NULL,book,NULL,state,44,(*now)++,id,deep.source_size)==PN_STALE_JOB && !app.impl);
 }
 int main(void){
     char dir[]="/tmp/pn-fast-XXXXXX";assert(mkdtemp(dir));char book[384],state[384];snprintf(book,sizeof book,"%s/book.txt",dir);snprintf(state,sizeof state,"%s/state",dir);
@@ -66,6 +104,8 @@ int main(void){
     assert(pn_reader_app_open_trusted(&app,&pool,NULL,gbk,NULL,state,44,now++,&gbk_id,(uint64_t)size)==PN_OK);
     assert(drain(&app,&steps)==PN_CORRUPT);
     assert(pn_reader_app_close(&app,now++)==PN_OK);
+    check_deep_restore(&pool,book,state,&id,&now,&full,&fast);
+    check_deep_restore(&pool,gbk,state,&gbk_id,&now,&full,&fast);
     assert(pool.used==0 && pool.live==0);
     printf("reader_fast_open verify_steps=%u\n",steps);
     char command[512];snprintf(command,sizeof command,"rm -rf '%s'",dir);assert(system(command)==0);
