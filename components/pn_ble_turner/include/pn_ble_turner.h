@@ -109,6 +109,7 @@ typedef enum {
     PN_BT_LEARN_WAIT_RELEASE, ///< 等待松开或 150 ms 合成 release / Waiting for release or 150 ms synthetic release
     PN_BT_LEARN_VERIFY,       ///< 等待第 2 次复按验证一致性 / Waiting for second press to verify stability
     PN_BT_LEARN_REVIEW,       ///< 步骤 5：试按核对与保存 / Step 5: test-press review and save
+    PN_BT_LEARN_WRITING,      ///< 持久化待确认 / Persistence awaiting confirmation
     PN_BT_LEARN_SAVE          ///< 已完成保存提交 / Saved and committed
 } pn_bt_learn_phase_t;
 
@@ -304,7 +305,7 @@ typedef struct {
     size_t scan_count;                           ///< 扫描表当前项数 / Current scan list count
     pn_bt_scan_item_t scan[PN_BT_MAX_SCAN];      ///< 扫描表 / Scan list
     uint64_t scan_deadline_ms;                   ///< 扫描截止时间 / Scan deadline
-    uint64_t security_deadline_ms;               ///< 当前连接等待加密的截止时间 / Encryption deadline for this connection
+    uint64_t connection_deadline_ms;             ///< 当前连接阶段截止时间 / Deadline of the current connection phase
 
     pn_bt_pair_kind_t pair_kind;                 ///< 当前配对提示类型 / Active pairing prompt kind
     pn_bt_addr_t pair_addr;                      ///< 当前配对目标地址 / Active pairing target address
@@ -378,6 +379,8 @@ pn_status_t pn_bt_learn_select_optional(pn_bt_sm_t *sm, pn_bt_action_t action);
 
 /// 学习向导：进入下一步、跳过可选步骤或在核对页提交保存。/ Learning wizard: advance, skip optional step, or save from review.
 pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects);
+/// 用已校验的存储结果完成保存。/ Complete a key-map save with the verified storage result.
+void pn_bt_learn_save_result(pn_bt_sm_t *sm, const pn_bt_effect_t *request, pn_status_t status);
 
 /// 学习向导：取消并丢弃草稿（不影响旧已保存映射）。/ Learning wizard: cancel and discard draft without touching saved mappings.
 void pn_bt_learn_cancel(pn_bt_sm_t *sm);
@@ -393,6 +396,8 @@ void pn_bt_sm_snapshot(const pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_view_model_t
 
 /// 返回工具栏简短中文状态文案（关闭时为空串）。/ Return short Chinese toolbar status text (empty when disabled).
 const char *pn_bt_toolbar_status(const pn_bt_sm_t *sm);
+/// 格式化工具栏短状态，已连接时带设备名。/ Format short toolbar status with the connected peer name.
+void pn_bt_toolbar_label(const pn_bt_sm_t *sm, char *out, size_t capacity);
 
 /// 将 BLE 语义动作转换为阅读器标准动作（PN_APP_*）；无对应或 DISABLED 返回 false。/ Convert BLE semantic action to reader action (PN_APP_*); false for NONE/DISABLED.
 bool pn_bt_action_to_reader(pn_bt_action_t action, pn_reader_action_t *out);

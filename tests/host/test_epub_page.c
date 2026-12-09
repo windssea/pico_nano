@@ -71,6 +71,26 @@ int main(void){
     input_t input_data={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A<img src='a.png'/>B</p></body></html>",0};pn_xml_input_t input={&input_data,read_input};uint8_t salt[16]={1};pn_layout_t layout={.width=50,.height=40,.line_height=20,.ascent=12};pn_epub_measure_t measures={NULL,glyph,image,NULL};pn_epub_page_image_t images[2];page.images=images;page.image_capacity=2;
     assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&layout,&measures,&page)==PN_OK && page.count==3 && page.image_count==1 && nodes[0].baseline==30 && nodes[2].baseline==30);
     assert(!strcmp(images[0].path,"OPS/a.png") && nodes[1].image_index==0);
+    {
+        char packed[1024]="<html xmlns='http://www.w3.org/1999/xhtml'><body><p>";
+        for(unsigned i=0;i<PN_EPUB_PAGE_IMAGES_MAX;i++)strcat(packed,"<img src='a.png'/>");
+        strcat(packed,"<img src='last.png'/>Z</p></body></html>");
+        pn_layout_t roomy=layout;
+        roomy.width=600;
+        roomy.height=160;
+        pn_epub_page_t split={0};
+        assert(pn_epub_page_reserve(&split,&pool,32,0)==PN_OK);
+        input_data=(input_t){packed,0};
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,NULL,&roomy,&measures,&split)==PN_OK);
+        assert(split.valid && split.image_count==PN_EPUB_PAGE_IMAGES_MAX && split.has_next);
+        assert(split.nodes[split.count-1].baseline>0);
+        pn_xhtml_position_t image_at=split.next;
+        input_data.pos=0;
+        assert(pn_epub_page_input(&pool,&input,"OPS/a.xhtml",salt,&image_at,&roomy,&measures,&split)==PN_OK);
+        assert(split.valid && !split.has_next && split.image_count==1 && split.count==2);
+        assert(!strcmp(split.images[0].path,"OPS/last.png") && split.nodes[1].codepoint=='Z');
+        pn_epub_page_release(&split);
+    }
     for(unsigned design=PN_CHAPTER_DIAGONAL;design<PN_CHAPTER_STYLE_COUNT;design++){
         if(!pn_chapter_style_available(design))continue;
         input_data=(input_t){"<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>山中来信山中来信</h2><h3>续</h3><p>A</p></body></html>",0};

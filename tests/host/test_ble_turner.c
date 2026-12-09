@@ -393,7 +393,14 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     assert(pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_prev, 16u, t += 20u, &eff) == PN_BT_ACT_NONE);
     assert(eff.count == 0u && sm.learn.last_test_action == PN_BT_ACT_PREVIOUS);
     assert(pn_bt_learn_next_or_save(&sm, t += 20u, &eff) == PN_OK);
-    assert(sm.learn.phase == PN_BT_LEARN_SAVE && has_effect(&eff, PN_BT_EFF_PERSIST_MAP));
+    assert(sm.learn.phase == PN_BT_LEARN_WRITING && has_effect(&eff, PN_BT_EFF_PERSIST_MAP));
+    assert(!sm.map_loaded[sm.active_slot]);
+    pn_bt_learn_save_result(&sm, &eff.items[0], PN_BUSY);
+    assert(sm.learn.phase == PN_BT_LEARN_REVIEW && sm.learn.draft.count == 2u);
+    assert(!sm.map_loaded[sm.active_slot]);
+    assert(pn_bt_learn_next_or_save(&sm, t += 20u, &eff) == PN_OK);
+    pn_bt_learn_save_result(&sm, &eff.items[0], PN_OK);
+    assert(sm.learn.phase == PN_BT_LEARN_SAVE);
     assert(strcmp(sm.learn.notice, "按键配置已保存") == 0);
     assert(strcmp(sm.notice, "自定义按键配置已保存") == 0);
     assert(sm.map_loaded[sm.active_slot] && sm.maps[sm.active_slot].count == 2u);
@@ -577,9 +584,58 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     assert(has_effect(&eff, PN_BT_EFF_PERSIST_PEERS));
 }
 
+static void test_connection_phase_deadlines(void) {
+    const pn_bt_state_t stops[] = {PN_BT_CONNECTING,PN_BT_SECURING,PN_BT_DISCOVERING,PN_BT_SUBSCRIBING};
+    for (unsigned step=0; step<sizeof stops/sizeof *stops; step++) {
+        pn_bt_sm_t sm;
+        pn_bt_sm_init(&sm);
+        pn_bt_addr_t addr=addr_of(6);
+        uint64_t t=1000u;
+        drive_to_ready(&sm,"Free 2",addr,&t);
+        pn_bt_effects_t effects;
+        pn_bt_set_reading_body(&sm,true,++t,&effects);
+        uint8_t slot=sm.active_slot;
+        pn_bt_event_t ev={.kind=PN_BT_EV_LINK_DOWN,.radio_epoch=sm.radio_epoch,.conn_epoch=sm.conn_epoch};
+        pn_bt_sm_step(&sm,&ev,++t,&effects);
+        pn_bt_set_reading_body(&sm,true,++t,&effects);
+        assert(sm.state==PN_BT_IDLE && sm.reconnect_scheduled && !has_effect(&effects,PN_BT_EFF_CONNECT));
+        pn_bt_tick(&sm,t=sm.reconnect_at_ms,&effects);
+        assert(sm.state==PN_BT_CONNECTING && sm.active_slot==slot && sm.reconnect_attempts==1);
+        ev.conn_epoch=sm.conn_epoch;
+        if(step>=1){
+            ev.kind=PN_BT_EV_LINK_UP;
+            pn_bt_sm_step(&sm,&ev,++t,&effects);
+        }
+        if(step>=2){
+            ev.kind=PN_BT_EV_ENCRYPTED;
+            ev.addr=addr;
+            pn_bt_sm_step(&sm,&ev,++t,&effects);
+        }
+        if(step>=3){
+            ev.kind=PN_BT_EV_HID_DISCOVERED;
+            ev.has_hid=true;
+            ev.channel_count=1;
+            ev.channels[0]=(pn_bt_channel_t){.handle=5,.report_type=PN_BT_REPORT_TYPE_INPUT};
+            pn_bt_sm_step(&sm,&ev,++t,&effects);
+        }
+        assert(sm.state==stops[step] && sm.connection_deadline_ms>t);
+        uint64_t deadline=sm.connection_deadline_ms;
+        pn_bt_tick(&sm,deadline-1,&effects);
+        assert(sm.state==stops[step] && !effects.count);
+        pn_bt_tick(&sm,deadline,&effects);
+        assert(sm.state==PN_BT_IDLE && sm.reconnect_scheduled && has_effect(&effects,PN_BT_EFF_DISCONNECT));
+        ev.kind=PN_BT_EV_SUBSCRIBED;
+        pn_bt_sm_step(&sm,&ev,deadline+1,&effects);
+        assert(sm.state==PN_BT_IDLE && !pn_bt_input_gate_open(&sm));
+        pn_bt_tick(&sm,sm.reconnect_at_ms,&effects);
+        assert(sm.state==PN_BT_CONNECTING && sm.active_slot==slot && sm.reconnect_attempts==2);
+    }
+}
+
 int main(void) {
     test_decoder_matrix();
     test_lifecycle_rf_pairing_learning_sleep();
+    test_connection_phase_deadlines();
     puts("ble_turner: 5 models, HID kbd/consumer, Yuexingtong, 16B learning/DISABLED, 150ms release, RF arbiter, epochs, pairing, backoff, sleep & forget passed");
     return 0;
 }

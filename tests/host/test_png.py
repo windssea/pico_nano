@@ -56,6 +56,24 @@ with tempfile.TemporaryDirectory() as folder:
     attempts=int(re.search(rb'attempts=(\d+)',r.stderr)[1])
     for fault in range(1,attempts+1):run(success=False,env={'PN_PNG_FAIL_AT':str(fault)})
     valid=path.read_bytes()
+    idat_length = struct.unpack_from('>I', valid, 33)[0]
+    idat_data = valid[41:41 + idat_length]
+    fragments = [chunk(b'IDAT', bytes([value])) for value in idat_data]
+    assert len(fragments) > 128
+    path.write_bytes(valid[:33] + b''.join(fragments) + valid[-12:])
+    assert run(env={'PN_PNG_CHUNK': '5'}).stdout.split(b'\n', 3)[3] == bytes(expected)
+
+    damaged_fragments = fragments.copy()
+    fragment = damaged_fragments[128]
+    damaged_fragments[128] = fragment[:-1] + bytes([fragment[-1] ^ 1])
+    path.write_bytes(valid[:33] + b''.join(damaged_fragments) + valid[-12:])
+    assert b'status=10' in run(success=False).stderr
+
+    idat_prefix = valid[:33] + chunk(b'IDAT', b'') * 4095
+    path.write_bytes(idat_prefix + valid[33:])
+    assert run().stdout.split(b'\n', 3)[3] == bytes(expected)
+    path.write_bytes(idat_prefix + chunk(b'IDAT', b'') + valid[33:])
+    assert b'status=4' in run(success=False).stderr
     for bad in [valid[:-2],valid+b'junk',valid[:40]+bytes([valid[40]^1])+valid[41:]]:
         path.write_bytes(bad);run(success=False)
     header=struct.pack('>IIBBBBB',7,1,8,3,0,0,0)
@@ -65,9 +83,14 @@ with tempfile.TemporaryDirectory() as folder:
     gray16=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',3,1,16,0,0,0,0))+chunk(b'IDAT',zlib.compress(b'\0\0\0\x80\0\xff\xff'))+chunk(b'IEND',b'')
     path.write_bytes(gray16);assert run(3,1).stdout.split(b'\n',3)[3]==bytes([0,136,255])
     excess=valid[:-12]+b''.join(chunk(b'tEXt',b'key\0value') for _ in range(130))+valid[-12:]
-    path.write_bytes(excess);run(success=False)
-    large_header=struct.pack('>IIBBBBB',8192,8192,8,6,0,0,0)
-    path.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',large_header)+chunk(b'IEND',b''));run(success=False)
+    path.write_bytes(excess)
+    assert b'status=4' in run(success=False).stderr
+    for width, height in [(8193, 1), (1, 8193), (8192, 2049)]:
+        large_header = struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)
+        path.write_bytes(valid[:8] + chunk(b'IHDR', large_header) + valid[33:])
+        assert b'status=4' in run(success=False).stderr
+        probe = subprocess.run([binary, str(path), '--probe'], capture_output=True, timeout=10)
+        assert probe.returncode == 1 and not probe.stdout and b'status=4' in probe.stderr
     path.write_bytes(png(2048,1024,[(40,80,120,255)]*(2048*1024)))
     run(32,16,env={'PN_PNG_BUDGET':'262144'})
     print('png: independent RGBA scaling/alpha oracle, CRC/tail and allocation faults passed')

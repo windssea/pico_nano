@@ -38,7 +38,7 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
     png_job_t *j=job->impl;pn_pool_t *previous=current_pool;current_pool=j->pool;int rc=0;bool done=false;
     switch(j->phase){
     case PNG_JOB_HEADER:
-        rc=spng_set_image_limits(j->decoder,8192,8192);if(!rc)rc=spng_set_chunk_limits(j->decoder,2u*1024u*1024u,2u*1024u*1024u);
+        rc=spng_set_image_limits(j->decoder,PNG_MAX_SIDE,PNG_MAX_SIDE);if(!rc)rc=spng_set_chunk_limits(j->decoder,PNG_MAX_CHUNK_BYTES,PNG_MAX_CHUNK_BYTES);
         if(!rc)rc=spng_set_crc_action(j->decoder,SPNG_CRC_ERROR,SPNG_CRC_ERROR);
         if(!rc)rc=spng_set_png_stream(j->decoder,stream_read,&j->reader);
         if(!rc)rc=spng_get_ihdr(j->decoder,&j->header);

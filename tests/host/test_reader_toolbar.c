@@ -10,7 +10,8 @@
 #include <string.h>
 static const uint8_t *original;static unsigned calls;static bool fail;
 static pn_status_t show(void *ctx,const pn_frame_t *f,pn_refresh_t mode){
-    (void)ctx;calls++;assert(mode==PN_REFRESH_GL16 && !memcmp(f->pixels,original,(PN_TOOLBAR_Y-8)*342u));
+    unsigned first=ctx?PN_TOOLBAR_TOP_H+4u:0u,top=ctx?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y;
+    calls++;assert(mode==PN_REFRESH_GL16 && !memcmp(f->pixels+first*342u,original+first*342u,(top-8u-first)*342u));
     assert(memcmp(f->pixels,original,PN_HW_FRAME_BYTES));return fail?PN_IO:PN_OK;
 }
 int main(void){
@@ -64,6 +65,15 @@ int main(void){
      fail=false;assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,"已添加书签",&top,NULL,NULL)==PN_INVALID);
      assert(pn_reader_toolbar_top_render(&font,&frame,&top)==PN_OK);
      memcpy(pixels,copy,PN_HW_FRAME_BYTES);
+     top.ble_status="";
+     assert(pn_reader_toolbar_hit_ex(600,880,0,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(600,880,0,false)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
+     assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+     top.ble_status="已连接 · Free 2";
+     fail=true;
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_IO);
+     assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
     }
     pn_font_close(&font);assert(!pool.used && !pool.live);free(pixels);free(copy);return 0;
 }

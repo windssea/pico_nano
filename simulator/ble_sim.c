@@ -244,12 +244,13 @@ static void process_effects(pn_sim_ble_t *ble, const pn_bt_effects_t *eff, uint6
                 (void)pn_ble_peers_save_dir(ble->state_media, ble->state_dir, &ble->sm.registry);
             }
             break;
-        case PN_BT_EFF_PERSIST_MAP:
-            if (ble->state_media && ble->state_dir && e->peer_slot < PN_BT_MAX_PEERS) {
-                (void)pn_ble_peer_map_save_dir(ble->state_media, ble->state_dir, e->peer_slot,
-                                               &ble->sm.maps[e->peer_slot]);
-            }
+        case PN_BT_EFF_PERSIST_MAP: {
+            pn_status_t status = PN_STALE_MEDIA;
+            if (ble->state_media && ble->state_dir)
+                status = pn_ble_peer_map_save_dir(ble->state_media, ble->state_dir, e->peer_slot, &ble->sm.learn.draft);
+            pn_bt_learn_save_result(&ble->sm, e, status);
             break;
+        }
         case PN_BT_EFF_CLEAR_MAP:
             if (ble->state_media && ble->state_dir && e->peer_slot < PN_BT_MAX_PEERS) {
                 (void)pn_ble_peer_map_clear_dir(ble->state_media, ble->state_dir, e->peer_slot);
@@ -415,12 +416,13 @@ void pn_sim_ble_sync_settings(const pn_sim_ble_t *ble, pn_settings_ui_t *setting
 }
 
 bool pn_sim_ble_handle_settings_req(pn_sim_ble_t *ble, pn_settings_ui_t *settings, int req, uint64_t sdl_now_ms) {
-    if (!ble || !settings || req < PN_SETUI_NET_TAB || req > PN_SETUI_BLE_LEARN_DISCARD_OK) {
+    if (!ble || (!settings && req != PN_SETUI_BLE_TOGGLE) ||
+        req < PN_SETUI_NET_TAB || req > PN_SETUI_BLE_LEARN_DISCARD_OK) {
         return false;
     }
     uint64_t now = pn_sim_ble_now(ble, sdl_now_ms);
     pn_settings_ble_req_t param = {0};
-    (void)pn_settings_ui_ble_request(settings, &param);
+    if (settings) (void)pn_settings_ui_ble_request(settings, &param);
     pn_bt_effects_t eff;
     memset(&eff, 0, sizeof(eff));
     pn_bt_event_t ev;

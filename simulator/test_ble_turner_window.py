@@ -98,9 +98,11 @@ with tempfile.TemporaryDirectory() as folder:
     out3 = run_sim(
         devs + [
             'notify 21 10 20 30 40 50 60 70 80 90 A0 B0 C0 D0 E0 F0 02',
+            'notify 21 10 20 30 40 50 60 70 80 90 A0 B0 C0 D0 E0 F0 02',
         ],
         ','.join([
-            'library', 'enter', 'ble-step', 'back',
+            'library', 'enter', 'tools', 'tap:600:880', 'ble-step',
+            'tap:600:880', 'back', 'ble-step', 'back',
             'settings', 'tap:100:870', 'tap:496:169',
             'tap:550:858', 'tap:480:692',
             'back', 'back', 'window-close',
@@ -108,6 +110,8 @@ with tempfile.TemporaryDirectory() as folder:
     )
     turns3 = [ln for ln in out3.splitlines() if 'library_turn pointer=0 ble=1 status=0' in ln]
     assert len(turns3) == 1, (len(turns3), out3)
+    assert 'ble_sim req=1002 state=0 wanted=0' in out3, out3
+    assert 'ble_sim req=1002 state=8 wanted=1 active=0' in out3, out3
     assert 'ble_sim req=1011 state=2' in out3, out3
     assert not (state / 'gestures.a').exists() and not (state / 'gestures.b').exists(), list(state.iterdir())
 

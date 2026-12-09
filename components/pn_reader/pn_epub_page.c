@@ -284,6 +284,12 @@ static pn_status_t item(layout_t *l,const pn_xhtml_event_t *event,bool paragraph
     if(content_width<1)return PN_LIMIT;
     if(event->kind==PN_XHTML_IMAGE){
         if(!l->measure->image)return PN_UNSUPPORTED;
+        if(p->image_count==PN_EPUB_PAGE_IMAGES_MAX){
+            // 当前页收束，下一页从同一图片事件开始。/ Finish the current page and resume at this image.
+            line_end(l,false,0);
+            next(l,&event->position,p->count,order);
+            return PN_OK;
+        }
         if(p->image_count>=p->image_capacity && p->owner){size_t cap=p->image_capacity?p->image_capacity*2:2;if(cap>PN_EPUB_PAGE_IMAGES_MAX)cap=PN_EPUB_PAGE_IMAGES_MAX;status=pn_epub_page_reserve(p,p->owner,p->capacity,cap);if(status!=PN_OK)return status;}
         if(!p->images || p->image_count>=p->image_capacity)return PN_LIMIT;
         // 段首图片与文字同样占用缩进，测量前扣除该空间，不能对空行反复wrap。/ Paragraph-leading images consume indent like text; reserve it before measurement instead of wrapping an empty row forever.

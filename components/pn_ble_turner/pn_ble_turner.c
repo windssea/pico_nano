@@ -9,6 +9,7 @@
 #include <string.h>
 
 static const uint32_t RECONNECT_BACKOFF_MS[PN_BT_RECONNECT_MAX] = {1000u, 4000u, 12000u};
+enum { CONNECT_TIMEOUT_MS = 12000u, DISCOVERY_TIMEOUT_MS = 12000u, SUBSCRIBE_TIMEOUT_MS = 8000u };
 
 static void effects_clear(pn_bt_effects_t *effects) {
     if (effects) {
@@ -91,7 +92,7 @@ static void clear_pairing(pn_bt_sm_t *sm) {
 }
 
 static void clear_link_state(pn_bt_sm_t *sm) {
-    sm->security_deadline_ms = 0;
+    sm->connection_deadline_ms = 0;
     sm->conn_epoch++;
     sm->link_up = false;
     sm->encrypted = false;
@@ -157,7 +158,7 @@ static void request_stack_stop(pn_bt_sm_t *sm, pn_bt_effects_t *effects) {
     }
 }
 
-static void initiate_connect_slot(pn_bt_sm_t *sm, uint8_t slot, pn_bt_effects_t *effects) {
+static void initiate_connect_slot(pn_bt_sm_t *sm, uint8_t slot, uint64_t now_ms, pn_bt_effects_t *effects) {
     if (slot >= PN_BT_MAX_PEERS || sm->registry.peers[slot].state == PN_BT_PEER_EMPTY ||
         sm->registry.peers[slot].state == PN_BT_PEER_FORGET_PENDING) {
         return;
@@ -181,6 +182,7 @@ static void initiate_connect_slot(pn_bt_sm_t *sm, uint8_t slot, pn_bt_effects_t 
     sm->active_slot = slot;
     sm->conn_epoch++;
     sm->state = PN_BT_CONNECTING;
+    sm->connection_deadline_ms = now_ms + CONNECT_TIMEOUT_MS;
     pn_bt_effect_t e;
     memset(&e, 0, sizeof(e));
     e.kind = PN_BT_EFF_CONNECT;
@@ -196,8 +198,8 @@ static void schedule_next_reconnect(pn_bt_sm_t *sm, uint64_t now_ms) {
         clear_reconnect(sm);
         return;
     }
-    int slot = find_first_active_peer(sm);
-    if (slot < 0) {
+    if (sm->active_slot >= PN_BT_MAX_PEERS ||
+        sm->registry.peers[sm->active_slot].state != PN_BT_PEER_ACTIVE) {
         clear_reconnect(sm);
         return;
     }
@@ -297,6 +299,7 @@ static void maybe_finalize_ready(pn_bt_sm_t *sm, pn_bt_effects_t *effects) {
     }
     sm->authorized_peer = (peer->state == PN_BT_PEER_ACTIVE);
     sm->state = PN_BT_READY;
+    sm->connection_deadline_ms = 0;
     clear_reconnect(sm);
     pn_bt_decoder_reset(&sm->decoder, peer->model, (peer->flags & PN_BT_PEER_FLAG_STANDBY) != 0u);
     refresh_scan_paired_flags(sm);
@@ -548,10 +551,7 @@ pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effe
             return PN_INVALID;
         }
         uint8_t slot = l->peer_slot;
-        sm->maps[slot] = l->draft;
-        sm->map_loaded[slot] = true;
-        l->phase = PN_BT_LEARN_SAVE;
-        snprintf(l->notice, sizeof(l->notice), "按键配置已保存");
+        l->phase = PN_BT_LEARN_WRITING;
         pn_bt_effect_t e;
         memset(&e, 0, sizeof(e));
         e.kind = PN_BT_EFF_PERSIST_MAP;
@@ -560,10 +560,27 @@ pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effe
         e.peer_slot = slot;
         e.addr = sm->registry.peers[slot].addr;
         emit_effect(effects, &e);
-        set_notice(sm, "自定义按键配置已保存");
         return PN_OK;
     }
     return PN_OK;
+}
+
+void pn_bt_learn_save_result(pn_bt_sm_t *sm, const pn_bt_effect_t *request, pn_status_t status) {
+    if (!sm || !request || request->kind != PN_BT_EFF_PERSIST_MAP ||
+        request->peer_slot >= PN_BT_MAX_PEERS ||
+        request->radio_epoch != sm->radio_epoch || request->conn_epoch != sm->conn_epoch ||
+        sm->learn.phase != PN_BT_LEARN_WRITING || sm->learn.peer_slot != request->peer_slot) return;
+    pn_bt_learn_state_t *learn = &sm->learn;
+    if (status != PN_OK) {
+        learn->phase = PN_BT_LEARN_REVIEW;
+        snprintf(learn->notice, sizeof(learn->notice), "保存失败，已保留草稿，请重试");
+        return;
+    }
+    sm->maps[request->peer_slot] = learn->draft;
+    sm->map_loaded[request->peer_slot] = true;
+    learn->phase = PN_BT_LEARN_SAVE;
+    snprintf(learn->notice, sizeof(learn->notice), "按键配置已保存");
+    set_notice(sm, "自定义按键配置已保存");
 }
 
 void pn_bt_learn_cancel(pn_bt_sm_t *sm) {
@@ -768,7 +785,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
             } else {
                 int slot = find_first_active_peer(sm);
                 if (slot >= 0) {
-                    initiate_connect_slot(sm, (uint8_t)slot, effects);
+                    initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
                 } else {
                     request_stack_start(sm, effects);
                 }
@@ -860,7 +877,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         }
         sm->block_reason = PN_BT_BLOCK_NONE;
         clear_reconnect(sm);
-        initiate_connect_slot(sm, (uint8_t)slot, effects);
+        initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
         break;
     }
 
@@ -878,7 +895,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         }
         sm->block_reason = PN_BT_BLOCK_NONE;
         clear_reconnect(sm);
-        initiate_connect_slot(sm, ev->peer_slot, effects);
+        initiate_connect_slot(sm, ev->peer_slot, now_ms, effects);
         break;
 
     case PN_BT_EV_USER_DISCONNECT:
@@ -898,7 +915,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
     case PN_BT_EV_USER_PAIR_ACCEPT:
         if (sm->pair_kind == PN_BT_PAIR_JUST_WORKS) {
             clear_pairing(sm);
-            sm->security_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
+            sm->connection_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
             emit_simple(sm, effects, PN_BT_EFF_PAIR_ACCEPT);
             set_notice(sm, "已确认配对，正在加密验证…");
         }
@@ -989,7 +1006,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         } else if (sm->pending_connect_slot < PN_BT_MAX_PEERS) {
             uint8_t slot = sm->pending_connect_slot;
             sm->pending_connect_slot = 0xFFu;
-            initiate_connect_slot(sm, slot, effects);
+            initiate_connect_slot(sm, slot, now_ms, effects);
         }
         break;
 
@@ -1058,7 +1075,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         }
         sm->link_up = true;
         sm->state = PN_BT_SECURING;
-        sm->security_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
+        sm->connection_deadline_ms = now_ms + PN_BT_PAIR_TIMEOUT_MS;
         set_notice(sm, "正在验证安全连接…");
         break;
 
@@ -1070,13 +1087,9 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
             return;
         }
         sm->state = PN_BT_IDLE;
-        if (was_active && sm->registry.wanted && sm->block_reason == PN_BT_BLOCK_NONE &&
-            (sm->reading_body_visible || sm->settings_visible)) {
+        set_notice(sm, "翻页器已断开");
+        if (was_active && sm->registry.wanted && sm->block_reason == PN_BT_BLOCK_NONE)
             schedule_next_reconnect(sm, now_ms);
-            set_notice(sm, "翻页器已断开，正在有限重试…");
-        } else {
-            set_notice(sm, "翻页器已断开");
-        }
         break;
     }
 
@@ -1116,7 +1129,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         break;
 
     case PN_BT_EV_ENCRYPTED:
-        if (!sm->link_up || sm->active_slot >= PN_BT_MAX_PEERS) {
+        if (sm->state != PN_BT_SECURING || !sm->link_up || sm->active_slot >= PN_BT_MAX_PEERS) {
             return;
         }
         clear_pairing(sm);
@@ -1130,6 +1143,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
             sm->registry.peers[sm->active_slot].model = pn_bt_detect_model(ev->name);
         }
         sm->state = PN_BT_DISCOVERING;
+        sm->connection_deadline_ms = now_ms + DISCOVERY_TIMEOUT_MS;
         set_notice(sm, "已加密，正在确认按键通道…");
         maybe_finalize_ready(sm, effects);
         break;
@@ -1145,7 +1159,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         break;
 
     case PN_BT_EV_HID_DISCOVERED: {
-        if (!sm->link_up) {
+        if (sm->state != PN_BT_DISCOVERING || !sm->link_up) {
             return;
         }
         size_t n = ev->channel_count > PN_BT_MAX_CHANNELS ? PN_BT_MAX_CHANNELS : ev->channel_count;
@@ -1166,12 +1180,13 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
         }
         sm->hid_verified = true;
         sm->state = PN_BT_SUBSCRIBING;
+        sm->connection_deadline_ms = now_ms + SUBSCRIBE_TIMEOUT_MS;
         maybe_finalize_ready(sm, effects);
         break;
     }
 
     case PN_BT_EV_SUBSCRIBED: {
-        if (!sm->link_up || !sm->hid_verified) {
+        if (sm->state != PN_BT_SUBSCRIBING || !sm->link_up || !sm->hid_verified) {
             return;
         }
         bool any_sub = false;
@@ -1235,7 +1250,7 @@ void pn_bt_sm_step(pn_bt_sm_t *sm, const pn_bt_event_t *ev, uint64_t now_ms, pn_
                     if (sm->registry.wanted && sm->reading_body_visible && !sm->live_wifi && !sm->sleep_requested) {
                         int slot = find_first_active_peer(sm);
                         if (slot >= 0) {
-                            initiate_connect_slot(sm, (uint8_t)slot, effects);
+                            initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
                         }
                     }
                 }
@@ -1265,15 +1280,17 @@ void pn_bt_tick(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects) {
     /* 1. 解码器 150 ms 无松开合成 release（严格边界 elapsed >= 150）。/ 1. Decoder 150 ms synthetic release. */
     pn_bt_decoder_tick(&sm->decoder, now_ms);
 
-    if (sm->state == PN_BT_SECURING && sm->pair_kind == PN_BT_PAIR_NONE &&
-        sm->security_deadline_ms && now_ms >= sm->security_deadline_ms) {
-        bool bonded = sm->active_slot < PN_BT_MAX_PEERS &&
-                      sm->registry.peers[sm->active_slot].state == PN_BT_PEER_ACTIVE;
+    if (sm->pair_kind == PN_BT_PAIR_NONE && sm->connection_deadline_ms &&
+        now_ms >= sm->connection_deadline_ms) {
+        const char *message = "连接翻页器超时";
+        if (sm->state == PN_BT_SECURING) message = "等待加密超时";
+        else if (sm->state == PN_BT_DISCOVERING) message = "查找按键通道超时";
+        else if (sm->state == PN_BT_SUBSCRIBING) message = "订阅按键通知超时";
         emit_simple(sm, effects, PN_BT_EFF_DISCONNECT);
         clear_link_state(sm);
         sm->state = PN_BT_IDLE;
-        if (bonded && (sm->reading_body_visible || sm->settings_visible)) schedule_next_reconnect(sm, now_ms);
-        set_notice(sm, "等待加密超时");
+        set_notice(sm, message);
+        schedule_next_reconnect(sm, now_ms);
     }
 
     /* 2. 扫描限时结束。/ 2. Limited scan timeout. */
@@ -1324,11 +1341,11 @@ void pn_bt_tick(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects) {
         sm->reconnect_scheduled = false;
         if (sm->registry.wanted && sm->block_reason == PN_BT_BLOCK_NONE && !sm->low_battery &&
             !sm->live_wifi && !sm->wifi_requested && !sm->sleep_requested &&
-            (sm->reading_body_visible || sm->settings_visible)) {
-            int slot = find_first_active_peer(sm);
-            if (slot >= 0 && sm->reconnect_attempts < PN_BT_RECONNECT_MAX) {
+            sm->active_slot < PN_BT_MAX_PEERS &&
+            sm->registry.peers[sm->active_slot].state == PN_BT_PEER_ACTIVE) {
+            if (sm->reconnect_attempts < PN_BT_RECONNECT_MAX) {
                 sm->reconnect_attempts++;
-                initiate_connect_slot(sm, (uint8_t)slot, effects);
+                initiate_connect_slot(sm, sm->active_slot, now_ms, effects);
             }
         }
     }
@@ -1447,7 +1464,7 @@ void pn_bt_rf_release_wifi(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *eff
         int slot = find_first_active_peer(sm);
         if (slot >= 0) {
             clear_reconnect(sm);
-            initiate_connect_slot(sm, (uint8_t)slot, effects);
+            initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
         }
     }
     (void)now_ms;
@@ -1506,7 +1523,7 @@ void pn_bt_resume_from_sleep(pn_bt_sm_t *sm, bool in_reading_body, uint64_t now_
         int slot = find_first_active_peer(sm);
         if (slot >= 0) {
             clear_reconnect(sm);
-            initiate_connect_slot(sm, (uint8_t)slot, effects);
+            initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
         }
     }
     (void)now_ms;
@@ -1517,18 +1534,19 @@ void pn_bt_set_reading_body(pn_bt_sm_t *sm, bool visible, uint64_t now_ms, pn_bt
     if (!sm) {
         return;
     }
+    bool entering = visible && !sm->reading_body_visible;
     if (sm->reading_body_visible != visible) {
         sm->reading_body_visible = visible;
         sm->view_epoch++;
     }
-    if (visible && sm->registry.wanted && sm->block_reason == PN_BT_BLOCK_NONE &&
+    if (entering && !sm->reconnect_scheduled && sm->registry.wanted && sm->block_reason == PN_BT_BLOCK_NONE &&
         !sm->live_wifi && !sm->wifi_requested && !sm->sleep_requested && !sm->low_battery &&
         sm->state != PN_BT_READY && sm->state != PN_BT_CONNECTING && sm->state != PN_BT_SECURING &&
         sm->state != PN_BT_DISCOVERING && sm->state != PN_BT_SUBSCRIBING && sm->state != PN_BT_STARTING) {
         int slot = find_first_active_peer(sm);
         if (slot >= 0) {
             clear_reconnect(sm);
-            initiate_connect_slot(sm, (uint8_t)slot, effects);
+            initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
         }
     }
     (void)now_ms;
@@ -1546,7 +1564,7 @@ void pn_bt_set_settings_visible(pn_bt_sm_t *sm, bool visible, uint64_t now_ms, p
         sm->block_reason == PN_BT_BLOCK_NONE && !sm->live_wifi && !sm->wifi_requested &&
         !sm->sleep_requested && !sm->low_battery) {
         int slot = find_first_active_peer(sm);
-        if (slot >= 0) initiate_connect_slot(sm, (uint8_t)slot, effects);
+        if (slot >= 0) initiate_connect_slot(sm, (uint8_t)slot, now_ms, effects);
     }
     if (!visible) {
         sm->pending_scan_after_start = false;
@@ -1617,9 +1635,18 @@ const char *pn_bt_toolbar_status(const pn_bt_sm_t *sm) {
     if (sm->state == PN_BT_READY && pn_bt_input_gate_open(sm)) {
         return "翻页器已连接";
     }
-    if (sm->state == PN_BT_CONNECTING || sm->state == PN_BT_SECURING ||
+    if (sm->state == PN_BT_STARTING || sm->state == PN_BT_CONNECTING || sm->state == PN_BT_SECURING ||
         sm->state == PN_BT_DISCOVERING || sm->state == PN_BT_SUBSCRIBING) {
         return "翻页器连接中";
     }
+    if (sm->reconnect_scheduled) return "等待重连";
     return "翻页器已断开";
+}
+
+void pn_bt_toolbar_label(const pn_bt_sm_t *sm, char *out, size_t capacity) {
+    if (pn_bt_input_gate_open(sm) && sm->registry.peers[sm->active_slot].name[0]) {
+        snprintf(out, capacity, "已连接 · %s", sm->registry.peers[sm->active_slot].name);
+    } else {
+        snprintf(out, capacity, "%s", pn_bt_toolbar_status(sm));
+    }
 }

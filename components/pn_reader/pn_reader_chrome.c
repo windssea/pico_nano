@@ -20,6 +20,8 @@
 #define COLUMN_PITCH 162
 #define ROW_Y0 936
 #define ROW_PITCH 116
+#define BLE_ROW_Y 852
+#define BLE_ROW_H 64
 static const char *const labels[TOOL_COUNT]={"目录","书签/摘录","跳转","排版","阅读线","自动翻页","刷新","返回"};
 static const pn_icon_t icons[TOOL_COUNT]={PN_ICON_TOC,PN_ICON_BOOKMARK,PN_ICON_PROGRESS,PN_ICON_TYPESET,PN_ICON_LIST,PN_ICON_ARROW,PN_ICON_REFRESH,PN_ICON_BACK};
 static const pn_reader_tool_t tool_ids[TOOL_COUNT]={PN_TOOL_TOC,PN_TOOL_BOOKMARKS,PN_TOOL_JUMP,PN_TOOL_TYPESET,PN_TOOL_GUIDE,PN_TOOL_AUTO_TURN,PN_TOOL_REFRESH,PN_TOOL_SHELF};
@@ -282,16 +284,24 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
     }
     pn_status_t restored=pn_font_size(ui,original);return s==PN_OK?restored:s;
 }
-pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable){
+pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status){
     if(!ui || !ui->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT)return PN_INVALID;
     int original=ui->pixels;
     // 底部面板：柔和圆角顶边、细描边与抓手；每个入口采用柔和浅雾底块，减少墨水屏残影与厚重边框感。
     // Bottom sheet: soft rounded top edge, hairline and grab handle; soft fog tiles reduce ghosting and visual heaviness.
-    pn_w_round_fill(frame,-2,PN_TOOLBAR_Y-4,PN_UI_WIDTH+4,PN_UI_HEIGHT-PN_TOOLBAR_Y+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
-    pn_w_round_fill(frame,0,PN_TOOLBAR_Y,PN_UI_WIDTH,PN_UI_HEIGHT-PN_TOOLBAR_Y+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
-    pn_w_round_stroke(frame,-2,PN_TOOLBAR_Y,PN_UI_WIDTH+4,PN_UI_HEIGHT-PN_TOOLBAR_Y+40,PN_UI_CHIP_RADIUS,1.5f,9);
-    pn_w_round_fill(frame,(PN_UI_WIDTH-56)/2,PN_TOOLBAR_Y+14,56,5,3,10);
+    int top=ble_status?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y;
+    pn_w_round_fill(frame,-2,top-4,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
+    pn_w_round_fill(frame,0,top,PN_UI_WIDTH,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
+    pn_w_round_stroke(frame,-2,top,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,1.5f,9);
+    pn_w_round_fill(frame,(PN_UI_WIDTH-56)/2,top+14,56,5,3,10);
     pn_status_t status=pn_font_size(ui,23);
+    if(status==PN_OK && ble_status){
+        pn_w_round_fill(frame,25,BLE_ROW_Y,634,BLE_ROW_H,14,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,25,BLE_ROW_Y,634,BLE_ROW_H,14,1.5f,10);
+        pn_w_toggle(frame,576,BLE_ROW_Y+14,*ble_status!=0);
+        status=pn_w_text_ex(ui,frame,"蓝牙翻页器",43,BLE_ROW_Y+40,143,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(status==PN_OK)status=pn_w_text_ex(ui,frame,*ble_status?ble_status:"已关闭",190,BLE_ROW_Y+40,367,PN_ALIGN_RIGHT,PN_UI_MUTED,true);
+    }
     for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
         int x=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,y=ROW_Y0+(int)(i/4)*ROW_PITCH;bool off=(unavailable&(1u<<tool_bits[i]))!=0;
         pn_w_round_fill(frame,x,y,BUTTON_W,BUTTON_H,14,off?PN_UI_PAPER:PN_UI_SURFACE);
@@ -302,16 +312,20 @@ pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned un
     if(status==PN_OK){status=pn_font_size(ui,22);if(status==PN_OK)status=pn_w_text_ex(ui,frame,"点击正文空白处或按中键关闭",PN_UI_MARGIN,PN_UI_HEIGHT-16,PN_UI_WIDTH-2*PN_UI_MARGIN,PN_ALIGN_CENTER,5,false);}
     pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
 }
-int pn_reader_toolbar_hit(int x,int y,unsigned unavailable){
+int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available){
     if(x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return -1;
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=532 && x<664)return PN_TOOL_QUICK_BOOKMARK;
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=424 && x<532)return PN_TOOL_DICT;
-    if(y<PN_TOOLBAR_Y)return PN_TOOL_CLOSE;
+    if(y<(ble_available?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y))return PN_TOOL_CLOSE;
+    if(ble_available && y>=BLE_ROW_Y && y<BLE_ROW_Y+BLE_ROW_H && x>=25 && x<659)return PN_TOOL_BLE_TOGGLE;
     for(unsigned i=0;i<TOOL_COUNT;i++){
         int bx=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,by=ROW_Y0+(int)(i/4)*ROW_PITCH;
         if(x>=bx && x<bx+BUTTON_W && y>=by && y<by+BUTTON_H)return (unavailable&(1u<<tool_bits[i]))?-1:(int)tool_ids[i];
     }
     return -1;
+}
+int pn_reader_toolbar_hit(int x,int y,unsigned unavailable){
+    return pn_reader_toolbar_hit_ex(x,y,unavailable,false);
 }
 bool pn_reader_loading_needed(bool text_format,uint64_t source_bytes){return !text_format || source_bytes>65536u;}
 pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){

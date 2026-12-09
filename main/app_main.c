@@ -3956,6 +3956,7 @@ static void show_excerpts(void){
 /// 当前书不可用的工具栏入口：TXT没有目录，搜索尚未实现。/ Toolbar entries unavailable for the current book: TXT has no TOC and search is not implemented.
 static unsigned tool_unavailable(void){return epub.impl?0u:1u;}
 static bool toolbar_bookmarked; ///< 当前工具栏会话是否刚添加书签 / Whether the current toolbar session just added a bookmark
+static char toolbar_ble_drawn[64]; ///< 最后呈现的蓝牙状态 / Last shown Bluetooth status
 /// 构建阅读工具栏顶部信息条快照（书名、进度与一键书签状态）。/ Build reader toolbar top-bar snapshot (title, progress and quick-bookmark state).
 static void toolbar_top_info(pn_toolbar_top_t *out,char title_buf[128]){
     memset(out,0,sizeof *out);title_buf[0]=0;
@@ -3978,10 +3979,12 @@ static void toolbar_show_notice(const char *override_notice){
     if(status==PN_OK){
         pn_toolbar_top_t top;char title_buf[128];toolbar_top_info(&top,title_buf);
         const char *bt_msg=pn_device_ble_toolbar_status();
-        const char *msg=override_notice?override_notice:progress_save_failed?"保存失败，当前页保留，稍后重试":(reader_notice && *reader_notice)?reader_notice:(bt_msg && *bt_msg)?bt_msg:"";
+        top.ble_status=pn_device_ble_is_compiled()?bt_msg:NULL;
+        const char *msg=override_notice?override_notice:progress_save_failed?"保存失败，当前页保留，稍后重试":reader_notice;
         toolbar_open=true;
         status=pn_reader_toolbar_present_ex(&pool,&font,&frame,tool_unavailable(),msg,&top,present,NULL);
         if(status!=PN_OK)toolbar_open=false;
+        else snprintf(toolbar_ble_drawn,sizeof toolbar_ble_drawn,"%s",bt_msg);
     }
     pn_w_font_scope_end(&scope);management_font_end(&font);if(status!=PN_OK)ESP_LOGW(TAG,"Toolbar: %d",(int)status);
 }
@@ -4470,7 +4473,7 @@ static int active_hit(int x,int y){
     else if(lp_menu.active)hit=pn_lp_menu_hit(&lp_menu,x,y);
     else if(actions_mode)hit=pn_book_actions_hit(&actions,x,y);
     else if(shelf_mode && shelf_page){pn_shelf_options_t options=shelf_options();hit=pn_shelf_hit_ex(shelf_page,x,y,&options);}
-    else if(toolbar_open)hit=pn_reader_toolbar_hit(x,y,tool_unavailable());
+    else if(toolbar_open)hit=pn_reader_toolbar_hit_ex(x,y,tool_unavailable(),pn_device_ble_is_compiled());
     else if(reader_active() && !status_page){
         bool can_ret=epub.impl?pn_epub_app_bookmark_can_return(&epub):pn_reader_app_bookmark_can_return(&reader);
         pn_style_t st={0};
@@ -4701,6 +4704,11 @@ static void apply_selection_inner(int selection){
         else if(selection==PN_TOOL_TYPESET){toolbar_open=false;open_reading_style();}
         else if(selection==PN_TOOL_GUIDE){toolbar_open=false;if(epub.impl)(void)pn_style_ui_open_guide_epub(&styles,&epub,now_ms(),present,NULL);else (void)pn_style_ui_open_guide(&styles,&reader,now_ms(),present,NULL);}
         else if(selection==PN_TOOL_AUTO_TURN){toolbar_close(PN_REFRESH_GL16);pn_auto_turn_start(&auto_turn,gesture_prefs.auto_turn_sec,now_ms());}
+        else if(selection==PN_TOOL_BLE_TOGGLE){
+            bool handled=pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,
+                                                          NULL,PN_SETUI_BLE_TOGGLE,now_ms());
+            toolbar_show_notice(handled?NULL:"蓝牙暂不可用，请重试");
+        }
         else if(selection==PN_TOOL_SHELF){toolbar_open=false;if(leave_reader()){selected_path[0]=0;show_shelf_profile("",false,PN_REFRESH_EXIT_GC16);}}
     }
     else if(reading_menu){if(selection==PN_READING_MENU_LAN)begin_transfer(true);else if(selection==PN_READING_MENU_SETTINGS)begin_settings();else if(selection==PN_READING_MENU_TRANSFER)begin_transfer(false);else if(selection==PN_READING_MENU_SHELF){home_mode=false;recent_mode=false;fav_mode=false;search_query[0]=0;reading_menu=false;if(leave_reader()){selected_path[0]=0;show_shelf_profile("",false,PN_REFRESH_EXIT_GC16);}}else if(selection==PN_READING_MENU_RESUME){reading_menu=false;if(reader_active()){if(active_step(PN_APP_OPEN,now_ms())==PN_OK){status_page=false;shelf_mode=false;}}else start_reader();}}
@@ -5002,6 +5010,8 @@ static void device_task(void *arg){
                                bt_ws.battery,bt_ws.charging,
                                settings_ui.impl?&settings_ui:NULL,now,&bt_action,&bt_ui_dirty);
             if(bt_ui_dirty && settings_ui.impl && !locked && !touch_held && !tap.down)(void)pn_settings_ui_present(&settings_ui,present,NULL);
+            if(toolbar_open && !locked && !touch_held && !tap.down &&
+               strcmp(toolbar_ble_drawn,pn_device_ble_toolbar_status()))toolbar_show_notice(NULL);
             if(bt_action!=PN_APP_OPEN && body && !opening && !locked){
                 last_input=now_ms();power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);
                 execute_reader_action(bt_action,0,0,false,now_ms(),&tap,&input);

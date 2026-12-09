@@ -93,6 +93,7 @@ void pn_device_ble_poll(pn_media_t *media, const char *dir, bool body_visible,
 
 /// 处理设置页发出的 PN_SETUI_BLE_* 请求并立即同步视图快照；返回 true 表示已消费请求。
 /// Handle a PN_SETUI_BLE_* request from Settings and sync the view snapshot; returns true if consumed.
+/// 工具栏开关可传 NULL 设置页。/ The toolbar may pass NULL for Settings when toggling.
 bool pn_device_ble_handle_settings_req(pn_media_t *media, const char *dir,
                                        pn_settings_ui_t *settings_ui, int req, uint64_t now_ms);
 

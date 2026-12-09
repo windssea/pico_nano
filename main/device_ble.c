@@ -148,7 +148,7 @@ typedef struct {
     bool last_body_visible;
     int last_battery_pct;
     bool last_charging;
-    char toolbar_buf[48];
+    char toolbar_buf[64];
 
     /* 诊断计数与水位。/ Diagnostic counters and watermarks. */
     uint32_t start_count;
@@ -377,6 +377,10 @@ static void ble_disc_start_proto_mode(ble_disc_ctx_t *d);
 static void ble_disc_start_report_map(ble_disc_ctx_t *d);
 static void ble_disc_dsc_next(ble_disc_ctx_t *d);
 
+static bool ble_disc_current(const ble_disc_ctx_t *d, uint16_t handle, const void *arg) {
+    return d->active && d->conn_handle == handle && d->conn_epoch == (uint32_t)(uintptr_t)arg;
+}
+
 static void ble_disc_emit_subscribed(ble_disc_ctx_t *d) {
     pn_bt_event_t ev;
     memset(&ev, 0, sizeof(ev));
@@ -400,9 +404,8 @@ static void ble_disc_emit_subscribed(ble_disc_ctx_t *d) {
 static int ble_write_cccd_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                              struct ble_gatt_attr *attr, void *arg) {
     (void)attr;
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle) return 0;
+    if (!ble_disc_current(d, conn_handle, arg)) return 0;
     if (d->cur_idx < d->cand_count) {
         bool ok = (error && error->status == 0);
         d->cands[d->cur_idx].subscribed = ok;
@@ -424,7 +427,7 @@ static void ble_disc_subscribe_next(ble_disc_ctx_t *d) {
         if (c->report_type == PN_BT_REPORT_TYPE_INPUT && c->cccd_handle != 0u) {
             static const uint8_t notify_on[2] = {0x01u, 0x00u};
             int rc = ble_gattc_write_flat(d->conn_handle, c->cccd_handle, notify_on, sizeof(notify_on),
-                                          ble_write_cccd_cb, NULL);
+                                          ble_write_cccd_cb, (void *)(uintptr_t)d->conn_epoch);
             if (rc == 0) return;
             ESP_LOGW(BLE_TAG, "ble_gattc_write_flat CCCD 0x%04x rc=%d", (unsigned)c->cccd_handle, rc);
         }
@@ -475,9 +478,8 @@ static void ble_disc_emit_discovered_and_subscribe(ble_disc_ctx_t *d) {
 
 static int ble_read_ref_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                            struct ble_gatt_attr *attr, void *arg) {
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle) return 0;
+    if (!ble_disc_current(d, conn_handle, arg)) return 0;
     if (d->cur_idx < d->cand_count && error && error->status == 0 && attr && attr->om) {
         uint8_t buf[2] = {0, 0};
         if (OS_MBUF_PKTLEN(attr->om) >= 2u && os_mbuf_copydata(attr->om, 0, 2, buf) == 0) {
@@ -497,7 +499,7 @@ static void ble_disc_read_ref_next(ble_disc_ctx_t *d) {
     while (d->cur_idx < d->cand_count) {
         ble_disc_cand_t *c = &d->cands[d->cur_idx];
         if (!c->is_boot_kbd && c->ref_handle != 0u) {
-            int rc = ble_gattc_read(d->conn_handle, c->ref_handle, ble_read_ref_cb, NULL);
+            int rc = ble_gattc_read(d->conn_handle, c->ref_handle, ble_read_ref_cb, (void *)(uintptr_t)d->conn_epoch);
             if (rc == 0) return;
             ESP_LOGW(BLE_TAG, "ble_gattc_read 2908 0x%04x rc=%d", (unsigned)c->ref_handle, rc);
         }
@@ -509,9 +511,8 @@ static void ble_disc_read_ref_next(ble_disc_ctx_t *d) {
 static int ble_write_pmode_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                               struct ble_gatt_attr *attr, void *arg) {
     (void)attr;
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle) return 0;
+    if (!ble_disc_current(d, conn_handle, arg)) return 0;
     ESP_LOGI(BLE_TAG, "Protocol Mode 2A4E write status=%d", error ? error->status : -1);
     d->cur_idx = 0u;
     ble_disc_read_ref_next(d);
@@ -526,7 +527,7 @@ static void ble_disc_start_proto_mode(ble_disc_ctx_t *d) {
             ESP_LOGI(BLE_TAG, "Protocol Mode 2A4E write_no_rsp rc=%d", rc);
         } else if ((d->proto_mode_props & BLE_GATT_CHR_PROP_WRITE) != 0u) {
             int rc = ble_gattc_write_flat(d->conn_handle, d->proto_mode_handle, &report_mode, 1u,
-                                          ble_write_pmode_cb, NULL);
+                                          ble_write_pmode_cb, (void *)(uintptr_t)d->conn_epoch);
             if (rc == 0) return;
             ESP_LOGW(BLE_TAG, "Protocol Mode 2A4E write rc=%d", rc);
         }
@@ -537,9 +538,8 @@ static void ble_disc_start_proto_mode(ble_disc_ctx_t *d) {
 
 static int ble_read_map_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                            struct ble_gatt_attr *attr, void *arg) {
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle) return 0;
+    if (!ble_disc_current(d, conn_handle, arg)) return 0;
     if (error && error->status == 0 && attr && attr->om) {
         uint16_t chunk = OS_MBUF_PKTLEN(attr->om);
         if (chunk > 0u && d->map_len < PN_BLE_MAP_BUF_MAX) {
@@ -565,7 +565,8 @@ static int ble_read_map_cb(uint16_t conn_handle, const struct ble_gatt_error *er
 static void ble_disc_start_report_map(ble_disc_ctx_t *d) {
     if (d->report_map_handle != 0u) {
         d->map_len = 0u;
-        int rc = ble_gattc_read_long(d->conn_handle, d->report_map_handle, 0u, ble_read_map_cb, NULL);
+        int rc = ble_gattc_read_long(d->conn_handle, d->report_map_handle, 0u, ble_read_map_cb,
+                                    (void *)(uintptr_t)d->conn_epoch);
         if (rc == 0) return;
         ESP_LOGW(BLE_TAG, "ble_gattc_read_long 2A4B rc=%d", rc);
     }
@@ -575,9 +576,8 @@ static void ble_disc_start_report_map(ble_disc_ctx_t *d) {
 static int ble_disc_dsc_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                            uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg) {
     (void)chr_val_handle;
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle) return 0;
+    if (!ble_disc_current(d, conn_handle, arg)) return 0;
     if (error && error->status == 0 && dsc && d->cur_idx < d->cand_count) {
         uint16_t uuid16 = ble_uuid_u16(&dsc->uuid.u);
         if (uuid16 == 0x2902u && d->cands[d->cur_idx].cccd_handle == 0u) {
@@ -597,7 +597,7 @@ static void ble_disc_dsc_next(ble_disc_ctx_t *d) {
         ble_disc_cand_t *c = &d->cands[d->cur_idx];
         if (c->val_handle < c->end_handle) {
             int rc = ble_gattc_disc_all_dscs(d->conn_handle, c->val_handle, c->end_handle,
-                                             ble_disc_dsc_cb, NULL);
+                                             ble_disc_dsc_cb, (void *)(uintptr_t)d->conn_epoch);
             if (rc == 0) return;
             ESP_LOGW(BLE_TAG, "ble_gattc_disc_all_dscs 0x%04x..0x%04x rc=%d",
                      (unsigned)c->val_handle, (unsigned)c->end_handle, rc);
@@ -609,9 +609,8 @@ static void ble_disc_dsc_next(ble_disc_ctx_t *d) {
 
 static int ble_disc_chr_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                            const struct ble_gatt_chr *chr, void *arg) {
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle || !error) return 0;
+    if (!ble_disc_current(d, conn_handle, arg) || !error) return 0;
     if (error->status == 0 && chr) {
         /* 任何后续特征的 def_handle 都会收紧上一候选特征的描述符结束句柄。/ Any next chr bounds the prior candidate's descriptor range. */
         if (d->last_chr_idx >= 0 && (size_t)d->last_chr_idx < d->cand_count &&
@@ -646,9 +645,8 @@ static int ble_disc_chr_cb(uint16_t conn_handle, const struct ble_gatt_error *er
 
 static int ble_disc_svc_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
                            const struct ble_gatt_svc *service, void *arg) {
-    (void)arg;
     ble_disc_ctx_t *d = &s_ble.disc;
-    if (!d->active || d->conn_handle != conn_handle || !error) return 0;
+    if (!ble_disc_current(d, conn_handle, arg) || !error) return 0;
     if (error->status == 0 && service) {
         if (ble_uuid_u16(&service->uuid.u) == 0x1812u && d->hid_start == 0u) {
             d->hid_start = service->start_handle;
@@ -657,7 +655,8 @@ static int ble_disc_svc_cb(uint16_t conn_handle, const struct ble_gatt_error *er
         return 0;
     }
     if (d->hid_start != 0u && d->hid_start <= d->hid_end) {
-        int rc = ble_gattc_disc_all_chrs(conn_handle, d->hid_start, d->hid_end, ble_disc_chr_cb, NULL);
+        int rc = ble_gattc_disc_all_chrs(conn_handle, d->hid_start, d->hid_end, ble_disc_chr_cb,
+                                        (void *)(uintptr_t)d->conn_epoch);
         if (rc == 0) return 0;
         ESP_LOGW(BLE_TAG, "ble_gattc_disc_all_chrs rc=%d", rc);
     }
@@ -674,7 +673,7 @@ static void ble_begin_hid_discovery(uint16_t conn_handle, uint32_t radio_epoch, 
     d->radio_epoch = radio_epoch;
     d->conn_epoch = conn_epoch;
     d->last_chr_idx = -1;
-    int rc = ble_gattc_disc_all_svcs(conn_handle, ble_disc_svc_cb, NULL);
+    int rc = ble_gattc_disc_all_svcs(conn_handle, ble_disc_svc_cb, (void *)(uintptr_t)conn_epoch);
     if (rc != 0) {
         ESP_LOGW(BLE_TAG, "ble_gattc_disc_all_svcs rc=%d", rc);
         ble_disc_emit_discovered_and_subscribe(d);
@@ -1454,16 +1453,15 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
             }
             break;
 
-        case PN_BT_EFF_PERSIST_MAP:
-            if (allow_storage && media && dir && e->peer_slot < PN_BT_MAX_PEERS &&
-                s_ble.sm.map_loaded[e->peer_slot]) {
-                pn_status_t st = pn_ble_peer_map_save_dir(media, dir, e->peer_slot,
-                                                          &s_ble.sm.maps[e->peer_slot]);
-                if (st != PN_OK) {
-                    ESP_LOGW(BLE_TAG, "ble_map[%u] save failed: %d", (unsigned)e->peer_slot, (int)st);
-                }
-            }
+        case PN_BT_EFF_PERSIST_MAP: {
+            pn_status_t st = PN_STALE_MEDIA;
+            if (allow_storage && media && dir)
+                st = pn_ble_peer_map_save_dir(media, dir, e->peer_slot, &s_ble.sm.learn.draft);
+            pn_bt_learn_save_result(&s_ble.sm, e, st);
+            ESP_LOGI(BLE_TAG, "ble_map[%u] save status=%d", (unsigned)e->peer_slot, (int)st);
+            s_ble.ui_urgent_dirty = true;
             break;
+        }
 
         case PN_BT_EFF_CLEAR_MAP:
             if (allow_storage && media && dir && e->peer_slot < PN_BT_MAX_PEERS) {
@@ -1490,8 +1488,7 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
 }
 
 static void ble_sync_toolbar_locked(void) {
-    const char *st = pn_bt_toolbar_status(&s_ble.sm);
-    snprintf(s_ble.toolbar_buf, sizeof(s_ble.toolbar_buf), "%s", st ? st : "");
+    pn_bt_toolbar_label(&s_ble.sm, s_ble.toolbar_buf, sizeof(s_ble.toolbar_buf));
 }
 
 /* =========================================================================
@@ -1571,11 +1568,11 @@ bool pn_device_ble_handle_settings_req(pn_media_t *media, const char *dir,
     if (req < PN_SETUI_BLE_TOGGLE || req > PN_SETUI_BLE_LEARN_DISCARD_OK) {
         return false;
     }
-    if (!s_ble.inited || !settings_ui) return true;
+    if (!s_ble.inited || (!settings_ui && req != PN_SETUI_BLE_TOGGLE)) return false;
     pn_settings_ble_req_t param;
     memset(&param, 0, sizeof(param));
     param.peer_slot = 0xFFu;
-    (void)pn_settings_ui_ble_request(settings_ui, &param);
+    if (settings_ui) (void)pn_settings_ui_ble_request(settings_ui, &param);
 
     if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(1000)) != pdTRUE) return true;
     pn_bt_effects_t eff;
@@ -1654,6 +1651,10 @@ bool pn_device_ble_handle_settings_req(pn_media_t *media, const char *dir,
     ble_apply_effects_locked(media, dir, &eff, true, false, now_ms, NULL);
     ble_sync_toolbar_locked();
 
+    if (!settings_ui) {
+        xSemaphoreGive(s_ble.mutex);
+        return true;
+    }
     pn_bt_view_model_t vm;
     pn_bt_sm_snapshot(&s_ble.sm, now_ms, &vm);
     pn_settings_ui_set_ble(settings_ui, &vm);
