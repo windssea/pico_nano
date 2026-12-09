@@ -41,7 +41,7 @@ class WakeProfile(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('pn_package', ROOT/'tools/package_upgrade.py')
         package = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(package)
-        config = 'CONFIG_SPIRAM_SPEED_120M=y\nCONFIG_ESP_PHY_ENABLE_USB=y\nCONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\n'
+        config = 'CONFIG_SPIRAM_SPEED_120M=y\nCONFIG_ESP_PHY_ENABLE_USB=y\nCONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\nCONFIG_BT_ENABLED=y\nCONFIG_BT_NIMBLE_ENABLED=y\nCONFIG_PN_BLE_TURNER=y\n'
         package.validate_build_config(config)
         for flag in ('PN_WAKE_TRACE', 'PN_DIAG_NO_AUTO_LOCK', 'PN_DIAG_NO_LOCK_SLEEP'):
             with self.assertRaises(ValueError):

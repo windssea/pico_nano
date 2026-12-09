@@ -15,9 +15,10 @@ from package_upgrade import full_payload, validate_build_version, validate_build
 
 class FullPackages(unittest.TestCase):
     def test_product_config_rejects_stale_policy_and_diagnostics(self):
-        config = "CONFIG_SPIRAM_SPEED_120M=y\nCONFIG_ESP_PHY_ENABLE_USB=y\nCONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\n"
+        config = "CONFIG_SPIRAM_SPEED_120M=y\nCONFIG_ESP_PHY_ENABLE_USB=y\nCONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y\nCONFIG_BT_ENABLED=y\nCONFIG_BT_NIMBLE_ENABLED=y\nCONFIG_PN_BLE_TURNER=y\n"
         validate_build_config(config)
-        for key in ("CONFIG_SPIRAM_SPEED_120M", "CONFIG_ESP_PHY_ENABLE_USB", "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC"):
+        for key in ("CONFIG_SPIRAM_SPEED_120M", "CONFIG_ESP_PHY_ENABLE_USB", "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC",
+                    "CONFIG_BT_ENABLED", "CONFIG_BT_NIMBLE_ENABLED", "CONFIG_PN_BLE_TURNER"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate_build_config(config.replace(key + "=y", "# " + key + " is not set"))
         for key in ("CONFIG_PN_PROFILE", "CONFIG_PN_TEST_CONSOLE"):

@@ -1,4 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
+# 正式板级配置叠加蓝牙翻页，CI 与专用诊断配置独立。/ Layer BLE on production board builds while keeping CI and diagnostic profiles isolated.
+if(NOT DEFINED SDKCONFIG_DEFAULTS OR SDKCONFIG_DEFAULTS MATCHES "^([^;]*/)?sdkconfig[.]defaults$")
+    set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;sdkconfig.ble-turner")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 # 版本取自pn_brand.h，保持单一来源。/ Version comes from pn_brand.h as the single source.
@@ -10,7 +14,7 @@ endif()
 set(PROJECT_VER "${PN_PRODUCT_VERSION}")
 # 诊断镜像在版本描述后加-diag，设置页与串口都能区分，不可当发布包。/ Diagnostic images append -diag to the descriptor so settings and serial distinguish them from releases.
 option(PN_DIAG_IMAGE "Build the serial-test diagnostic image" OFF)
-# 蓝牙翻页器构建开关：仅在显式启用或叠加 sdkconfig.ble-turner 时引入 bt 组件，保证默认 BLE-OFF 零增量。
+# 蓝牙翻页器构建开关：仅在显式启用或叠加 sdkconfig.ble-turner 时引入 bt 组件。
 # BLE page-turner build switch: include the bt component only when explicitly enabled or layering sdkconfig.ble-turner, keeping default BLE-OFF at zero overhead.
 option(PN_BLE_TURNER_BUILD "Include the bt component for BLE page-turner builds" OFF)
 if(PN_DIAG_IMAGE)

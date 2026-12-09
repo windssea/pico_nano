@@ -69,7 +69,7 @@ def main():
         payload["README.md"] = installation_readme(commit)
     metadata = {"brand": "PicoNano", "source_commit": commit, "version": version, "idf": "v6.1", "target": "esp32s3",
                 "board": "RDP-G01-W", "built_at": datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).isoformat(),
-                "config": "board defaults; SDK USB/radio coexistence; TLS PSRAM; diagnostics disabled", "application_offset": "0x20000",
+                "config": "board defaults + BLE page turner; SDK USB/radio coexistence; TLS PSRAM; diagnostics disabled", "application_offset": "0x20000",
                 "slot_bytes": 0x600000, "write_files": ["pico_nano.bin"], "write_executed": False, "hardware_acceptance": False,
                 "files": {name: {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for name, data in payload.items()}}
     if args.full:
@@ -96,11 +96,12 @@ def main():
 def validate_build_config(config):
     """拒绝旧无线/TLS策略、CI时钟及诊断包冒充正式板级包。 / Reject stale radio/TLS policy, CI clocks and diagnostics in product board packages."""
     options = dict(re.findall(r"^(CONFIG_[A-Z0-9_]+)=(.*)$", config, re.MULTILINE))
-    required = ("CONFIG_SPIRAM_SPEED_120M", "CONFIG_ESP_PHY_ENABLE_USB", "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC")
+    required = ("CONFIG_SPIRAM_SPEED_120M", "CONFIG_ESP_PHY_ENABLE_USB", "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC",
+                "CONFIG_BT_ENABLED", "CONFIG_BT_NIMBLE_ENABLED", "CONFIG_PN_BLE_TURNER")
     forbidden = ("CONFIG_PN_PROFILE", "CONFIG_PN_TEST_CONSOLE", "CONFIG_PN_WAKE_TRACE",
                  "CONFIG_PN_DIAG_NO_AUTO_LOCK", "CONFIG_PN_DIAG_NO_LOCK_SLEEP")
     if any(options.get(key) != "y" for key in required) or any(options.get(key) == "y" for key in forbidden):
-        raise ValueError("Expected product board 120 MHz, SDK USB coexistence, PSRAM TLS and diagnostics disabled")
+        raise ValueError("Expected product board BLE page turner, 120 MHz, SDK USB coexistence, PSRAM TLS and diagnostics disabled")
 
 
 def load_qualified_bootloader(folder):
