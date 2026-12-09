@@ -1,0 +1,2 @@
+12d33d55c1188736659381f7c7911cf07bb530eb5a77158f4403df5f2ad6b04f  PicoNano-a6e7a20-upgrade.zip
+07f0107aee9467f22c83d67d2f635360a92b269f0aceedb9e2f10787066ad3bf  PicoNano-web-installer-a6e7a20.zip

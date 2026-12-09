@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.3.6 正式构建（2026-12-09）
+
+固件源码 `a6e7a200bd299bf2bc688f34c8399b07fda09367`。ESP-IDF v6.1 板级应用 5,657,808 字节，6 MiB OTA 槽剩余 633,648 字节（10.07%），SHA-256 为 `ebdd9b7f31bbf1f7a3fd3e56dddfdcb58e6cf118b4e5f26965ef73fcddb41cb3`。独立 CI 应用 5,414,368 字节（SHA-256 `83c3d7d2c0be27edebf338dd56c087b769641972ceecf4c95657501fb1bf4556`），两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用，沿用已资格引导与原 P-256 公钥。
+
+正式板级配置开启 NimBLE 与蓝牙翻页，默认用户偏好关闭。连接设备使用同源码的独立诊断构建，正式镜像的 ``hardware_acceptance`` 与 ``verifiedOnHardware`` 为 false。
+
 ## 1.3.6 板级蓝牙配置
 
 正式板级构建叠加 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，沿用默认关闭的绑定偏好。CI 使用独立配置。旧版生成的 build-board/sdkconfig 可能固定旧开关，升级构建环境时保留旧目录并重新生成板级配置。打包工具会检查实际配置中的 NimBLE 与翻页器开关。
