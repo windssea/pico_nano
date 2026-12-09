@@ -250,7 +250,7 @@ pn_status_t pn_epub_app_percent(pn_epub_app_t *,unsigned *basis,size_t *section,
 pn_status_t pn_epub_app_recent_percent(const pn_epub_app_t *,unsigned *basis,size_t *section,size_t *count);
 /// 百分比落在哪一章（从0起）。/ The section (zero-based) a percentage falls into.
 pn_status_t pn_epub_app_percent_section(pn_epub_app_t *,unsigned basis,size_t *section);
-/// 按百分比跳转：跳到该百分比所在章节的开头；成功确认后可返回跳转前位置。/ Jump by percentage to the start of the section it falls into; the pre-jump position stays reachable after a confirmed jump.
+/// 按百分比定位到多节书的节首或单节书的正文页，确认后可返回。/ Jump to a section start or, in a single-spine book, a body page. Confirmation retains the return location.
 pn_status_t pn_epub_app_jump_percent(pn_epub_app_t *,unsigned basis,uint64_t,pn_reader_present_fn,void *);
 
 /// 接入全局刷新周期，保留已计页数；不写逐书排版。/ Apply global refresh period, retaining counted turns without writing per-book style.

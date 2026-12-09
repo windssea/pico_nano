@@ -24,7 +24,7 @@ static bool live(const pn_jump_ui_t *u){return u && ((u->reader && u->reader->im
 static pn_status_t overlay(pn_jump_ui_t *u,pn_reader_overlay_fn paint,pn_reader_present_fn present,void *ctx){
     return u->epub?pn_epub_app_overlay(u->epub,paint,u,present,ctx,PN_REFRESH_GL16):pn_reader_app_overlay(u->reader,paint,u,present,ctx,PN_REFRESH_GL16);
 }
-/* 值的显示：TXT“42%”，EPUB“第 12 节”。/ Value text: "42%" for TXT, "section 12" for EPUB. */
+/* 两种格式都显示百分比。/ Both formats display percentages. */
 static void value_text(const pn_jump_ui_t *u,unsigned value,char *out,size_t cap){
     (void)u;snprintf(out,cap,"%u%%",value);
 }
@@ -53,8 +53,10 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,"轻点进度条可快速定位，或用下方按键微调",PN_UI_MARGIN,BAR_Y-26,620,PN_ALIGN_CENTER,5,false);}
     // 预览行：说明跳转后的相对位置。/ Preview line describing the relative position after the jump.
     if(s==PN_OK)s=pn_font_size(font,28);
-    if(u->draft==u->current)snprintf(text,sizeof text,"与现在相同，不会移动");
+    if((u->draft==u->current && !u->endpoint_selected))snprintf(text,sizeof text,"与现在相同，不会移动");
+    else if(u->epub && u->sections==1)snprintf(text,sizeof text,"按章内正文位置定位到所在页");
     else if(u->epub){size_t section=0;if(pn_epub_app_percent_section(u->epub,u->draft*100u,&section)!=PN_OK)section=0;snprintf(text,sizeof text,"约在第 %zu/%u 节开头（按章节定位）",section+1,u->sections);}
+    else if(u->reader && u->draft==100)snprintf(text,sizeof text,"跳到最后一页正文");
     else snprintf(text,sizeof text,"%s %u%%，翻页前可返回原位置",u->draft>u->current?"向后":"向前",u->draft>u->current?u->draft-u->current:u->current-u->draft);
     if(s==PN_OK)s=pn_w_text(font,frame,text,PN_UI_MARGIN,BAR_Y+80,620,PN_ALIGN_LEFT);
     // 四个步进键。/ Four step keys.
@@ -65,7 +67,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
         s=pn_w_button(font,frame,big[i],PN_UI_MARGIN+i*(STEP_W+STEP_GAP),STEP_Y,STEP_W,BUTTON_H,blocked?PN_W_DISABLED:0u);
     }
     if(s==PN_OK)s=pn_font_size(font,36);
-    if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,u->draft==u->current?PN_W_DISABLED:PN_W_SELECTED);
+    if(s==PN_OK)s=pn_w_button(font,frame,"跳转",PN_UI_MARGIN,CONFIRM_Y,620,BUTTON_H,(u->draft==u->current && !u->endpoint_selected)?PN_W_DISABLED:PN_W_SELECTED);
     if(s==PN_OK)s=pn_w_button(font,frame,"取消",PN_UI_MARGIN,CANCEL_Y,620,BUTTON_H,0u);
     if(s==PN_OK && u->notice){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_text(font,frame,u->notice,PN_UI_MARGIN,1100,620,PN_ALIGN_CENTER);}
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
@@ -86,10 +88,10 @@ pn_status_t pn_jump_ui_open(pn_jump_ui_t *u,pn_reader_app_t *reader,pn_reader_pr
 pn_status_t pn_jump_ui_open_epub(pn_jump_ui_t *u,pn_epub_app_t *epub,pn_reader_present_fn present,void *ctx){
     if(!u || !epub || !epub->impl)return PN_INVALID;
     size_t count=0,current=0;pn_status_t status=pn_epub_app_section_info(epub,&count,&current);if(status!=PN_OK)return status;
-    if(count<2)return PN_EMPTY;
+    if(!count)return PN_EMPTY;
     unsigned basis=0;size_t at=0,total=0;if(pn_epub_app_percent(epub,&basis,&at,&total)!=PN_OK)return PN_EMPTY;
     memset(u,0,sizeof *u);u->epub=epub;u->sections=(unsigned)total;
-    (void)current;(void)at;u->current=u->draft=basis/100u;u->maximum=100;u->large=10;u->active=true; // EPUB也按百分比，定位到所在章节开头 / EPUB uses percentages too, landing at the start of the containing section
+    (void)current;(void)at;u->current=u->draft=basis/100u;u->maximum=100;u->large=10;u->active=true;
     status=pn_jump_ui_present(u,present,ctx);if(status!=PN_OK)u->active=false;return status;
 }
 pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_present_fn present,void *ctx){
@@ -104,7 +106,7 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
         return status;
     }
     if(command==PN_JUI_CONFIRM){
-        if(u->draft==u->current){u->notice="与现在相同，不会移动";return pn_jump_ui_present(u,present,ctx);}
+        if((u->draft==u->current && !u->endpoint_selected)){u->notice="与现在相同，不会移动";return pn_jump_ui_present(u,present,ctx);}
         u->presented=false;pn_status_t loading=overlay(u,pn_reader_jump_loading_render,present,ctx);
         if(loading!=PN_OK){(void)pn_jump_ui_present(u,present,ctx);return loading;}
         pn_status_t status=u->epub?pn_epub_app_jump_percent(u->epub,u->draft*100u,now,present,ctx):pn_reader_app_jump_percent(u->reader,u->draft*100u,now,present,ctx);
@@ -115,9 +117,11 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *u,int command,uint64_t now,pn_reader_
     }
     if(command>=PN_JUI_PERCENT && command<=PN_JUI_PERCENT+(int)u->maximum){
         u->draft=(unsigned)(command-PN_JUI_PERCENT);
+        u->endpoint_selected=(u->reader || u->sections==1) && (u->draft==0 || u->draft==100);
         return pn_jump_ui_present(u,present,ctx);
     }
     if(command>=PN_JUI_STEP && command<PN_JUI_STEP+4){
+        u->endpoint_selected=false;
         unsigned step=(command==PN_JUI_STEP || command==PN_JUI_STEP+3)?u->large:1u;
         if(command<PN_JUI_STEP+2)u->draft=u->draft>=step?u->draft-step:0u;
         else u->draft=u->draft+step>u->maximum?u->maximum:u->draft+step;

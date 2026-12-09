@@ -2399,7 +2399,16 @@ static int library_worker(void *ctx){
             int command=-1;
             if(event.type==SDL_KEYDOWN && !event.key.repeat){SDL_Keycode key=event.key.keysym.sym;
                 command=key==SDLK_ESCAPE?PN_JUI_CANCEL:key==SDLK_RETURN?PN_JUI_CONFIRM:key==SDLK_LEFT?PN_JUI_STEP+1:key==SDLK_RIGHT?PN_JUI_STEP+2:key==SDLK_PAGEUP?PN_JUI_STEP:key==SDLK_PAGEDOWN?PN_JUI_STEP+3:-1;}
-            else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)command=pn_jump_ui_hit(&s->jumpui,event.button.x,event.button.y);
+            else if(event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP || event.type==SDL_MOUSEMOTION){
+                bool motion=event.type==SDL_MOUSEMOTION,up=event.type==SDL_MOUSEBUTTONUP;
+                if((motion && tap.down) || (!motion && event.button.button==SDL_BUTTON_LEFT)){
+                    if(!up || tap.down){
+                        int hit=pn_jump_ui_hit(&s->jumpui,motion?event.motion.x:event.button.x,motion?event.motion.y:event.button.y);
+                        (void)pn_tap_feed(&tap,1,hit,true,&command);
+                    }
+                    if(up){(void)pn_tap_feed(&tap,0,-1,true,&command);(void)pn_tap_feed(&tap,0,-1,true,&command);}
+                }
+            }else if(event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)tap=(pn_tap_t){0};
             if(command>=0){status=pn_jump_ui_event(&s->jumpui,command,now,present,s);printf("jump_ui command=%d status=%d active=%d draft=%u\n",command,(int)status,(int)s->jumpui.active,s->jumpui.draft);cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);}
             continue;
         }

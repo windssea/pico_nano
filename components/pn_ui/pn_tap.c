@@ -14,7 +14,8 @@ bool pn_tap_feed(pn_tap_t *t,unsigned count,int hit,bool valid,int *out){
     if(!valid || count>1){t->cancelled=true;t->blocked=true;t->empty=0;return false;}
     if(!count){if(t->empty<2)t->empty++;if(t->empty<2)return false;bool commit=t->down && !t->cancelled && !t->blocked && t->held>=0;int held=t->held;t->down=false;t->cancelled=false;t->blocked=false;if(commit){*out=held;return true;}return false;}
     t->empty=0;if(t->blocked)return false;
-    if(!t->down){t->down=true;t->held=hit;t->cancelled=hit<0;}else if(t->held!=hit)t->cancelled=true;
+    if(!t->down){t->down=true;t->held=hit;t->cancelled=hit<0;}else if(pn_tap_track(t->held) && pn_tap_track(hit))t->held=hit;
+    else if(t->held!=hit)t->cancelled=true;
     return false;
 }
 

@@ -1267,7 +1267,7 @@ pn_status_t pn_reader_app_jump_percent(pn_reader_app_t *app,unsigned basis_point
     if(!app || !app->impl || basis_points>10000)return PN_INVALID;
     pn_txt_progress_t before;pn_status_t status=pn_reader_app_progress(app,&before);if(status!=PN_OK)return status;
     uint64_t offset=before.source_size/10000u*basis_points+before.source_size%10000u*basis_points/10000u; // 分步算以免溢出 / Split to avoid overflow
-    {app_t *a=app->impl;uint64_t aligned=0;status=pn_reader_align(&a->reader,offset,&aligned);if(status!=PN_OK)return status;offset=aligned;}
+    if(basis_points!=10000){app_t *a=app->impl;uint64_t aligned=0;status=pn_reader_align(&a->reader,offset,&aligned);if(status!=PN_OK)return status;offset=aligned;}
     app_t *a=app->impl;bool prev_preview=a->highlight_preview;a->highlight_preview=false;
     bool committed=false;status=step_location(app,PN_APP_OPEN,true,offset,now,present,ctx,&committed,1);
     if(committed){a->bookmark_origin=before;a->has_bookmark_origin=true;}

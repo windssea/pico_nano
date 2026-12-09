@@ -24,6 +24,15 @@ int main(void){
     assert(pn_jump_ui_open(&ui,&app,present,&screen)==PN_OK && ui.active && ui.presented && ui.current==0 && ui.draft==0 && ui.maximum==100 && ui.large==10);
     /* 命中：进度条直接点按、四个步进键、跳转、取消；空白无命中。/ Hits: progress bar direct tap, four step keys, Jump and Cancel; blank space is no hit. */
     assert(pn_jump_ui_hit(&ui,32,528)==PN_JUI_PERCENT && pn_jump_ui_hit(&ui,342,528)==PN_JUI_PERCENT+50 && pn_jump_ui_hit(&ui,652,528)==PN_JUI_PERCENT+100);
+    const int starts[]={466,469},ends[]={474,470};
+    for(unsigned i=0;i<2;i++){
+        pn_tap_t gesture={0};int selected=-1;
+        assert(!pn_tap_feed(&gesture,1,pn_jump_ui_hit(&ui,starts[i],528),true,&selected));
+        int final=pn_jump_ui_hit(&ui,ends[i],528);
+        assert(!pn_tap_feed(&gesture,1,final,true,&selected));
+        assert(!pn_tap_feed(&gesture,0,-1,true,&selected));
+        assert(pn_tap_feed(&gesture,0,-1,true,&selected) && selected==final);
+    }
     assert(pn_jump_ui_event(&ui,PN_JUI_PERCENT+50,2,present,&screen)==PN_OK && ui.draft==50 && pn_jump_ui_event(&ui,PN_JUI_PERCENT,2,present,&screen)==PN_OK && ui.draft==0);
     assert(pn_jump_ui_hit(&ui,60,690)==PN_JUI_STEP && pn_jump_ui_hit(&ui,220,690)==PN_JUI_STEP+1 && pn_jump_ui_hit(&ui,380,690)==PN_JUI_STEP+2 && pn_jump_ui_hit(&ui,540,690)==PN_JUI_STEP+3);
     assert(pn_jump_ui_hit(&ui,175,690)==-1 && pn_jump_ui_hit(&ui,300,860)==PN_JUI_CONFIRM && pn_jump_ui_hit(&ui,300,980)==PN_JUI_CANCEL && pn_jump_ui_hit(&ui,60,60)==PN_JUI_CANCEL && pn_jump_ui_hit(&ui,300,300)==-1);

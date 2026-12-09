@@ -3,21 +3,23 @@
  * SPDX-License-Identifier: Apache-2.0
  * 中文：阅读进度跳转面板（docs/UI_UX.md第4节“点击进度条打开跳转面板”）：数值步进＋预览＋确认，避免一次随手触摸直接跨越大量内容。
  * English: reading progress jump panel (docs/UI_UX.md section 4, "tap the progress to open the jump panel"): numeric stepping, preview and confirmation so one stray touch never leaps across a lot of content.
- * 冻结：步进只改草稿；只有“跳转”才移动阅读位置；取消重画当前页。TXT与EPUB都按百分比，EPUB落到该百分比所在章节的开头。
- * Frozen: stepping only edits the draft; only "Jump" moves the reading position; cancel redraws the current page. TXT and EPUB both jump by percentage; EPUB lands at the start of the containing section.
+ * 冻结：步进只改草稿；只有“跳转”才移动阅读位置；取消重画当前页。TXT与EPUB都按百分比，多节EPUB定位到节首，单节定位到页首。
+ * Frozen: stepping only edits the draft; only "Jump" moves the reading position; cancel redraws the current page. TXT and EPUB both jump by percentage; multi-section EPUB lands at a section start and single-section EPUB at a page start.
  */
 #pragma once
+#include "pn_tap.h"
 #include "pn_reader_app.h"
 #include "pn_epub_app.h"
 #define PN_JUI_CANCEL 1 ///< 取消并重画当前页 / Cancel and redraw the current page
 #define PN_JUI_CONFIRM 2 ///< 跳转到草稿位置 / Jump to the draft position
 #define PN_JUI_RETRY 3 ///< 重画面板 / Repaint the panel
 #define PN_JUI_STEP 10 ///< 10..13：-大步/-1/+1/+大步 / 10..13: -large/-1/+1/+large
-#define PN_JUI_PERCENT 100 ///< 100..200：点按进度条直接设定草稿百分比0..100 / 100..200: tap the progress bar to set draft percent 0..100 directly
+#define PN_JUI_PERCENT PN_TAP_TRACK_PERCENT ///< 点按进度条直接设定草稿百分比0..100 / Tap the progress bar to set draft percent 0..100 directly
 typedef struct {
     pn_reader_app_t *reader; ///< TXT会话（与epub互斥）/ TXT session (exclusive with epub)
     pn_epub_app_t *epub; ///< EPUB会话 / EPUB session
     bool active,presented; ///< 面板活动与呈现确认 / Panel active and presentation confirmed
+    bool endpoint_selected; ///< 显式选择首末页 / Explicitly selected endpoint
     unsigned current; ///< 打开时的位置：百分比0..100 / Position at opening: percent 0..100
     unsigned draft; ///< 草稿目标，范围同current / Draft target, same range as current
     unsigned maximum; ///< 草稿最大值100 / Largest draft, 100

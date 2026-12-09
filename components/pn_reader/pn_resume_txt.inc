@@ -31,6 +31,8 @@ static pn_status_t resume_prepare(app_t *a, pn_read_intent_t intent, pn_reader_r
     if (intent == PN_READ_JUMP) {
         if (a->reader.has_visible || !a->has_restore)
             return PN_EMPTY;
+        if (a->restored.source_size - a->restored.source_offset <= 4)
+            return PN_EMPTY;
         wanted.text.begin = a->restored.source_offset;
     } else {
         if (!a->reader.has_visible || pn_reader_next_ready(&a->reader))

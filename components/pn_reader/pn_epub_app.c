@@ -1953,27 +1953,8 @@ pn_status_t pn_epub_app_style_global_get(const pn_epub_app_t *app,pn_style_t *ou
     *out=global;return PN_OK;
 }
 bool pn_epub_app_bars_hidden(const pn_epub_app_t *app){return app && app->impl && ((const app_t *)app->impl)->style.hide_bars!=0;}
-/// 使用真实 XHTML 锚点重排到包含原位置的页；同一资源内的目录锚点也可作为章首。
-/// Repaginate from the actual XHTML chapter anchor to the page containing the former position.
-static pn_status_t jump_reflowed(pn_epub_app_t *app,const pn_epub_location_t *origin,uint64_t now,pn_reader_present_fn present,void *ctx){
-    app_t *a=app->impl;
-    if(origin->chapter_start || a->style.hide_bars || !chapter_slot(pn_status_bar_active(),PN_SBAR_SLOT_CHAPTER_PAGES))
-        return pn_epub_app_jump(app,origin,now,present,ctx);
-    uint64_t target,begin=0,end;
-    size_t index;
-    pn_status_t s=pn_xhtml_order(a->pool,&a->epub,origin->path,&origin->position,a->salt,&target);
-    if(s!=PN_OK)return s;
-    pn_epub_location_t at=*origin;
-    at.chapter_start=true;at.position=(pn_xhtml_position_t){0};
-    s=toc_open(a);
-    if(s==PN_OK)s=pn_toc_at(&a->toc,at.path,a->salt,target,UINT64_MAX,&index,&begin,&end);
-    if(s!=PN_OK && s!=PN_EMPTY)return s;
-    if(s==PN_OK && begin){
-        pn_toc_entry_t entry;s=pn_toc_get(&a->toc,index,&entry);
-        if(s==PN_OK)s=pn_xhtml_anchor(a->pool,&a->epub,at.path,entry.fragment,a->salt,&at.position);
-        if(s!=PN_OK)return s;
-        at.chapter_start=false;
-    }
+static pn_status_t page_containing_order(app_t *a,pn_epub_location_t *location,uint64_t begin,uint64_t target){
+    pn_epub_location_t at=*location;pn_status_t s;
     pn_epub_page_t page={0};
     pn_epub_measure_t measure={a,glyph,image_size,heading_match};
     size_t spine;
@@ -1997,7 +1978,31 @@ static pn_status_t jump_reflowed(pn_epub_app_t *app,const pn_epub_location_t *or
     }
     pn_epub_page_release(&page);
     if(s!=PN_OK)return s;
-    return pn_epub_app_jump(app,&at,now,present,ctx);
+    *location=at;return PN_OK;
+}
+/// 使用真实 XHTML 锚点重排到包含原位置的页；同一资源内的目录锚点也可作为章首。
+/// Repaginate from the actual XHTML chapter anchor to the page containing the former position.
+static pn_status_t jump_reflowed(pn_epub_app_t *app,const pn_epub_location_t *origin,uint64_t now,pn_reader_present_fn present,void *ctx){
+    app_t *a=app->impl;
+    if(origin->chapter_start || a->style.hide_bars || !chapter_slot(pn_status_bar_active(),PN_SBAR_SLOT_CHAPTER_PAGES))
+        return pn_epub_app_jump(app,origin,now,present,ctx);
+    uint64_t target,begin=0,end;
+    size_t index;
+    pn_status_t s=pn_xhtml_order(a->pool,&a->epub,origin->path,&origin->position,a->salt,&target);
+    if(s!=PN_OK)return s;
+    pn_epub_location_t at=*origin;
+    at.chapter_start=true;at.position=(pn_xhtml_position_t){0};
+    s=toc_open(a);
+    if(s==PN_OK)s=pn_toc_at(&a->toc,at.path,a->salt,target,UINT64_MAX,&index,&begin,&end);
+    if(s!=PN_OK && s!=PN_EMPTY)return s;
+    if(s==PN_OK && begin){
+        pn_toc_entry_t entry;s=pn_toc_get(&a->toc,index,&entry);
+        if(s==PN_OK)s=pn_xhtml_anchor(a->pool,&a->epub,at.path,entry.fragment,a->salt,&at.position);
+        if(s!=PN_OK)return s;
+        at.chapter_start=false;
+    }
+    s=page_containing_order(a,&at,begin,target);
+    return s==PN_OK?pn_epub_app_jump(app,&at,now,present,ctx):s;
 }
 static pn_status_t preview_style(pn_epub_app_t *app,const pn_style_t *style,uint64_t now,pn_reader_present_fn present,void *ctx,bool hint,bool restore_origin){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
@@ -2215,7 +2220,24 @@ pn_status_t pn_epub_app_percent_section(pn_epub_app_t *app,unsigned basis,size_t
 pn_status_t pn_epub_app_jump_percent(pn_epub_app_t *app,unsigned basis,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
     size_t index=0;pn_status_t status=pn_epub_app_percent_section(app,basis,&index);if(status!=PN_OK)return status;
-    return pn_epub_app_section_jump(app,index,now,present,ctx);
+    app_t *a=app->impl;
+    if(a->info.spine_count!=1 || !basis)return pn_epub_app_section_jump(app,index,now,present,ctx);
+    pn_epub_progress_t before=a->visible;
+    pn_epub_location_t at=before.location;
+    at.chapter_start=true;at.position=(pn_xhtml_position_t){0};
+    bool old_bar=pn_status_bar_return_bar(),prev_preview=a->highlight_preview;
+    (void)sync_return_bar(a,true);
+    uint64_t target=basis==10000?UINT64_MAX:reading_fraction(basis,10000,a->confirmed_events);
+    pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.jump-in-section");
+    status=page_containing_order(a,&at,0,target);
+    pn_profile_end(&span,status);
+    if(status==PN_OK){
+        a->highlight_preview=false;a->bookmark_navigation=true;
+        status=pn_epub_app_jump(app,&at,now,present,ctx);a->bookmark_navigation=false;
+    }
+    if(a->last_confirmed){a->bookmark_origin=before;a->has_bookmark_origin=true;a->footnote_origin=false;}
+    else{a->highlight_preview=prev_preview;(void)sync_return_bar(a,old_bar);}
+    return status;
 }
 pn_status_t pn_epub_app_section_jump(pn_epub_app_t *app,size_t index,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;

@@ -5140,6 +5140,8 @@ static void device_task(void *arg){
              uint64_t tick=touch_at;
              if(touch_held && repeatable && hit==hold_hit){if(tick-hold_start>=600 && tick-hold_last>=180 && !locked){hold_last=tick;hold_fired=true;apply_selection(hit);}}
              else{hold_hit=touch_held && repeatable?hit:-1;hold_start=tick;hold_last=0;if(touch_held)hold_fired=false;}}
+            if(ending && !touch.count && tap.down && pn_tap_track(tap.held))
+                (void)pn_tap_feed(&tap,1,hit,read==ESP_OK,&selection);
             bool was_down=tap.down;bool commit=pn_tap_feed(&tap,touch.count,hit,read==ESP_OK,&selection);(void)was_down;
 #if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
             if(press_feedback.active && (tap.cancelled || tap.blocked || locked))feedback_restore();

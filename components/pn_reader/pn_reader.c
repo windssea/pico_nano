@@ -97,6 +97,46 @@ pn_status_t pn_reader_align(const pn_reader_t *r,uint64_t offset,uint64_t *align
     *aligned=work.cursor>=work.source.size && work.source.size>work.content_begin && offset>=work.source.size?previous:work.cursor;
     return PN_OK;
 }
+static bool visible_scalar(uint32_t cp){
+    return cp>32 && cp!=0xa0 && cp!=0x3000 && !(cp>=0x2000 && cp<=0x200b);
+}
+/// 从可信字符边界找末个正文字符，再沿当前版式的连续页链定位。/ Find the last body character from decoder boundaries, then follow contiguous layout pages.
+static pn_status_t last_body_page(pn_reader_t *r,pn_text_reader_t *work,uint64_t *begin,bool *paragraph){
+    uint64_t limit=work->source.size,target=work->content_begin;
+    bool found=false;
+    while(limit>work->content_begin && !found){
+        pn_page_index_entry_t near;
+        work->cursor=checkpoint(r,limit,true,&near)?near.begin:work->content_begin;
+        uint64_t start=work->cursor;
+        while(work->cursor<limit){
+            pn_text_char_t ch;pn_status_t s=pn_text_next(work,&ch);if(s!=PN_OK)return s;
+            if(visible_scalar(ch.codepoint)){target=ch.begin;found=true;}
+        }
+        limit=start;
+    }
+    *begin=work->content_begin;*paragraph=true;
+    pn_book_index_state_t build;
+    if(pn_page_index_build_state(r->index,&build)==PN_OK && build.pages && build.offset<=target){
+        *begin=build.offset;*paragraph=build.paragraph;
+    }
+    // 普通跳点也能写入零号分区，末页只采信连续排版记录。/ Arbitrary jumps populate section zero; only contiguous layout establishes the final page.
+    pn_page_index_entry_t last;
+    if(pn_page_index_near(r->index,1,target,false,&last) && last.begin<=target && target<last.end){
+        *begin=last.begin;*paragraph=(last.flags&1)!=0;return PN_OK;
+    }
+    while(*begin<target){
+        pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
+        work->cursor=*begin;s=pn_text_paginate(work,&r->layout,&r->metrics,*paragraph,&r->page);
+        if(s!=PN_OK)return s;
+        if(work->cursor<=*begin)return PN_CORRUPT;
+        if(work->cursor>target){
+            last=(pn_page_index_entry_t){.section=1,.begin=*begin,.end=work->cursor,.flags=*paragraph?1u:0u};
+            pn_page_index_add(r->index,&last);break;
+        }
+        *begin=work->cursor;*paragraph=r->page.next_paragraph_start;
+    }
+    return PN_OK;
+}
 pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64_t offset,pn_reader_receipt_t *receipt){
     if(!r || !receipt || !r->decoder.source.read_at || intent<PN_READ_FIRST || intent>PN_READ_JUMP)return PN_INVALID;
     if(r->preparing)return PN_BUSY;
@@ -125,7 +165,15 @@ pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64
     pn_status_t status=PN_OK;
     if(intent==PN_READ_NEXT){begin=r->visible.end;paragraph=r->visible.next_paragraph;}
     else if(intent==PN_READ_CURRENT){begin=r->visible.begin;paragraph=r->visible.paragraph;}
-    else if(intent==PN_READ_JUMP){begin=offset;status=seek(r,&work,begin,&paragraph);}
+    else if(intent==PN_READ_JUMP){
+        bool tail=offset==work.source.size;
+        if(!tail && !r->has_visible && offset<work.source.size && work.source.size-offset<=4){
+            work.cursor=offset;pn_text_char_t ch;
+            tail=pn_text_next(&work,&ch)==PN_OK && ch.end==work.source.size && !visible_scalar(ch.codepoint);
+        }
+        if(tail)status=last_body_page(r,&work,&begin,&paragraph);
+        else{begin=offset;status=seek(r,&work,begin,&paragraph);}
+    }
     else if(intent==PN_READ_PREVIOUS){
         if(r->visible.begin==work.content_begin)return PN_EMPTY;
         if(r->history_count){pn_reader_anchor_t a=r->history[r->history_count-1];begin=a.begin;paragraph=a.paragraph;}

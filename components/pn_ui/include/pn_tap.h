@@ -2,6 +2,9 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#define PN_TAP_TRACK_PERCENT 0x1000000 ///< 专用滑轨命令区间，基值加百分比 / Reserved track commands, base plus percentage
+/// 同一轨道内的采样可以变更百分比。/ Samples on one track can change its percentage.
+static inline bool pn_tap_track(int hit){return hit>=PN_TAP_TRACK_PERCENT && hit<=PN_TAP_TRACK_PERCENT+100;}
 typedef struct {int held;unsigned empty;bool down,cancelled,blocked;} pn_tap_t;
 /// count为活动点；hit负数表示未命中；invalid/多点等待两次空样本。
 /// Count active contacts; negative hit means no target; invalid/multitouch waits for two empty samples.

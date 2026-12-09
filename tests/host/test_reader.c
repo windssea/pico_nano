@@ -57,5 +57,14 @@ int main(void){
     assert(pn_reader_prepare(&reader,PN_READ_NEXT,0,&page)==PN_OK);m.available=false;
     assert(pn_reader_complete(&reader,&page,true,103)==PN_STALE_MEDIA);
     assert(pn_reader_progress(&reader,&position)==PN_OK && position.source_offset==303);
+    m.available=true;
+    memcpy(m.data+1131,"\xe6\x9c\xab",3);
+    memset(m.data+1134,' ',sizeof m.data-1134);
+    m.data[1198]='\r';m.data[1199]='\n';
+    pn_reader_t tail;
+    assert(pn_reader_init(&tail,&source,PN_TEXT_UTF8,&book,&small,&metrics,glyphs,100,(pn_job_token_t){1,1},NULL)==PN_OK);
+    assert(pn_reader_prepare(&tail,PN_READ_JUMP,sizeof m.data,&page)==PN_OK && page.anchor.begin==1130);
+    assert(pn_reader_complete(&tail,&page,false,201)==PN_IO && !tail.has_visible);
+    assert(pn_reader_prepare(&tail,PN_READ_JUMP,1198,&page)==PN_OK && page.anchor.begin==1130);
     puts("reader: prepare/confirm, failure, forged receipt, previous history, jump and reflow passed");return 0;
 }

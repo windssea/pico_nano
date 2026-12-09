@@ -75,7 +75,7 @@ static void send(pn_device_async_t *p,const pn_device_input_event_t *input,bool 
     (void)(first?pn_async_first_navigation(&p->input,&e):root?pn_async_send_root(&p->input,&e):pn_async_send(&p->input,&e));
     if(p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);}
 static void input_task(void *ctx){
-    pn_device_async_t *p=ctx;pn_key_t keys={0};pn_reader_input_t reader={0};unsigned empty=0,old_pause=0;uint64_t last_power=0,last_hold=0;uint32_t old_view=0;int last_x=-1,last_y=-1;bool key_opening=false,key_first=false;
+    pn_device_async_t *p=ctx;pn_key_t keys={0};pn_reader_input_t reader={0};unsigned empty=0,old_pause=0,last_count=0;uint64_t last_power=0,last_hold=0;uint32_t old_view=0;int last_x=-1,last_y=-1;bool key_opening=false,key_first=false;
 #if defined(SC7A20H_AXIS_XYZ)
     pn_shake_turn_t shake={0};uint64_t last_accel=0;bool sensor_awake=false;
 #endif
@@ -133,8 +133,9 @@ static void input_task(void *ctx){
                 }
             }
             // 两个空边沿保证抬起识别；持有每100ms保留一次，避免邮箱被10ms采样淹没。/ Two empty edges detect release; held samples are capped at 100 ms to avoid flooding the mailbox.
-            bool post=!valid || (touch.count && (empty || last_x<0 || abs(touch.x-last_x)>=8 || abs(touch.y-last_y)>=8 || now-last_hold>=100)) || (!touch.count && empty<2);
-            if(post){last_x=touch.count?touch.x:-1;last_y=touch.count?touch.y:-1;}
+            // 多指变化不能被持有采样限频吞掉。/ Never throttle a change in the number of contacts.
+            bool post=!valid || (touch.count && (touch.count!=last_count || empty || last_x<0 || abs(touch.x-last_x)>=8 || abs(touch.y-last_y)>=8 || now-last_hold>=100)) || (!touch.count && empty<2);
+            if(post){last_count=touch.count;last_x=touch.count?touch.x:-1;last_y=touch.count?touch.y:-1;}
             if(touch.count){if(post)last_hold=now;empty=0;}else empty++;
             if(post && (touch.y<PN_KEY_AREA_TOP || !touch.count)){pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=touch.x,.y=touch.y,.valid=valid,.ending=ending};send(p,&e,false,false);}
         }
