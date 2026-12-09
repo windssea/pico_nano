@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.3.7 正式构建（2026-12-10）
+
+固件源码 `0900ba8f9469fc4966b79d34e9e03d7cc4a42c15`。ESP-IDF v6.1 板级应用 5,662,112 字节，6 MiB OTA 槽剩余 629,344 字节（10.00%），低于旧版签名上限 198 字节。SHA-256 为 `1382a53eaabd83dac1720d018fcf4902abf2f74d43621689a31d7481a5b2f23d`。独立 CI 应用 5,420,336 字节，SHA-256 为 `860bb4c0e70a7b1744febaaf5f8a865846a9a065cfce4541b399673a621371cc`。
+
+正式板级配置开启 NimBLE 与蓝牙翻页。蓝牙管理、跳转菜单和阅读工具栏绘制按体积优化，正文排版和显示热路径继续以 O2 构建。保留数据升级包、完整安装包、离线安装器和签名 OTA 使用同一正式应用，沿用已资格引导与原 P-256 公钥。同源码的 COM3 调试固件为 5,719,936 字节，SHA-256 为 `20bb3d28cab4bd5a203bd1a4c0aca0a316007e2bba2dde24ade62c37987955fa`。设备使用调试配置完成刷写与启动核对，正式包的 `hardware_acceptance` 和 `verifiedOnHardware` 保持 false。
+
 ## 1.3.6 正式构建（2026-12-09）
 
 固件源码 `a6e7a200bd299bf2bc688f34c8399b07fda09367`。ESP-IDF v6.1 板级应用 5,657,808 字节，6 MiB OTA 槽剩余 633,648 字节（10.07%），SHA-256 为 `ebdd9b7f31bbf1f7a3fd3e56dddfdcb58e6cf118b4e5f26965ef73fcddb41cb3`。独立 CI 应用 5,414,368 字节（SHA-256 `83c3d7d2c0be27edebf338dd56c087b769641972ceecf4c95657501fb1bf4556`），两套配置均关闭调试控制台和性能诊断。保留数据升级包、完整安装包和签名 OTA 使用同一板级应用，沿用已资格引导与原 P-256 公钥。

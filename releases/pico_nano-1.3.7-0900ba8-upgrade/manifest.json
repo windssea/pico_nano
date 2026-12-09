@@ -1,0 +1,39 @@
+{
+  "brand": "PicoNano",
+  "source_commit": "0900ba8f9469fc4966b79d34e9e03d7cc4a42c15",
+  "version": "1.3.7",
+  "idf": "v6.1",
+  "target": "esp32s3",
+  "board": "RDP-G01-W",
+  "built_at": "2026-12-10T07:18:14.893702+08:00",
+  "config": "board defaults + BLE page turner; SDK USB/radio coexistence; TLS PSRAM; diagnostics disabled",
+  "application_offset": "0x20000",
+  "slot_bytes": 6291456,
+  "write_files": [
+    "pico_nano.bin"
+  ],
+  "write_executed": false,
+  "hardware_acceptance": false,
+  "files": {
+    "pico_nano.bin": {
+      "bytes": 5662112,
+      "sha256": "1382a53eaabd83dac1720d018fcf4902abf2f74d43621689a31d7481a5b2f23d"
+    },
+    "expected-partition-table.bin": {
+      "bytes": 3072,
+      "sha256": "4646b56edb1df3f9267761b147692d17cb8d45c2f061cc33dc38bc26fd11376d"
+    },
+    "flash_upgrade.py": {
+      "bytes": 5950,
+      "sha256": "5e85174c5f82b0df6522dd353b5de9d33a88f509872b62eea3012be26e68969f"
+    },
+    "README.md": {
+      "bytes": 98234,
+      "sha256": "f2c6dcf1f2058bb3014a39962e213fbe5810bbbdf45059ab6dfde1ef44fc61ab"
+    },
+    "requirements.txt": {
+      "bytes": 15,
+      "sha256": "c4f640d88c87e6d02201862dc58a106c956ecf8df504c0897287057fb66bc0e7"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+8cb96ec9503061f8aface66acd2fd7811c904a9c10d46172b2d469c40bf46c12  PicoNano-0900ba8-upgrade.zip
+8bc38521320472d6d160c04448cefe7e175b1fbcbfe8907b1bf1d0c00bed2eee  PicoNano-web-installer-0900ba8.zip
