@@ -1289,19 +1289,26 @@ pn_status_t pn_reader_app_body_layer(pn_reader_app_t *app,const pn_reader_body_l
     if(!app || !app->impl || (layer && !layer->paint))return PN_INVALID;
     resume_abort_retry(app->impl);((app_t *)app->impl)->body_layer=layer?*layer:(pn_reader_body_layer_t){0};return PN_OK;
 }
-pn_status_t pn_reader_app_overlay(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile){
+static pn_status_t overlay_draw(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile,bool patch){
     if(!app || !app->impl || !paint || !present)return PN_INVALID;
     if(profile!=PN_REFRESH_GC16 && profile!=PN_REFRESH_GL16)return PN_UNSUPPORTED;
-    app_t *a=app->impl;if(a->reader.preparing)return PN_BUSY;resume_abort_retry(a);
-    if((a->external_font || font_set(a)) && !a->metadata_tried && !a->media_lost){
+    app_t *a=app->impl;if(a->reader.preparing)return PN_BUSY;
+    if(!patch){resume_abort_retry(a);a->force_full=true;}
+    if(!patch && (a->external_font || font_set(a)) && !a->metadata_tried && !a->media_lost){
         a->metadata_tried=true;pn_text_source_t source;if(body_source(a,&source)==PN_OK)(void)pn_font_open(&a->metadata,a->pool,&source,36);
     }
-    int previous=a->ui.pixels;a->force_full=true;pn_status_t status=pn_font_size(&a->ui,36);
+    int previous=a->ui.pixels;pn_status_t status=pn_font_size(&a->ui,36);
     pn_w_font_scope_t scope={0};if(status==PN_OK)status=pn_w_font_scope_begin(&scope,a->pool,a->metadata.impl?&a->metadata:NULL);
     if(status==PN_OK)status=paint(paint_ctx,&a->ui,a->metadata.impl?&a->metadata:NULL,&a->frame);
     pn_w_font_scope_end(&scope);
     pn_status_t restored=pn_font_size(&a->ui,previous);if(status==PN_OK)status=restored;
     return status==PN_OK?present(ctx,&a->frame,profile):status;
+}
+pn_status_t pn_reader_app_overlay(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile){
+    return overlay_draw(app,paint,paint_ctx,present,ctx,profile,false);
+}
+pn_status_t pn_reader_app_overlay_patch(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx){
+    return overlay_draw(app,paint,paint_ctx,present,ctx,PN_REFRESH_GL16,true);
 }
 bool pn_reader_app_last_confirmed(const pn_reader_app_t *app){return app && app->impl && ((app_t *)app->impl)->last_confirmed;}
 bool pn_reader_app_bookmark_can_return(const pn_reader_app_t *app){return app && app->impl && ((app_t *)app->impl)->has_bookmark_origin;}

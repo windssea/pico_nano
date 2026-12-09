@@ -7,6 +7,7 @@
 #include "pn_input_prefs.h"
 #include "pn_key.h"
 #include "pn_feedback.h"
+#include "pn_jump_ui.h"
 #include "read_pico.h"
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
@@ -21,6 +22,7 @@ typedef struct {
     pn_device_input_kind_t kind; ///< 归一输入种类 / Normalized input kind
     uint64_t at; ///< 捕获时刻 / Capture time
     unsigned count;int x,y;bool valid,ending,tap; ///< 活动触点、显式UP终点与正文轻点标志 / Active contacts, explicit UP endpoint and body-tap flag
+    pn_jui_pointer_t pointer; ///< 跳转面板专用接触边沿 / Contact edge owned by the jump panel
     int key;pn_key_event_t key_event;pn_reader_action_t action; ///< 三键/阅读动作 / Key/reader action
 } pn_device_input_event_t;
 #if PN_DEVICE_TEST_CONSOLE

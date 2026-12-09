@@ -16,6 +16,9 @@
 #include "pn_epub_image.h"
 #include "pn_toc.h"
 #include "pn_reader_app.h"
+#ifdef ESP_PLATFORM
+#include "sdkconfig.h"
+#endif
 typedef struct {void *impl;} pn_epub_app_t; ///< 初始NULL，不复制活动对象 / Initially NULL; never copy a live object
 /// 补齐未显示对象的字体身份/介质检查，不排版、不显示或写记录。/ Complete font identity/media checks on an unshown object, without layout, presentation or record writes.
 pn_status_t pn_epub_app_prepare_unshown_sources(pn_epub_app_t *);
@@ -132,6 +135,10 @@ pn_status_t pn_epub_app_status_refresh(pn_epub_app_t *,pn_reader_present_fn,void
 pn_status_t pn_epub_app_chapter_tick(pn_epub_app_t *app,pn_reader_present_fn present,void *ctx);
 /// 返回最后真实显示的位置，拔卡后仍保留。/ Return the last displayed location, retained after media loss.
 pn_status_t pn_epub_app_progress(const pn_epub_app_t *,pn_epub_progress_t *);
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+/// 只读输出跳转前后的可见锚及A/B摘要，不输出书籍路径。/ Report the visible anchor and A/B digests around a jump without printing book paths.
+void pn_epub_app_jump_audit(const pn_epub_app_t *,const char *stage);
+#endif
 /// 失效源/pending而不画屏、重挂载或丢已显示位置。/ Expire source/pending without drawing, remounting or discarding displayed position.
 pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 /// 是否本次导航实际确认，保存错误不回滚屏幕。/ Whether navigation actually confirmed; save errors never roll back the screen.
@@ -170,6 +177,8 @@ bool pn_epub_app_font_unavailable(const pn_epub_app_t *);
 /// 纯绘制覆盖页，通过显示owner推屏，不提交原文位置，之后正文强刷。
 /// Paint-only overlay presented through display owner without text-position commits; force full next body refresh.
 pn_status_t pn_epub_app_overlay(pn_epub_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *,pn_refresh_t);
+/// 借用同一绘制帧补画局部UI，保留阅读回执与续读准备。/ Borrow the same drawing frame for local UI without changing reader receipts or resume preparation.
+pn_status_t pn_epub_app_overlay_patch(pn_epub_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *);
 
 /// 原锚点草稿预览，不写PNTS；只有实际显示后进入预览。/ Preview drafts at original anchor without PNTS writes, entering preview only after actual display.
 pn_status_t pn_epub_app_style_preview(pn_epub_app_t *,const pn_style_t *,uint64_t,pn_reader_present_fn,void *);

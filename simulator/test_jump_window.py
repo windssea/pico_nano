@@ -23,6 +23,12 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'library_position offset=0' in out and 'jump_ui command=1 status=0 active=0' in out,out
     out=run('enter,tools,tap:420:980,press:466:528,move:466:600,release:474:528,back,back,quit')
     assert re.findall(r'^jump_ui command=(\d+)',out,re.MULTILINE)==['1'],out
+    # 接触中显示临时值，离轨后回到原草稿，随后新触点采用松手坐标。/ Show a transient value during contact and restore the draft on exit; the next contact uses its release coordinate.
+    out=run('enter,jump,press:180:528,wait:360,move:342:528,wait:360,move:342:600,wait:360,move:420:528,release:600:528,wait:300,press:466:528,release:470:528,wait:300,back,back,quit')
+    values=re.findall(r'^jump_preview value=(\d+) settled=0 status=0',out,re.MULTILINE)
+    assert values==['24','50','0'],out
+    assert re.findall(r'^jump_ui command=\d+ status=0 active=1 draft=(\d+)$',out,re.MULTILINE)==['71'],out
+    assert 'box=0,288,684,352' in out and 'library_position offset=0' in out,out
     # 翻页之后返回点失效，不能再跳回原位置。/ Turning a page expires the return point, preventing a return to the old location.
     out=run('enter,jump,tap:540:690,tap:300:860,next,mark-return,back,quit')
     assert 'jump_ui command=2 status=0 active=0' in out and 'library_turn pointer=0 status=0' in out,out

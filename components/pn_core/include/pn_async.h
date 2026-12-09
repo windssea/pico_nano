@@ -5,11 +5,14 @@
 #include "pn_cancel.h"
 #define PN_ASYNC_PAYLOAD 64 ///< 端口事件最大载荷 / Maximum port-event payload
 #define PN_ASYNC_CONTROLS 24 ///< 输入边沿队列上限 / Input-edge queue capacity
+#define PN_ASYNC_POINTERS 12 ///< 独立接触队列容量 / Independent contact queue capacity
 typedef struct {
     uint8_t bytes; ///< 有效载荷字节 / Valid payload bytes
     bool navigation,urgent; ///< 可合并导航与优先控制 / Coalesced navigation and priority control
     uint64_t view; ///< 捕获输入时的页面身份 / View identity at capture
     uint64_t root_epoch; ///< 邮箱盖章的固定底栏连续上下文，普通投递为零 / Mailbox-stamped continuous fixed-navigation context, zero for ordinary submissions
+    int16_t motion; ///< 同页相邻且同命中的移动可覆盖，边沿为零 / Adjacent motions with the same hit and view can be replaced; edges use zero
+    bool pointer; ///< 独立接触队列事件 / Independent contact queue event
     uint8_t payload[PN_ASYNC_PAYLOAD]; ///< 不含产品对象指针的端口载荷 / Port payload without product-object pointers
 } pn_async_event_t;
 typedef struct {
@@ -19,6 +22,9 @@ typedef struct {
     atomic_uint_fast32_t view; ///< 已发布页面身份 / Published view identity
     pn_async_event_t controls[PN_ASYNC_CONTROLS],navigation; ///< 有界边沿与唯一待执行导航 / Bounded edges and sole pending navigation
     unsigned first,count; ///< 队列首及长度 / Queue head and length
+    pn_async_event_t pointers[PN_ASYNC_POINTERS]; ///< 接触边沿与最近移动 / Contact edges and latest motion
+    unsigned pointer_first,pointer_count; ///< 接触队列首及长度 / Contact queue head and length
+    bool pointer_reset; ///< 接触队列溢出的取消屏障 / Cancel barrier after contact overflow
     bool has_navigation,overflow; ///< 待执行导航与溢出取消指针标记 / Pending navigation and overflow pointer-reset flag
     bool controls_blocked; ///< 开书期间仅接纳紧急导航，由guard保护 / Only urgent navigation is admitted during opening; protected by guard
     uint32_t first_view; ///< 首屏呈现期间预备的阅读上下文，0为未预备；guard保护 / Prepared first-page reading context, zero when inactive; guarded
@@ -36,6 +42,8 @@ typedef struct {
 void pn_async_init(pn_async_t *queue);
 /// 输入owner投递；导航替换待执行项，后台准备收到新输入即取消。/ Input owner submits; navigation replaces the pending item and new input cancels background work.
 pn_status_t pn_async_send(pn_async_t *queue,const pn_async_event_t *event);
+/// 接触按顺序交付，只覆盖相邻同类移动。极端溢出先取消旧接触，再交付当前事件。/ Preserve contact order, replacing only adjacent equivalent motion. Extreme overflow cancels old contact before delivering the new event.
+pn_status_t pn_async_send_pointer(pn_async_t *queue,const pn_async_event_t *event);
 /// 端口只为有效单点底栏事件调用；同锁复核捕获view并盖上下文印记，不改变优先级或顺序。
 /// Ports use this only for valid single-contact navigation hits; stamp context after checking the captured view under the same lock, preserving priority/order.
 pn_status_t pn_async_send_root(pn_async_t *queue,const pn_async_event_t *event);

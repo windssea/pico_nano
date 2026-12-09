@@ -82,6 +82,63 @@ static atomic_bool release_native,fail_native;
 static pn_status_t native_scan(void *ctx){native_job_t *job=ctx;assert(job->token==UINT64_C(0x1122334455667788) && !thrd_equal(thrd_current(),job->owner) && pn_device_power_held(PN_POWER_DISPLAY));atomic_fetch_add(&native_calls,1);atomic_store(&entered,true);while(!atomic_load(&release_native))vTaskDelay(1);assert(job->token==UINT64_C(0x1122334455667788));return atomic_load(&fail_native)?PN_IO:PN_OK;}
 static int native_present(void *ctx){native_job_t *job=ctx;job->owner=thrd_current();job->result=pn_device_async_native(job->port,native_scan,job);return 0;}
 static bool cancelled(void *ctx){(void)ctx;return true;}
+static pn_device_input_event_t take_jump(pn_device_async_t *port,pn_jui_pointer_t phase){
+    pn_device_input_event_t event={0};uint64_t deadline=ms()+1000;
+    do{
+        if(pn_device_async_take(port,&event)==PN_OK && event.pointer){
+            assert(event.pointer==phase);return event;
+        }
+        vTaskDelay(1);
+    }while(ms()<deadline);
+    assert(false);return event;
+}
+static void test_jump_input(pn_device_async_t *port){
+    pn_device_async_view(port,PN_JUI_VIEW,false,0);
+    uint32_t panel=(uint32_t)atomic_load(&port->input.view);
+    vTaskDelay(35);pn_device_input_event_t event;
+    while(pn_device_async_take(port,&event)!=PN_EMPTY){}
+    // 独立控制队列已满且显示在途时仍保留边沿。/ Preserve contact edges while ordinary controls are full and a display is in flight.
+    pn_async_event_t filler={.bytes=sizeof event,.view=panel};
+    for(unsigned i=0;i<PN_ASYNC_CONTROLS;i++)assert(pn_async_send(&port->input,&filler)==PN_OK);
+    atomic_store(&entered,false);atomic_store(&release_panel,false);thrd_t foreground;
+    assert(thrd_create(&foreground,present,port)==thrd_success);wait_entered();
+    atomic_store(&x,44);atomic_store(&y,528);atomic_store(&count,1);vTaskDelay(35);
+    for(unsigned i=0;i<28;i++){atomic_store(&x,60+18*i);vTaskDelay(11);}
+    atomic_store(&x,600);atomic_store(&touch_ending,true);vTaskDelay(35);
+    atomic_store(&count,0);atomic_store(&touch_ending,false);vTaskDelay(20);
+    atomic_store(&x,440);atomic_store(&y,690);atomic_store(&count,1);vTaskDelay(25);atomic_store(&count,0);vTaskDelay(25);
+    atomic_store(&release_panel,true);thrd_join(foreground,NULL);
+    pn_device_async_view(port,PN_JUI_VIEW,false,0);assert(atomic_load(&port->input.view)==panel);
+    pn_jump_ui_t ui={.active=true,.maximum=100,.sections=781};
+    event=take_jump(port,PN_JUI_POINTER_START);
+    assert(pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,false)<0 && ui.dragging && ui.draft==0 && ui.preview==2);
+    event=take_jump(port,PN_JUI_POINTER_MOVE);
+    assert(event.x>=528 && pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,false)<0 && ui.draft==0);
+    event=take_jump(port,PN_JUI_POINTER_END);
+    assert(event.ending && event.x==600 && pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,true)==PN_JUI_PERCENT+92 && ui.draft==92);
+    event=take_jump(port,PN_JUI_POINTER_START);assert(pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,false)<0);
+    event=take_jump(port,PN_JUI_POINTER_END);assert(!event.ending && pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,true)==PN_JUI_STEP+2);
+    unsigned ordinary=0;
+    while(pn_device_async_take(port,&event)==PN_OK){assert(!event.pointer);ordinary++;}
+    assert(ordinary==PN_ASYNC_CONTROLS);
+    for(unsigned multi=0;multi<2;multi++){
+        atomic_store(&x,320);atomic_store(&y,528);atomic_store(&count,1);
+        event=take_jump(port,PN_JUI_POINTER_START);(void)pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,false);assert(ui.dragging);
+        if(multi)atomic_store(&count,2);else atomic_store(&y,573);
+        event=take_jump(port,PN_JUI_POINTER_CANCEL);(void)pn_jump_ui_pointer(&ui,event.pointer,0,0,false);
+        atomic_store(&count,1);atomic_store(&y,528);vTaskDelay(24);atomic_store(&count,0);vTaskDelay(24);
+        assert(!ui.dragging && ui.draft==92 && pn_device_async_take(port,&event)==PN_EMPTY);
+    }
+    atomic_store(&x,466);atomic_store(&count,1);event=take_jump(port,PN_JUI_POINTER_START);
+    (void)pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,false);
+    atomic_store(&x,470);vTaskDelay(25);atomic_store(&count,0);
+    event=take_jump(port,PN_JUI_POINTER_END);
+    assert(!event.ending && event.x==470 && pn_jump_ui_pointer(&ui,event.pointer,event.x,event.y,true)==PN_JUI_PERCENT+71);
+    atomic_store(&count,1);vTaskDelay(25);pn_device_async_view(port,17,false,0);
+    atomic_store(&count,0);vTaskDelay(25);
+    while(pn_device_async_take(port,&event)!=PN_EMPTY)assert(!event.pointer);
+    puts("Jump input: full mailbox, merged motion, two contacts in flight, explicit/zero endpoints, exit, multitouch and stale cleanup");
+}
 int main(void){
  bool ending=false;cst836u_touch_t raw={.count=1,.x=550,.y=650,.points={{.id=0,.event=1,.x=150,.y=650}}};
  assert(pn_device_touch_normalize(&raw,&ending)==PN_OK && !raw.count && ending && raw.x==150 && raw.y==650 && !raw.touched);
@@ -201,6 +258,7 @@ int main(void){
  pn_device_async_root_view(&p,16,false,0,true);atomic_store(&x,80);atomic_store(&y,1150);atomic_store(&count,1);vTaskDelay(35);atomic_store(&count,0);vTaskDelay(35);
  bool stamped=false;pn_async_event_t captured;while(pn_async_take(&p.input,&captured)!=PN_EMPTY){pn_device_input_event_t input;memcpy(&input,captured.payload,sizeof input);if(input.kind==PN_DASYNC_TOUCH && input.count==1){assert(captured.root_epoch && pn_async_root_current(&p.input,&captured));stamped=true;}}assert(stamped);
  atomic_store(&y,300);atomic_store(&count,1);vTaskDelay(35);atomic_store(&count,0);vTaskDelay(35);while(pn_async_take(&p.input,&captured)!=PN_EMPTY)assert(!captured.root_epoch);
+ test_jump_input(&p);
  atomic_store(&stop,true);for(unsigned i=0;i<task_count;i++)thrd_join(tasks[i].thread,NULL);vQueueDelete(p.display_queue);vSemaphoreDelete(p.display_done);assert(!objects);
  // 四个一级页两两切换可保留固定底栏；失效view、子页、读书/开书、暂停与坏触点仍拒绝。
  // Every root pair preserves fixed navigation; stale captures, subpages, reading/opening, pause and invalid contacts remain rejected.

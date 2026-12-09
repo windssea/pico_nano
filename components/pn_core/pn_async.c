@@ -10,7 +10,12 @@ static void root_mode(pn_async_t *q,bool enabled){
     if(q->root_epoch==UINT64_MAX){q->root_enabled=false;return;}
     q->root_epoch++;q->root_enabled=enabled;
 }
-void pn_async_set_view(pn_async_t *q,uint32_t view,bool root){if(!q)return;lock(q);root_mode(q,root);atomic_store_explicit(&q->view,view,memory_order_release);unlock(q);}
+void pn_async_set_view(pn_async_t *q,uint32_t view,bool root){if(!q)return;lock(q);root_mode(q,root);
+    if(view!=atomic_load_explicit(&q->view,memory_order_relaxed)){
+        q->dropped+=q->pointer_count;q->pointer_count=q->pointer_first=0;q->pointer_reset=false;
+    }
+    atomic_store_explicit(&q->view,view,memory_order_release);unlock(q);
+}
 void pn_async_set_root(pn_async_t *q,bool root){if(!q)return;lock(q);root_mode(q,root);unlock(q);}
 bool pn_async_root_current(pn_async_t *q,const pn_async_event_t *e){if(!q || !e)return false;lock(q);bool current=q->root_enabled && e->root_epoch && e->root_epoch==q->root_epoch;unlock(q);return current;}
 static pn_status_t send_event(pn_async_t *q,const pn_async_event_t *e,bool root){
@@ -25,6 +30,22 @@ static pn_status_t send_event(pn_async_t *q,const pn_async_event_t *e,bool root)
     unlock(q);return PN_OK;
 }
 pn_status_t pn_async_send(pn_async_t *q,const pn_async_event_t *e){return send_event(q,e,false);}
+pn_status_t pn_async_send_pointer(pn_async_t *q,const pn_async_event_t *event){
+    if(!q || !event || !event->bytes || event->bytes>PN_ASYNC_PAYLOAD)return PN_INVALID;
+    lock(q);
+    if(q->controls_blocked || event->view!=atomic_load_explicit(&q->view,memory_order_relaxed)){unlock(q);return PN_CANCELLED;}
+    pn_async_event_t next=*event;next.pointer=true;
+    if(atomic_load_explicit(&q->background,memory_order_acquire))atomic_fetch_add_explicit(&q->epoch,1,memory_order_release);
+    unsigned last=(q->pointer_first+q->pointer_count+PN_ASYNC_POINTERS-1)%PN_ASYNC_POINTERS;
+    if(q->pointer_count && next.motion && q->pointers[last].motion==next.motion && q->pointers[last].view==next.view){
+        q->pointers[last]=next;q->coalesced++;unlock(q);return PN_OK;
+    }
+    if(q->pointer_count==PN_ASYNC_POINTERS){
+        q->dropped+=q->pointer_count;q->pointer_first=q->pointer_count=0;q->pointer_reset=true;
+    }
+    q->pointers[(q->pointer_first+q->pointer_count)%PN_ASYNC_POINTERS]=next;q->pointer_count++;
+    unlock(q);return PN_OK;
+}
 pn_status_t pn_async_send_root(pn_async_t *q,const pn_async_event_t *e){return send_event(q,e,true);}
 pn_status_t pn_async_drain_root_controls(pn_async_scope_t *scope,pn_async_event_t *events,size_t capacity,size_t *count){
     if(!scope || !scope->owner || !events || !count)return PN_INVALID;
@@ -42,8 +63,10 @@ pn_status_t pn_async_drain_root_controls(pn_async_scope_t *scope,pn_async_event_
 pn_status_t pn_async_take(pn_async_t *q,pn_async_event_t *e){
     if(!q || !e)return PN_INVALID;
     lock(q);pn_status_t status=PN_OK;
-    if(q->overflow){q->overflow=false;status=PN_CANCELLED;}
+    if(q->pointer_reset){q->pointer_reset=false;*e=(pn_async_event_t){.pointer=true};status=PN_CANCELLED;}
+    else if(q->overflow){q->overflow=false;*e=(pn_async_event_t){0};status=PN_CANCELLED;}
     else if(q->has_navigation && !(q->first_navigation && q->controls_blocked)){*e=q->navigation;q->has_navigation=false;q->first_navigation=false;}
+    else if(q->pointer_count){*e=q->pointers[q->pointer_first];q->pointer_first=(q->pointer_first+1)%PN_ASYNC_POINTERS;q->pointer_count--;}
     else if(q->count){*e=q->controls[q->first];q->first=(q->first+1)%PN_ASYNC_CONTROLS;q->count--;}
     else status=PN_EMPTY;
     unlock(q);return status;
@@ -53,7 +76,7 @@ void pn_async_begin(pn_async_t *q,pn_async_scope_t *s,bool idle){
     lock(q);s->owner=q;s->epoch=atomic_load_explicit(&q->epoch,memory_order_acquire);atomic_store_explicit(&q->background,idle,memory_order_release);
     bool urgent=q->has_navigation && q->navigation.urgent;
     for(unsigned i=0;i<q->count;i++)urgent=urgent || q->controls[(q->first+i)%PN_ASYNC_CONTROLS].urgent;
-    if((idle && (q->has_navigation || q->count || q->overflow)) || urgent)atomic_fetch_add_explicit(&q->epoch,1,memory_order_release);
+    if((idle && (q->has_navigation || q->count || q->overflow || q->pointer_count || q->pointer_reset)) || urgent)atomic_fetch_add_explicit(&q->epoch,1,memory_order_release);
     unlock(q);pn_cancel_enter(&s->cancel,cancelled,s);
 }
 void pn_async_end(pn_async_scope_t *s){pn_cancel_leave(&s->cancel);atomic_store_explicit(&s->owner->background,false,memory_order_release);}
@@ -63,6 +86,7 @@ void pn_async_block_controls(pn_async_t *q,bool blocked){
     if(q->first_navigation && q->has_navigation){q->has_navigation=false;q->dropped++;}
     q->first_view=0;q->first_navigation=false;
     if(blocked){q->dropped+=q->count;q->count=0;q->first=0;q->overflow=false;
+        q->dropped+=q->pointer_count;q->pointer_count=q->pointer_first=0;q->pointer_reset=false;
         root_mode(q,false);
         if(q->has_navigation && !q->navigation.urgent){q->has_navigation=false;q->dropped++;}}
     unlock(q);

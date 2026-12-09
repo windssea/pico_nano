@@ -15,6 +15,10 @@
 #define PN_JUI_RETRY 3 ///< 重画面板 / Repaint the panel
 #define PN_JUI_STEP 10 ///< 10..13：-大步/-1/+1/+大步 / 10..13: -large/-1/+1/+large
 #define PN_JUI_PERCENT PN_TAP_TRACK_PERCENT ///< 点按进度条直接设定草稿百分比0..100 / Tap the progress bar to set draft percent 0..100 directly
+#define PN_JUI_VIEW 5u ///< 进度面板的异步输入上下文 / Async input context of the progress panel
+#define PN_JUI_PREVIEW_Y 288 ///< 局刷带上沿 / Top of the preview band
+#define PN_JUI_PREVIEW_HEIGHT 352 ///< 数值、轨道与位置说明的局刷高度 / Band height for value, track and location summary
+typedef enum {PN_JUI_POINTER_NONE,PN_JUI_POINTER_START,PN_JUI_POINTER_MOVE,PN_JUI_POINTER_END,PN_JUI_POINTER_CANCEL} pn_jui_pointer_t;
 typedef struct {
     pn_reader_app_t *reader; ///< TXT会话（与epub互斥）/ TXT session (exclusive with epub)
     pn_epub_app_t *epub; ///< EPUB会话 / EPUB session
@@ -26,6 +30,10 @@ typedef struct {
     unsigned large; ///< 大步长 / Large step
     unsigned sections; ///< EPUB章节数，用于预览说明 / EPUB section count for the preview line
     const char *notice; ///< 静态反馈 / Static feedback
+    pn_tap_t pointer; ///< 进度面板自己的接触状态 / Contact state owned by this panel
+    bool dragging,shown_endpoint,paint_buttons; ///< 临时预览、已显示端点与待刷新按键 / Temporary preview, shown endpoint and pending button repaint
+    unsigned preview,shown; ///< 接触中的草稿与最近已回执的数值 / Live draft and last acknowledged value
+    uint64_t preview_due; ///< 允许再次发出跟手扫描的时刻 / Earliest next live preview scan
 } pn_jump_ui_t;
 /// 打开面板并呈现；失败时不改变阅读位置。/ Open and present the panel; a failure leaves the reading position unchanged.
 pn_status_t pn_jump_ui_open(pn_jump_ui_t *ui,pn_reader_app_t *reader,pn_reader_present_fn present,void *ctx);
@@ -37,5 +45,11 @@ pn_status_t pn_jump_ui_event(pn_jump_ui_t *ui,int command,uint64_t now,pn_reader
 pn_status_t pn_jump_ui_present(pn_jump_ui_t *ui,pn_reader_present_fn present,void *ctx);
 /// 命中返回命令，空白-1。/ Hit test returning a command, or -1 for blank space.
 int pn_jump_ui_hit(const pn_jump_ui_t *ui,int x,int y);
+/// 与模型无关的固定面板命中，用于合并不会隐去离轨的移动。/ Fixed panel hit without model access, allowing motion merges that preserve track exits.
+int pn_jump_ui_target(int x,int y);
+/// 消费一个接触边沿；轨道结束只提交草稿，普通按钮返回独立命令。/ Consume a contact edge; track release only settles the draft, while buttons return a separate command.
+int pn_jump_ui_pointer(pn_jump_ui_t *ui,pn_jui_pointer_t phase,int x,int y,bool endpoint);
+/// 刷新最新待显示草稿。partial只借用预览区域，normal用于需要重画按钮或恢复的情况。/ Refresh the latest draft. Partial borrows the preview region; normal handles button changes and recovery.
+pn_status_t pn_jump_ui_preview_tick(pn_jump_ui_t *ui,uint64_t now,pn_reader_present_fn partial,pn_reader_present_fn normal,void *ctx);
 /// 离书/锁屏时清状态，不改阅读位置。/ Clear state when leaving the book or locking, without moving the reading position.
 void pn_jump_ui_close(pn_jump_ui_t *ui);

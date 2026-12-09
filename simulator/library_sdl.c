@@ -1518,6 +1518,15 @@ static pn_status_t feedback_raw_main(void *ctx,const pn_feedback_patch_t *p){
         if(file){fprintf(file,"P5\n684 1216\n255\n");uint8_t row[684];for(int y=0;y<1216;y++){for(int x=0;x<684;x++)row[x]=(uint8_t)(s->argb[(size_t)y*684+x]&255u);if(fwrite(row,1,sizeof row,file)!=sizeof row)break;}fclose(file);}}
     return PN_OK;
 }
+static pn_status_t jump_preview_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    (void)profile;library_t *s=ctx;
+    pn_feedback_patch_t patch={.box={0,PN_JUI_PREVIEW_Y,684,PN_JUI_PREVIEW_HEIGHT},
+        .frame={frame->pixels+(size_t)PN_JUI_PREVIEW_Y*frame->stride,684,PN_JUI_PREVIEW_HEIGHT,frame->stride},
+        .view=atomic_load(&s->async.input.view),.hit=PN_JUI_PERCENT};
+    pn_status_t status=pn_sdl_async_feedback(&s->async,&patch);
+    printf("jump_preview value=%u settled=%u status=%d\n",s->jumpui.dragging?s->jumpui.preview:s->jumpui.draft,s->jumpui.draft,status);
+    return status;
+}
 static pn_status_t feedback_idle_tick(library_t *s,uint64_t now,bool busy){
     if(!s->feedback_enabled || !s->feedback_known || s->feedback.active)return PN_EMPTY;
     pn_feedback_idle_plan_t plan;pn_status_t r=pn_feedback_idle_plan(&s->feedback_idle,now,busy,&plan);if(r!=PN_OK)return r;
@@ -1542,14 +1551,14 @@ static bool feedback_event(library_t *s,const SDL_Event *e){
     int x=motion?e->motion.x:e->button.x,y=motion?e->motion.y:e->button.y;
     int hit=management_hit(s,x,y);bool supported=s->settings.impl || s->font_manage.impl || s->wallpaper.impl || s->files_open || s->hub || s->toolbar || s->footnote_ui.active || s->lp_menu.active || s->actions_mode || s->stats_open || s->excerpts_ui.mode!=PN_EXUI_CLOSED || s->fonts.active || s->toc.active || s->styles.active || s->jumpui.active || s->bookmarks.mode!=PN_BUI_CLOSED || s->dict_ui.mode!=PN_DUI_CLOSED || s->search_open || s->index;
     if(!supported)return true;
-    if(e->type!=SDL_MOUSEBUTTONDOWN && !s->feedback_tap.down)return false;
+    if(e->type!=SDL_MOUSEBUTTONDOWN && !s->feedback_tap.down)return s->jumpui.active;
     int selected=-1;bool was_down=s->feedback_tap.down;
     (void)pn_tap_feed(&s->feedback_tap,1,hit,true,&selected);
-    if(s->feedback_tap.cancelled){feedback_restore(s);if(motion)return false;}
-    if(e->type==SDL_MOUSEBUTTONDOWN && !was_down && !s->feedback_tap.cancelled && !(s->footnote_ui.active && hit>=PN_FNUI_DISMISS) && !(s->lp_menu.active && hit==PN_LPM_DISMISS) && !((s->dict_ui.mode==PN_DUI_RESULT || s->dict_ui.mode==PN_DUI_PICKER) && hit>=PN_DUI_DISMISS && hit<=PN_DUI_BODY_NEXT)){pn_feedback_box_t box;int code;
+    if(s->feedback_tap.cancelled){feedback_restore(s);if(motion && !s->jumpui.active)return false;}
+    if(e->type==SDL_MOUSEBUTTONDOWN && !was_down && !s->feedback_tap.cancelled && !(s->jumpui.active && pn_tap_track(hit)) && !(s->footnote_ui.active && hit>=PN_FNUI_DISMISS) && !(s->lp_menu.active && hit==PN_LPM_DISMISS) && !((s->dict_ui.mode==PN_DUI_RESULT || s->dict_ui.mode==PN_DUI_PICKER) && hit>=PN_DUI_DISMISS && hit<=PN_DUI_BODY_NEXT)){pn_feedback_box_t box;int code;
         if(pn_feedback_region(management_hit,s,x,y,&box,&code)==PN_OK && pn_feedback_prepare(&s->feedback,s->pool,box,atomic_load(&s->async.input.view),code,feedback_read,s)==PN_OK){
             pn_status_t r=pn_feedback_present(&s->feedback,true,feedback_submit,s);if(r!=PN_OK)feedback_restore(s);}}
-    if(e->type==SDL_MOUSEBUTTONUP){(void)pn_tap_feed(&s->feedback_tap,0,-1,true,&selected);bool commit=pn_tap_feed(&s->feedback_tap,0,-1,true,&selected);s->feedback_release=true;if(!commit)return false;}
+    if(e->type==SDL_MOUSEBUTTONUP){(void)pn_tap_feed(&s->feedback_tap,0,-1,true,&selected);bool commit=pn_tap_feed(&s->feedback_tap,0,-1,true,&selected);s->feedback_release=true;if(!commit && !s->jumpui.active)return false;}
     return true;
 }
 static int management_focus_hit(void *ctx,int x,int y){library_t *s=ctx;int c=management_hit(s,x,y);return (s->jumpui.active && c>=PN_JUI_PERCENT) || (s->footnote_ui.active && c>=PN_FNUI_DISMISS) || (s->lp_menu.active && c==PN_LPM_DISMISS) || ((s->dict_ui.mode==PN_DUI_RESULT || s->dict_ui.mode==PN_DUI_PICKER) && c>=PN_DUI_DISMISS && c<=PN_DUI_BODY_NEXT)?-1:c;}
@@ -1834,7 +1843,7 @@ static int library_worker(void *ctx){
         bool cache_work=background_samples || pn_sudoku_pending(&s->sudoku) || s->reader_turn_pending || pn_wallpaper_ui_pending(&s->wallpaper) || (s->foreground_open.impl || s->index_gate) || (view==15 && (prefetch_work || pn_epub_app_cache_pending(&s->epub))) || pn_cover_work_pending(&s->cover_work) || (!s->entertainment && (view%32u==16u || view%32u==17u) && pn_shelf_covers_pending(s->covers,s->page)) || paint_work || deferred_work;
         bool on_root=root_navigation_hit(s,80,1150)>=0;
         bool eager_nav=!pn_root_swipe_delays_nav(&s->gestures);
-        SDL_Event event;bool got=pn_sdl_async_wait(&s->async,&event,moving.active || moving.coasting || cache_work?1u:(view==15 && s->pointer_down)?20u:100u,view,on_root && eager_nav);uint64_t now=SDL_GetTicks64();prefetch_work=false;background_samples=false;
+        SDL_Event event;bool got=pn_sdl_async_wait(&s->async,&event,moving.active || moving.coasting || cache_work?1u:((view==15 && s->pointer_down) || view==PN_JUI_VIEW)?20u:100u,view,on_root && eager_nav);uint64_t now=SDL_GetTicks64();prefetch_work=false;background_samples=false;
         if(s->entertainment==PN_SHELF_WORKBENCH_VIEW && !s->locked){
             int action=-1;
             if(got && event.type==SDL_QUIT){running=false;continue;}
@@ -2013,7 +2022,12 @@ static int library_worker(void *ctx){
             if(!s->sudoku.presented && now-s->ui_retry>=100)(void)sudoku_draw(s);
             if(!got)continue;
         }
-        if(!got){bool body=reading(s) && !s->toolbar && !s->footnote_ui.active && !s->styles.active && !s->fonts.active && !s->toc.active && !s->jumpui.active && s->bookmarks.mode==PN_BUI_CLOSED && s->dict_ui.mode==PN_DUI_CLOSED;
+        if(!got){
+            if(s->jumpui.active && !s->locked){
+                if(!s->jumpui.presented && now-s->ui_retry>=1000){s->ui_retry=now;(void)pn_jump_ui_present(&s->jumpui,present,s);}
+                else (void)pn_jump_ui_preview_tick(&s->jumpui,now,jump_preview_present,present,s);
+            }
+            bool body=reading(s) && !s->toolbar && !s->footnote_ui.active && !s->styles.active && !s->fonts.active && !s->toc.active && !s->jumpui.active && s->bookmarks.mode==PN_BUI_CLOSED && s->dict_ui.mode==PN_DUI_CLOSED;
             if(!s->locked && body && s->pointer_down && input.down && !input.cancelled && !input.blocked){
                 pn_reader_action_t long_action=PN_APP_OPEN;
                 if(pn_reader_input_feed_timed(&input,1,input.last_x,input.last_y,true,now,&long_action) && (long_action==PN_APP_LOOKUP || long_action==PN_APP_HIGHLIGHT || long_action==PN_APP_LONG_PRESS_MENU)){
@@ -2401,15 +2415,17 @@ static int library_worker(void *ctx){
                 command=key==SDLK_ESCAPE?PN_JUI_CANCEL:key==SDLK_RETURN?PN_JUI_CONFIRM:key==SDLK_LEFT?PN_JUI_STEP+1:key==SDLK_RIGHT?PN_JUI_STEP+2:key==SDLK_PAGEUP?PN_JUI_STEP:key==SDLK_PAGEDOWN?PN_JUI_STEP+3:-1;}
             else if(event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP || event.type==SDL_MOUSEMOTION){
                 bool motion=event.type==SDL_MOUSEMOTION,up=event.type==SDL_MOUSEBUTTONUP;
-                if((motion && tap.down) || (!motion && event.button.button==SDL_BUTTON_LEFT)){
-                    if(!up || tap.down){
-                        int hit=pn_jump_ui_hit(&s->jumpui,motion?event.motion.x:event.button.x,motion?event.motion.y:event.button.y);
-                        (void)pn_tap_feed(&tap,1,hit,true,&command);
-                    }
-                    if(up){(void)pn_tap_feed(&tap,0,-1,true,&command);(void)pn_tap_feed(&tap,0,-1,true,&command);}
-                }
-            }else if(event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)tap=(pn_tap_t){0};
-            if(command>=0){status=pn_jump_ui_event(&s->jumpui,command,now,present,s);printf("jump_ui command=%d status=%d active=%d draft=%u\n",command,(int)status,(int)s->jumpui.active,s->jumpui.draft);cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);}
+                if(motion || event.button.button==SDL_BUTTON_LEFT)
+                    command=pn_jump_ui_pointer(&s->jumpui,motion?PN_JUI_POINTER_MOVE:up?PN_JUI_POINTER_END:PN_JUI_POINTER_START,
+                                               motion?event.motion.x:event.button.x,motion?event.motion.y:event.button.y,up);
+            }else if(event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)
+                (void)pn_jump_ui_pointer(&s->jumpui,PN_JUI_POINTER_CANCEL,0,0,false);
+            if(command>=0){
+                if(command==PN_JUI_CONFIRM || command==PN_JUI_CANCEL)pn_async_set_view(&s->async.input,17,false);
+                status=pn_tap_track(command)?PN_OK:pn_jump_ui_event(&s->jumpui,command,now,present,s);
+                printf("jump_ui command=%d status=%d active=%d draft=%u\n",command,(int)status,(int)s->jumpui.active,s->jumpui.draft);
+                cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);
+            }
             continue;
         }
         if(s->styles.active){

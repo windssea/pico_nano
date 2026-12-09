@@ -9,6 +9,7 @@
 #include "pn_chapter_pages.h"
 #include "pn_chapter_art.h"
 #include "pn_profile.h"
+#include "pn_crc32.h"
 #include "pn_resume.h"
 #include "pn_bootstrap.h"
 #include "pn_source_blocks.h"
@@ -2138,10 +2139,12 @@ pn_status_t pn_epub_app_body_layer(pn_epub_app_t *app,const pn_reader_body_layer
     if(!app || !app->impl || (layer && !layer->paint))return PN_INVALID;
     resume_abort_retry(app->impl);((app_t *)app->impl)->body_layer=layer?*layer:(pn_reader_body_layer_t){0};return PN_OK;
 }
-pn_status_t pn_epub_app_overlay(pn_epub_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile){
+static pn_status_t overlay_draw(pn_epub_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile,bool patch){
     if(!app || !app->impl || !paint || !present)return PN_INVALID;
     if(profile!=PN_REFRESH_GC16 && profile!=PN_REFRESH_GL16)return PN_UNSUPPORTED;
-    app_t *a=app->impl;resume_abort_retry(a);a->last_confirmed=false;a->force_full=true;if(a->lost)return PN_STALE_MEDIA;
+    app_t *a=app->impl;
+    if(!patch){resume_abort_retry(a);a->last_confirmed=false;a->force_full=true;}
+    if(a->lost)return PN_STALE_MEDIA;
     pn_status_t status=pn_media_validate(a->media,&a->book_lease);if(status!=PN_OK)return status;
     if(!a->ui.impl){pn_text_source_t source=pn_font_builtin_source();status=pn_font_open(&a->ui,a->pool,&source,36);}else status=pn_font_size(&a->ui,36);
     pn_font_t *metadata=NULL;if(status==PN_OK && font_size(a,36)==PN_OK)metadata=body(a);
@@ -2155,6 +2158,12 @@ pn_status_t pn_epub_app_overlay(pn_epub_app_t *app,pn_reader_overlay_fn paint,vo
     pn_display_job_t job;status=pn_display_start(&a->display,&job);if(status!=PN_OK)return status;
     pn_status_t shown=present(ctx,job.frame,job.profile),done=pn_display_complete(&a->display,&job,shown==PN_OK);
     return shown!=PN_OK?shown:done;
+}
+pn_status_t pn_epub_app_overlay(pn_epub_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile){
+    return overlay_draw(app,paint,paint_ctx,present,ctx,profile,false);
+}
+pn_status_t pn_epub_app_overlay_patch(pn_epub_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx){
+    return overlay_draw(app,paint,paint_ctx,present,ctx,PN_REFRESH_GL16,true);
 }
 
 static pn_status_t marks_open(pn_epub_app_t *app,pn_epub_bookmarks_t *marks){
@@ -2217,9 +2226,34 @@ pn_status_t pn_epub_app_percent_section(pn_epub_app_t *app,unsigned basis,size_t
     if(!app || !app->impl || !section || basis>10000)return PN_INVALID;
     return basis_section(app->impl,basis,section)?PN_OK:PN_EMPTY;
 }
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+void pn_epub_app_jump_audit(const pn_epub_app_t *app,const char *stage){
+    const app_t *a=app?app->impl:NULL;
+    if(!a || !a->has_visible || !a->persistent)return;
+    // 只读审计双槽和可见锚，不输出路径或正文。/ Inspect both slots and the visible anchor without printing paths or text.
+    uint8_t bytes[1152];uint32_t crc[2]={0};size_t length[2]={0};pn_status_t status[2];
+    for(unsigned slot=0;slot<2;slot++){
+        status[slot]=a->progress_io.read(a->progress_io.ctx,slot,bytes,sizeof bytes,&length[slot]);
+        if(status[slot]==PN_OK){
+            // PNBL的尾部CRC使整条有效记录得到固定余数；只对校验前的字节取摘要。
+            // The PNBL trailer makes the CRC of any valid complete record constant; digest the bytes before it.
+            size_t digest_bytes=length[slot]>=24 && !memcmp(bytes,"PNBL",4)?length[slot]-4:length[slot];
+            crc[slot]=pn_crc32_update(0,bytes,digest_bytes);
+        }
+    }
+    const pn_epub_location_t *loc=&a->visible.location;
+    printf("Jump audit %s source_bytes=%llu book_crc=%08x path_crc=%08x element=%llu run=%u offset=%llu chapter_start=%d slots=%d/%zu/%08x,%d/%zu/%08x\n",
+           stage,(unsigned long long)a->book_file.size,(unsigned)pn_crc32_update(0,a->book.sha256,sizeof a->book.sha256),
+           (unsigned)pn_crc32_update(0,(const uint8_t *)loc->path,strlen(loc->path)),
+           (unsigned long long)loc->position.element,(unsigned)loc->position.run,(unsigned long long)loc->position.offset,
+           loc->chapter_start,status[0],length[0],(unsigned)crc[0],status[1],length[1],(unsigned)crc[1]);
+}
+#endif
 pn_status_t pn_epub_app_jump_percent(pn_epub_app_t *app,unsigned basis,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(app && app->impl)((app_t *)app->impl)->last_confirmed=false;
-    size_t index=0;pn_status_t status=pn_epub_app_percent_section(app,basis,&index);if(status!=PN_OK)return status;
+    pn_profile_span_t lookup;pn_profile_begin(&lookup,NULL,"epub.jump.section-lookup");
+    size_t index=0;pn_status_t status=pn_epub_app_percent_section(app,basis,&index);
+    pn_profile_end(&lookup,status);if(status!=PN_OK)return status;
     app_t *a=app->impl;
     if(a->info.spine_count!=1 || !basis)return pn_epub_app_section_jump(app,index,now,present,ctx);
     pn_epub_progress_t before=a->visible;

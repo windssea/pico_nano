@@ -11,6 +11,7 @@
 #include "device_touch_wake.h"
 #include <string.h>
 #include <stdlib.h>
+#include <inttypes.h>
 _Static_assert(sizeof(pn_device_input_event_t)<=PN_ASYNC_PAYLOAD,"Device input payload must stay bounded");
 pn_status_t pn_device_touch_normalize(cst836u_touch_t *touch,bool *ending){
     if(!touch || !ending)return PN_INVALID;
@@ -74,8 +75,58 @@ static void send(pn_device_async_t *p,const pn_device_input_event_t *input,bool 
     bool first=input->kind==PN_DASYNC_ACTION && (input->action==PN_APP_NEXT || input->action==PN_APP_PREVIOUS) && atomic_load(&p->first_reader);
     (void)(first?pn_async_first_navigation(&p->input,&e):root?pn_async_send_root(&p->input,&e):pn_async_send(&p->input,&e));
     if(p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);}
+typedef struct {
+    uint32_t view; ///< 按下时的面板身份 / Panel identity at press
+    int hit; ///< 按下时的控件或轨道命中 / Control or track hit at press
+    int x,y; ///< 最近有效物理坐标 / Latest valid physical coordinates
+    bool held,blocked; ///< 物理接触与不可恢复的取消 / Physical contact and latched cancellation
+    unsigned moves; ///< 本次投递的移动数 / Motions submitted for this contact
+} jump_capture_t;
+static bool jump_sample(pn_device_async_t *p,jump_capture_t *capture,uint32_t view,pn_device_input_event_t input,bool post){
+    bool panel=(view&0xffffu)==PN_JUI_VIEW;
+    bool owned=capture->view!=0;
+    bool was_held=capture->held;
+    if(input.valid)capture->held=input.count!=0;
+    if(!owned && !panel)return false;
+    int hit=pn_jump_ui_target(input.x,input.y);
+    if(!owned && panel && !was_held && input.valid && input.count){
+        capture->view=view;capture->hit=hit;capture->moves=0;
+        capture->x=input.x;capture->y=input.y;
+        capture->blocked=input.count!=1 || input.y>=PN_KEY_AREA_TOP;
+        if(!capture->blocked)input.pointer=PN_JUI_POINTER_START;
+    }else if(owned && input.valid && !input.count){
+        if(!capture->blocked){
+            input.pointer=PN_JUI_POINTER_END;
+            if(!input.ending){input.x=capture->x;input.y=capture->y;}
+        }
+    }else if(owned && !capture->blocked){
+        if(!input.valid || input.count!=1 ||
+           (capture->hit!=hit && !(pn_tap_track(capture->hit) && pn_tap_track(hit)))){
+            capture->blocked=true;input.pointer=PN_JUI_POINTER_CANCEL;
+        }else{
+            capture->x=input.x;capture->y=input.y;
+            if(post){input.pointer=PN_JUI_POINTER_MOVE;capture->moves++;}
+        }
+    }
+    if(input.pointer){
+        pn_async_event_t event={.bytes=sizeof input,.view=capture->view,
+            .motion=input.pointer==PN_JUI_POINTER_MOVE?1:0};
+        memcpy(event.payload,&input,sizeof input);
+        atomic_fetch_add(&p->events_sent,1);
+        pn_status_t status=pn_async_send_pointer(&p->input,&event);
+#if PN_DEVICE_TEST_CONSOLE
+        if(input.pointer!=PN_JUI_POINTER_MOVE)
+            ESP_LOGI("pn-jump","sample=%d t=%llu view=%" PRIu32 " count=%u xy=%d,%d up=%d valid=%d moves=%u enqueue=%d",
+                     input.pointer,(unsigned long long)input.at,capture->view,input.count,input.x,input.y,input.ending,input.valid,capture->moves,status);
+#endif
+        if(status==PN_OK && p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);
+    }
+    if(input.valid && !input.count){capture->view=0;capture->blocked=false;}
+    return true;
+}
 static void input_task(void *ctx){
     pn_device_async_t *p=ctx;pn_key_t keys={0};pn_reader_input_t reader={0};unsigned empty=0,old_pause=0,last_count=0;uint64_t last_power=0,last_hold=0;uint32_t old_view=0;int last_x=-1,last_y=-1;bool key_opening=false,key_first=false;
+    jump_capture_t jump={0};
 #if defined(SC7A20H_AXIS_XYZ)
     pn_shake_turn_t shake={0};uint64_t last_accel=0;bool sensor_awake=false;
 #endif
@@ -122,7 +173,7 @@ static void input_task(void *ctx){
             unsigned rails=atomic_load(&p->bar_rails);
             reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.vertical_layout=(rails&1u)!=0,.left_bar=(uint16_t)((rails>>1)&0x3ffu),.right_bar=(uint16_t)((rails>>11)&0x3ffu),.use_gestures=true,.gestures=gcopy};
             pn_reader_action_t action=PN_APP_OPEN;
-            if(body){
+            if(body && !jump.view){
                 if(pn_reader_input_feed_timed(&reader,touch.count,touch.x,touch.y,valid,now,&action)){
                     pn_device_input_event_t e={.kind=PN_DASYNC_ACTION,.at=now,.x=reader.start_x,.y=reader.start_y,.tap=reader.last_tap,.action=action};
                     bool urgent=(action!=PN_APP_NEXT && action!=PN_APP_PREVIOUS && action!=PN_APP_TAP);
@@ -137,7 +188,10 @@ static void input_task(void *ctx){
             bool post=!valid || (touch.count && (touch.count!=last_count || empty || last_x<0 || abs(touch.x-last_x)>=8 || abs(touch.y-last_y)>=8 || now-last_hold>=100)) || (!touch.count && empty<2);
             if(post){last_count=touch.count;last_x=touch.count?touch.x:-1;last_y=touch.count?touch.y:-1;}
             if(touch.count){if(post)last_hold=now;empty=0;}else empty++;
-            if(post && (touch.y<PN_KEY_AREA_TOP || !touch.count)){pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=touch.x,.y=touch.y,.valid=valid,.ending=ending};send(p,&e,false,false);}
+            pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=touch.x,.y=touch.y,.valid=valid,.ending=ending};
+            if((view&0xffffu)==PN_JUI_VIEW && touch.count==1 &&
+               ((touch.points[0].event==1 && touch.points[1].active) || (touch.points[1].event==1 && touch.points[0].active)))e.count=2;
+            if(!jump_sample(p,&jump,view,e,post) && post && (touch.y<PN_KEY_AREA_TOP || !touch.count))send(p,&e,false,false);
         }
 #if defined(SC7A20H_AXIS_XYZ)
         // 体感翻页（实验性，默认关闭）：仅在阅读正文且用户显式开启时唤醒 SC7A20H 并以 50 Hz 采样，其余任何时刻保持掉电（~0.5 uA）。
@@ -211,7 +265,12 @@ static pn_status_t submit(pn_device_async_t *p,const pn_frame_t *frame,pn_refres
 pn_status_t pn_device_async_present(pn_device_async_t *p,const pn_frame_t *frame,pn_refresh_t profile){return submit(p,frame,profile,NULL,NULL,NULL);}
 pn_status_t pn_device_async_feedback(pn_device_async_t *p,const pn_feedback_patch_t *patch){if(!patch || (patch->settle?(patch->pressed || patch->frame.pixels!=NULL):!patch->frame.pixels))return PN_INVALID;return submit(p,NULL,PN_REFRESH_GL16,patch,NULL,NULL);}
 pn_status_t pn_device_async_native(pn_device_async_t *p,pn_status_t (*native)(void *),void *ctx){if(!native)return PN_INVALID;return submit(p,NULL,PN_REFRESH_GL16,NULL,native,ctx);}
-void pn_device_async_root_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags,bool root){atomic_store(&p->flags,flags);atomic_store(&p->body,body);pn_async_set_view(&p->input,(view&0xffffu)|(p->revision<<16),root);}
+void pn_device_async_root_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags,bool root){
+    atomic_store(&p->flags,flags);atomic_store(&p->body,body);
+    uint32_t previous=(uint32_t)atomic_load(&p->input.view);
+    uint32_t next=view==PN_JUI_VIEW && (previous&0xffffu)==PN_JUI_VIEW?previous:(view&0xffffu)|(p->revision<<16);
+    pn_async_set_view(&p->input,next,root);
+}
 void pn_device_async_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags){pn_device_async_root_view(p,view,body,flags,false);}
 void pn_device_async_reader_mode(pn_device_async_t *p,bool vertical_turn,bool full_screen){if(!p)return;atomic_store(&p->vertical_turn,vertical_turn);atomic_store(&p->full_screen,full_screen);}
 void pn_device_async_bar_rails(pn_device_async_t *p,bool vertical_layout,uint16_t left_bar,uint16_t right_bar){
@@ -242,7 +301,10 @@ void pn_device_async_first_complete(pn_device_async_t *p,bool success){
 }
 pn_status_t pn_device_async_take(pn_device_async_t *p,pn_device_input_event_t *event){pn_async_event_t e;pn_status_t status=pn_async_take(&p->input,&e);if(status==PN_OK){memcpy(event,e.payload,sizeof *event);
     bool root=event->kind==PN_DASYNC_TOUCH && event->valid && event->count==1 && pn_w_navigation_hit(event->x,event->y)>=0 && pn_async_root_current(&p->input,&e);
-    if((!e.navigation || !e.urgent) && e.view!=atomic_load(&p->input.view) && !root)return PN_CANCELLED;}return status;}
+    if((!e.navigation || !e.urgent) && e.view!=atomic_load(&p->input.view) && !root)return PN_CANCELLED;
+    }else if(status==PN_CANCELLED && e.pointer){*event=(pn_device_input_event_t){.kind=PN_DASYNC_TOUCH,.pointer=PN_JUI_POINTER_CANCEL};}
+    return status;
+}
 bool pn_device_async_pause(pn_device_async_t *p,bool paused){
     if(paused)pn_async_set_root(&p->input,false);
     unsigned request=((atomic_load(&p->pause_request)+2u)&~1u)|(paused?1u:0u);atomic_store(&p->paused,paused);atomic_store(&p->pause_request,request);

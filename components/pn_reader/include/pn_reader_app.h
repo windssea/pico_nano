@@ -160,6 +160,8 @@ pn_status_t pn_reader_app_body_layer(pn_reader_app_t *app,const pn_reader_body_l
 /// paint borrows resident UI font, nullable 36px body fallback and frame; paint only, without location commits.
 /// 仅GC16/GL16；之后正文强刷。/ GC16/GL16 only; force full reader refresh afterwards.
 pn_status_t pn_reader_app_overlay(pn_reader_app_t *app,pn_reader_overlay_fn paint,void *paint_ctx,pn_reader_present_fn present,void *ctx,pn_refresh_t profile);
+/// 借用同一绘制帧补画局部UI，保留续读准备。/ Borrow the same drawing frame for local UI without changing resume preparation.
+pn_status_t pn_reader_app_overlay_patch(pn_reader_app_t *,pn_reader_overlay_fn,void *,pn_reader_present_fn,void *);
 /// 上一次导航是否确认（保存错误可能在确认之后），用于界面切换。
 /// Whether the last navigation was confirmed (saving may fail afterwards), for UI transitions.
 bool pn_reader_app_last_confirmed(const pn_reader_app_t *app);

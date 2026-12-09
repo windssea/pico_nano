@@ -970,6 +970,34 @@ static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profil
     if(profile==PN_REFRESH_EXIT_GC16 && reader_exit_requested_us){uint64_t end=pn_profile_time();pn_profile_observe(&pool,"reader.exit.request",status,end>=reader_exit_requested_us?end-reader_exit_requested_us:0,NULL);reader_exit_requested_us=0;}
     return status;
 }
+static pn_status_t jump_preview_scan(void *ctx){
+    const pn_frame_t *frame=ctx;
+    if(!panel_known || atomic_load(&deep_clean_pending))return PN_IO;
+    pn_feedback_box_t box={0,PN_JUI_PREVIEW_Y,684,PN_JUI_PREVIEW_HEIGHT};
+    pn_frame_t band={frame->pixels+(size_t)box.y*frame->stride,box.width,box.height,frame->stride};
+    pn_status_t status=pn_device_frame_patch(&band,box,hardware.framebuffer,684u*1216u/2u);
+    if(status!=PN_OK)return status;
+    settle_recoverable=false;
+    read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);epd_poweron();
+    enum EpdDrawError result=epd_hl_update_area(&hardware.hl,MODE_GL16,25,(EpdRect){box.x,box.y,box.width,box.height});
+    if(result&EPD_DRAW_EMPTY_LINE_QUEUE){read_pico_epd_set_pclk(PCLK_SAFE_MHZ);atomic_store(&overlap_disabled,true);}
+    panel_known=result==EPD_DRAW_SUCCESS;
+    rails_deadline_ms=now_ms()+RAILS_IDLE_MS;pn_device_power_busy(PN_POWER_RAILS,true);
+    if(panel_known)pn_device_refresh_settle(&maintenance,(pn_device_box_t){box.x,box.y,box.width,box.height});
+    else rails_release();
+    return panel_known?PN_OK:PN_IO;
+}
+static pn_status_t jump_preview_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    (void)ctx;(void)profile;
+    if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride<342)return PN_INVALID;
+    pn_status_t status=pn_device_async_native(&async_port,jump_preview_scan,(void *)frame);
+#if PN_DEVICE_TEST_CONSOLE
+    ESP_LOGI("pn-jump","draft t=%llu value=%u settled=%u area=0,%d,684,%d receipt=%d",
+             (unsigned long long)now_ms(),jump_ui.dragging?jump_ui.preview:jump_ui.draft,jump_ui.draft,
+             PN_JUI_PREVIEW_Y,PN_JUI_PREVIEW_HEIGHT,status);
+#endif
+    return status;
+}
 #if defined(CONFIG_PN_UI_FOLLOW) && CONFIG_PN_UI_FOLLOW
 typedef struct {pn_list_stage_t stage;const pn_frame_t *frame;pn_follow_box_t area;const EpdWaveform *wave;const pn_follow_job_t *job;uint8_t *difference;bool *lines;uint8_t *columns;bool started,full;} list_scan_t; ///< 回执前只读借用，显示owner不分配或修改模型 / Read-only borrow until receipt; display owner never allocates or mutates models
 /// 全帧源仅覆盖指定逻辑区域，保持框外及奇偶半字节。/ Patch only the requested region from a full frame, preserving exterior and odd-boundary nibbles.
@@ -4708,7 +4736,11 @@ static void apply_selection_inner(int selection){
     else if(shelf_mode && selection==PN_SHELF_SEARCH){if(*search_query && !recent_mode){search_query[0]=0;show_shelf("",false);}else{pn_search_ui_open(&search_ui,NULL);show_search();}}
     else if(shelf_mode && selection==PN_SHELF_INDEX && !recent_mode && !*search_query)show_index();
     else if(shelf_mode && selection==PN_SHELF_MENU){atomic_store(&mgmt_root_switch,true);begin_settings();}
-    else if(jump_ui.active){pn_status_t status=pn_jump_ui_event(&jump_ui,selection,now_ms(),present,NULL);if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Jump UI: %d",(int)status);}
+    else if(jump_ui.active){
+        if(selection==PN_JUI_CONFIRM || selection==PN_JUI_CANCEL)pn_device_async_view(&async_port,17,false,input_flags);
+        pn_status_t status=pn_jump_ui_event(&jump_ui,selection,now_ms(),present,NULL);
+        if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY)ESP_LOGW(TAG,"Jump UI: %d",(int)status);
+    }
     else if(fonts.active){(void)pn_font_ui_event(&fonts,selection,now_ms(),present,NULL);if(!fonts.active){bool returned=fonts.return_presented;pn_font_ui_close(&fonts);if(styles.active){if(returned){styles.presented=true;styles.preview=false;}else (void)pn_style_ui_present(&styles,present,NULL);}}}
     else if(toc.active){(void)pn_toc_ui_event(&toc,selection,now_ms(),present,NULL);}
     else if(selection==14 && reader_active() && !shelf_mode && !status_page && bookmarks.mode==PN_BUI_CLOSED && !styles.active && !toc.active && !fonts.active){pn_status_t status=epub.impl?pn_jump_ui_open_epub(&jump_ui,&epub,present,NULL):pn_jump_ui_open(&jump_ui,&reader,present,NULL);if(status!=PN_OK)ESP_LOGW(TAG,"Jump UI open: %d",(int)status);}
@@ -4894,7 +4926,7 @@ static void device_task(void *arg){
         if(scope_active)pn_async_end(&scope);
         bool body=!scoundrel.active && !tsumego.active && !klotski.active && !xiangqi.active && !nonogram.active && !minesweeper.active && !sokoban.active && !sudoku.active && reader_active() && !locked && !focus_page() && !status_page && !reading_menu && !shelf_mode && !toolbar_open && !footnote_ui.active && !lp_menu.active;
         reading_stats_poll(body && !opening && !reader_turn_pending);
-        uint32_t view=locked?1:entertainment==PN_SHELF_WORKBENCH_VIEW?31:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?5:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
+        uint32_t view=locked?1:entertainment==PN_SHELF_WORKBENCH_VIEW?31:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
         if(!opening && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
         bool vlayout=false;uint16_t lbar=0,rbar=0;reader_bar_rails(&vlayout,&lbar,&rbar);
         pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());
@@ -4928,6 +4960,10 @@ static void device_task(void *arg){
             }
         }
         if(available==PN_CANCELLED){pn_reader_input_cancel(&input);pn_key_cancel(&keys);int ignored;(void)pn_tap_feed(&tap,1,-1,false,&ignored);
+            if(jump_ui.active && queued.pointer==PN_JUI_POINTER_CANCEL)(void)pn_jump_ui_pointer(&jump_ui,queued.pointer,0,0,false);
+            if(queued.kind==PN_DASYNC_TOUCH && queued.valid && !queued.count){
+                (void)pn_tap_feed(&tap,0,-1,true,&ignored);(void)pn_tap_feed(&tap,0,-1,true,&ignored);
+            }
             // 旧页有效松手只解除输入所有权，不把旧坐标交给新页面。/ Valid releases from an old view only end input ownership; never route old coordinates into the new page.
             root_swipe=(pn_root_swipe_t){.blocked=queued.kind==PN_DASYNC_TOUCH && (!queued.valid || queued.count!=0)};
             root_navigation_cancel(&navigation_press,&queued);hold_hit=-1;touch_held=false;
@@ -5061,6 +5097,7 @@ static void device_task(void *arg){
         if(toc.active && !toc.presented && !locked && now-last_ui_retry>=1000){last_ui_retry=now;(void)pn_toc_ui_present(&toc,present,NULL);}
         if(styles.active && !styles.presented && !locked && now-last_ui_retry>=1000){last_ui_retry=now;(void)pn_style_ui_present(&styles,present,NULL);}
         if(jump_ui.active && !jump_ui.presented && !locked && now-last_ui_retry>=1000){last_ui_retry=now;(void)pn_jump_ui_present(&jump_ui,present,NULL);}
+        if(jump_ui.active && !locked && available==PN_EMPTY)(void)pn_jump_ui_preview_tick(&jump_ui,now,jump_preview_present,present,NULL);
         if(styles.request_fonts && !locked){styles.request_fonts=false;(void)pn_font_ui_open(&fonts,&pool,epub.impl?NULL:&reader,epub.impl?&epub:NULL,PN_SD_MOUNT "/" PN_SD_FONTS,present,NULL);pn_font_ui_return_to(&fonts,pn_style_ui_render,&styles);}
         if(fonts.active && !fonts.presented && !locked && now-last_ui_retry>=1000){last_ui_retry=now;(void)pn_font_ui_present(&fonts,present,NULL);}
         if(!lock_peripherals_pending && hardware.touch_ready && (!async_port.input_active || (available==PN_OK && queued.kind==PN_DASYNC_TOUCH))){cst836u_touch_t touch={0};esp_err_t read;bool ending=false;uint64_t touch_at=now_ms();if(async_port.input_active){touch.count=queued.count;touch.x=queued.x;touch.y=queued.y;read=queued.valid?ESP_OK:ESP_FAIL;ending=queued.ending;touch_at=queued.at;}else{read=cst836u_read(hardware.touch,&touch);if(read==ESP_OK && pn_device_touch_normalize(&touch,&ending)!=PN_OK)read=ESP_FAIL;}pn_reader_action_t action;touch_held=read==ESP_OK && touch.count>0;if(touch_held)last_input=now_ms();
@@ -5134,9 +5171,39 @@ static void device_task(void *arg){
             }
             if(!list_consumed){
             int hit=active_hit(touch.x,touch.y),selection=-1;
+            if(jump_ui.active && !locked){
+                pn_jui_pointer_t phase=queued.pointer;
+                if(!async_port.input_active){
+                    // 同步退路也要等这次接触完全结束再允许新按下。/ In the synchronous fallback, wait for this contact to end before allowing another press.
+                    if(read!=ESP_OK || touch.count>1){phase=PN_JUI_POINTER_CANCEL;tap.blocked=true;}
+                    else if(!touch.count){phase=PN_JUI_POINTER_END;tap.blocked=false;}
+                    else if(!tap.blocked)phase=jump_ui.pointer.down?PN_JUI_POINTER_MOVE:PN_JUI_POINTER_START;
+                }
+                if(phase!=PN_JUI_POINTER_NONE){
+                    selection=pn_jump_ui_pointer(&jump_ui,phase,touch.x,touch.y,ending || (async_port.input_active && phase==PN_JUI_POINTER_END));
+                    if(phase==PN_JUI_POINTER_START){hold_hit=hit;hold_start=touch_at;hold_last=0;hold_fired=false;}
+                    if(phase==PN_JUI_POINTER_MOVE && hold_hit==hit && !jump_ui.pointer.cancelled &&
+                       hit>=PN_JUI_STEP && hit<PN_JUI_STEP+4 && touch_at-hold_start>=600 && touch_at-hold_last>=180){
+                        hold_last=touch_at;hold_fired=true;apply_selection(hit);
+                        // 步进重绘继续占用原触点，直到实际松手。/ A step repaint keeps the original contact until release.
+                        jump_ui.pointer=(pn_tap_t){.down=true,.held=hit};
+                    }
+                    if(phase==PN_JUI_POINTER_CANCEL || phase==PN_JUI_POINTER_END){touch_held=false;hold_hit=-1;}
+#if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
+                    if(phase==PN_JUI_POINTER_START && hit>=0 && !pn_tap_track(hit))feedback_begin(touch.x,touch.y);
+                    if(phase==PN_JUI_POINTER_CANCEL || phase==PN_JUI_POINTER_END)feedback_restore();
+#endif
+#if PN_DEVICE_TEST_CONSOLE
+                    if(phase!=PN_JUI_POINTER_MOVE)ESP_LOGI("pn-jump","consume=%d sample=%llu t=%llu select=%d draft=%u original=%u",
+                        phase,(unsigned long long)touch_at,(unsigned long long)now_ms(),selection,jump_ui.draft,jump_ui.current);
+#endif
+                    if(selection>=0 && !pn_tap_track(selection) && !hold_fired){focus_nav.index=-1;apply_selection(selection);}
+                }
+                if(!async_port.input_active){int key=-1;pn_key_event_t event=pn_key_feed(&keys,touch.count,touch.x,touch.y,read==ESP_OK,now_ms(),&key);if(event!=PN_KEY_NONE)handle_key(key,event);}
+            }else{
             // 步进键长按：按住满600 ms后每180 ms再走一档；松手时不再多走一档（docs/ARCHITECTURE.md“三键与步进输入”）。
             // Stepper hold: after 600 ms held, step again every 180 ms; releasing does not add another step (docs/ARCHITECTURE.md, key and stepper input).
-            {bool repeatable=(styles.active && ((hit>=PN_SUI_FIELD && hit<PN_SUI_FIELD+PN_SUI_FIELDS*2) || (hit>=PN_SUI_MARGIN_ADJ && hit<PN_SUI_MARGIN_ADJ+16) || (hit>=PN_SUI_GUIDE_ADJ && hit<PN_SUI_GUIDE_ADJ+12))) || (jump_ui.active && hit>=PN_JUI_STEP && hit<PN_JUI_STEP+4);
+            {bool repeatable=styles.active && ((hit>=PN_SUI_FIELD && hit<PN_SUI_FIELD+PN_SUI_FIELDS*2) || (hit>=PN_SUI_MARGIN_ADJ && hit<PN_SUI_MARGIN_ADJ+16) || (hit>=PN_SUI_GUIDE_ADJ && hit<PN_SUI_GUIDE_ADJ+12));
              uint64_t tick=touch_at;
              if(touch_held && repeatable && hit==hold_hit){if(tick-hold_start>=600 && tick-hold_last>=180 && !locked){hold_last=tick;hold_fired=true;apply_selection(hit);}}
              else{hold_hit=touch_held && repeatable?hit:-1;hold_start=tick;hold_last=0;if(touch_held)hold_fired=false;}}
@@ -5160,7 +5227,7 @@ static void device_task(void *arg){
                 bool fired=pn_reader_input_feed_timed(&input,touch.count,touch.x,touch.y,read==ESP_OK,now_ms(),&action);
                 if(fired){
                     execute_reader_action(action,input.start_x,input.start_y,input.last_tap,now_ms(),&tap,&input);
-                }else if(input.last_tap && epub.impl)(void)footnote_open_at(input.start_x,input.start_y);}}}
+                }else if(input.last_tap && epub.impl)(void)footnote_open_at(input.start_x,input.start_y);}}}}
         bool background=false;
         if(!locked && scoundrel.active && available==PN_EMPTY && !touch_held && !tap.down){
             pn_status_t st=pn_scoundrel_tick(&scoundrel,now_ms());
