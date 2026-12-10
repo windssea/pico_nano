@@ -33,8 +33,9 @@ pn_status_t pn_reader_status_text(pn_font_t *ui,pn_frame_t *frame){
     else snprintf(text,sizeof text,"%s   --%%",*state.clock?state.clock:"--:--");
     int original=ui->pixels;
     pn_status_t s=pn_font_size(ui,20);
-    if(s==PN_OK)pn_w_battery_status(frame,620,6,32,18,state.battery,state.charging,PN_UI_MUTED);
-    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,410,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    int right=pn_status_bar_active().right_offset_px;
+    if(s==PN_OK)pn_w_battery_status(frame,620-right,6,32,18,state.battery,state.charging,PN_UI_MUTED);
+    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,410-right,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
     pn_status_t restored=pn_font_size(ui,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned background){
@@ -45,22 +46,25 @@ pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned bac
 pn_status_t pn_reader_footer_progress_ex(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const char *left,const char *right,int basis,unsigned background,int font_pixels){
     if(!ui || !ui->impl || !frame || !frame->pixels || !left || !right)return PN_INVALID;
     int original=ui->pixels;pn_status_t top=background?pn_reader_status_text(ui,frame):pn_reader_status_render(ui,frame,0);if(top!=PN_OK)return top;
+    pn_status_bar_prefs_t cfg=pn_status_bar_active();
+    int lx=PN_UI_MARGIN+cfg.left_offset_px,rx=PN_UI_WIDTH-PN_UI_MARGIN-cfg.right_offset_px;
+    int track=rx-lx;
     // 进度轨：细灰轨、黑色已读段与小圆点；没有进度时退回一条细线。/ Progress track: a thin gray rail, a black read part and a small knob; a plain hairline without progress.
     if(basis>=0 && basis<=10000){
-        int track=PN_UI_WIDTH-2*PN_UI_MARGIN,fill=track*basis/10000;
-        pn_w_round_fill(frame,PN_UI_MARGIN,PN_READER_FOOTER_BAND_Y+6,track,4,2,10);
-        if(fill>0)pn_w_round_fill(frame,PN_UI_MARGIN,PN_READER_FOOTER_BAND_Y+6,fill,4,2,PN_UI_INK);
-        pn_w_dot(frame,(float)(PN_UI_MARGIN+fill),(float)(PN_READER_FOOTER_BAND_Y+8),7.0f,PN_UI_INK);
-    }else pn_frame_rect(frame,PN_UI_MARGIN,PN_READER_FOOTER_Y,PN_UI_WIDTH-2*PN_UI_MARGIN,2,PN_UI_RULE);
+        int fill=track*basis/10000;
+        pn_w_round_fill(frame,lx,PN_READER_FOOTER_BAND_Y+6,track,4,2,10);
+        if(fill>0)pn_w_round_fill(frame,lx,PN_READER_FOOTER_BAND_Y+6,fill,4,2,PN_UI_INK);
+        pn_w_dot(frame,(float)(lx+fill),(float)(PN_READER_FOOTER_BAND_Y+8),7.0f,PN_UI_INK);
+    }else pn_frame_rect(frame,lx,PN_READER_FOOTER_Y,track,2,PN_UI_RULE);
     pn_w_set_fallback(fallback);
     int fpx=(font_pixels>=20 && font_pixels<=30)?font_pixels:26;
     pn_status_t status=pn_font_size(ui,fpx);
     int right_width=0;
     if(status==PN_OK)status=pn_w_text_width(ui,right,&right_width);
-    int left_room=PN_UI_WIDTH-2*PN_UI_MARGIN-(right_width?right_width+24:0);
+    int left_room=track-(right_width?right_width+24:0);
     int baseline=PN_READER_FOOTER_Y+52+(fpx-26)/3;
-    if(status==PN_OK && *left)status=pn_w_text(ui,frame,left,PN_UI_MARGIN,baseline,left_room,PN_ALIGN_LEFT);
-    if(status==PN_OK && *right)status=pn_w_text(ui,frame,right,PN_UI_WIDTH-PN_UI_MARGIN-right_width,baseline,right_width,PN_ALIGN_RIGHT);
+    if(status==PN_OK && *left && left_room>0)status=pn_w_text(ui,frame,left,lx,baseline,left_room,PN_ALIGN_LEFT);
+    if(status==PN_OK && *right)status=pn_w_text(ui,frame,right,rx-right_width,baseline,right_width,PN_ALIGN_RIGHT);
     pn_w_set_fallback(NULL);
     pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
 }
@@ -97,6 +101,12 @@ pn_status_t pn_reader_return_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
     pn_w_set_fallback(NULL);
     pn_status_t r=pn_font_size(ui,original);return s==PN_OK?r:s;
 }
+pn_status_t pn_reader_bar_restore_paper(const pn_paper_t *paper,const pn_style_t *style,pn_frame_t *frame){
+    int top=0,bottom=0;
+    pn_status_bar_insets(style->hide_bars || style->vertical,&top,&bottom);
+    pn_status_t s=top>0?pn_paper_region_style(paper,style,frame,0,top):PN_OK;
+    return s==PN_OK && bottom>0?pn_paper_region_style(paper,style,frame,PN_UI_HEIGHT-bottom,bottom):s;
+}
 pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background){
     if(!ui || !ui->impl || !frame || !frame->pixels || !info)return PN_INVALID;
     pn_status_bar_prefs_t cfg=pn_status_bar_active();
@@ -107,81 +117,24 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
         }
         return PN_OK;
     }
-    int fpx=cfg.font_px;
-    int text_h=pn_status_bar_text_height(fpx);
-    int prog_h=(cfg.progress_bar!=PN_SBAR_PROG_OFF)?6:0;
-    int original=ui->pixels;
+    int text_h=pn_status_bar_text_height(cfg.font_px);
+    int prog_h=cfg.progress_bar!=PN_SBAR_PROG_OFF?6:0;
     pn_status_t s=PN_OK;
-    pn_w_status_snapshot_t st=pn_w_status_snapshot();
-    pn_w_set_fallback(fallback);
-
-    if(cfg.position==PN_SBAR_POS_DUAL){
-        // 顶栏（仅 5 格内容，绝不被返回条覆盖）/ Top bar (5 configurable slots, never clobbered by return bar).
-        int top_y=(int)cfg.margin_px;
-        if(background!=PN_READING_BACKGROUND_EXTERNAL){
-            s=pn_reading_background_region(background,frame,0,top_y+text_h+2);
-        }
-        if(s==PN_OK)s=pn_font_size(ui,fpx);
-        int top_base=top_y+text_h-(text_h-fpx)/2-2;
-        if(s==PN_OK)s=pn_sbar_row(ui,frame,cfg.slots,info,&st,top_base,top_y,text_h);
-
-        // 底栏（进度条 + 5 格内容，跳转/摘录返回条始终在此处显示）/ Bottom bar (progress + 5 slots; return hint always lives here).
-        int bot_total=text_h+prog_h;
-        int bot_y0=PN_UI_HEIGHT-(int)cfg.margin_px-bot_total;
-        if(s==PN_OK && background!=PN_READING_BACKGROUND_EXTERNAL){
-            s=pn_reading_background_region(background,frame,bot_y0,PN_UI_HEIGHT-bot_y0);
-        }
-        int bot_text_y=prog_h?(bot_y0+prog_h):bot_y0;
-        if(s==PN_OK && prog_h && !(info->draft_hint && *info->draft_hint)){
-            int b=cfg.progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
-            int tx=24,tw=PN_UI_WIDTH-48;
-            pn_frame_rect(frame,tx,bot_y0+1,tw,2,12);
-            if(b>=0 && b<=10000){int fill=tw*b/10000;if(fill>0)pn_frame_rect(frame,tx,bot_y0+1,fill,3,PN_UI_INK);}
-        }
-        int bot_base=bot_text_y+text_h-(text_h-fpx)/2-2;
-        if(s==PN_OK && (info->draft_hint && *info->draft_hint)){
-            s=pn_w_text_ex(ui,frame,info->draft_hint,24,bot_base,420,PN_ALIGN_LEFT,PN_UI_INK,false);
-            if(s==PN_OK)s=pn_w_text_ex(ui,frame,"点击返回设置",456,bot_base,204,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-        }else if(s==PN_OK && info->show_return){
-            s=pn_w_text_ex(ui,frame,"< 返回跳转前位置",24,bot_base,400,PN_ALIGN_LEFT,PN_UI_INK,true);
-            uint8_t rslot=cfg.bottom_slots[4]?cfg.bottom_slots[4]:PN_SBAR_SLOT_PROGRESS;
-            if(s==PN_OK)s=pn_sbar_slot(ui,frame,rslot,info,&st,480,180,bot_base,bot_text_y,text_h,PN_ALIGN_RIGHT);
-        }else if(s==PN_OK){
-            s=pn_sbar_row(ui,frame,cfg.bottom_slots,info,&st,bot_base,bot_text_y,text_h);
-        }
-        pn_w_set_fallback(NULL);
-        pn_status_t r=pn_font_size(ui,original);return s==PN_OK?r:s;
-    }
-
-    int total_h=text_h+prog_h;
-    int y0=(cfg.position==PN_SBAR_POS_TOP)?(int)cfg.margin_px:(PN_UI_HEIGHT-(int)cfg.margin_px-total_h);
     if(background!=PN_READING_BACKGROUND_EXTERNAL){
-        pn_status_t bg=pn_reading_background_region(background,frame,cfg.position==PN_SBAR_POS_TOP?0:y0,cfg.position==PN_SBAR_POS_TOP?(y0+total_h+2):(PN_UI_HEIGHT-y0));
-        if(bg!=PN_OK){pn_w_set_fallback(NULL);return bg;}
+        if(cfg.position!=PN_SBAR_POS_BOTTOM){
+            int top_track=cfg.position==PN_SBAR_POS_TOP?prog_h:0;
+            s=pn_reading_background_region(background,frame,0,cfg.margin_px+text_h+top_track+2);
+        }
+        if(s==PN_OK && cfg.position!=PN_SBAR_POS_TOP){
+            int bottom_h=cfg.margin_px+text_h+prog_h;
+            s=pn_reading_background_region(background,frame,PN_UI_HEIGHT-bottom_h,bottom_h);
+        }
     }
-    int text_y=prog_h?(y0+prog_h):y0,prog_y=y0+1;
-    // 细进度条（全书/本章）/ Thin progress bar line (whole book or current section).
-    if(prog_h && !(info->draft_hint && *info->draft_hint)){
-        int b=cfg.progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
-        int tx=24,tw=PN_UI_WIDTH-48;
-        pn_frame_rect(frame,tx,prog_y,tw,2,12);
-        if(b>=0 && b<=10000){int fill=tw*b/10000;if(fill>0)pn_frame_rect(frame,tx,prog_y,fill,3,PN_UI_INK);}
-    }
-    s=pn_font_size(ui,fpx);
-    int baseline=text_y+text_h-(text_h-fpx)/2-2;
-    if(s==PN_OK && (info->draft_hint && *info->draft_hint)){
-        s=pn_w_text_ex(ui,frame,info->draft_hint,24,baseline,420,PN_ALIGN_LEFT,PN_UI_INK,false);
-        if(s==PN_OK)s=pn_w_text_ex(ui,frame,"点击返回设置",456,baseline,204,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-    }else if(s==PN_OK && cfg.position==PN_SBAR_POS_BOTTOM && info->show_return){
-        s=pn_w_text_ex(ui,frame,"< 返回跳转前位置",24,baseline,400,PN_ALIGN_LEFT,PN_UI_INK,true);
-        if(s==PN_OK)s=pn_sbar_slot(ui,frame,cfg.slots[4]?cfg.slots[4]:PN_SBAR_SLOT_BATTERY,info,&st,480,180,baseline,text_y,text_h,PN_ALIGN_RIGHT);
-    }else if(s==PN_OK){
-        s=pn_sbar_row(ui,frame,cfg.slots,info,&st,baseline,text_y,text_h);
-    }
+    pn_w_status_snapshot_t live=pn_w_status_snapshot();
+    pn_w_set_fallback(fallback);
+    if(s==PN_OK)s=pn_sbar_horizontal(ui,frame,&cfg,info,&live);
     pn_w_set_fallback(NULL);
-    pn_status_t r=pn_font_size(ui,original);
     if(s!=PN_OK)return s;
-    if(r!=PN_OK)return r;
     // 顶部单栏模式下，返回跳转前位置仍放在屏幕下侧预留带，顺手且绝不覆盖正文。
     // In top-only bar mode, render "< 返回跳转前位置" in the reserved bottom strip for thumb reach without overlapping prose.
     if(cfg.position==PN_SBAR_POS_TOP && info->show_return && !(info->draft_hint && *info->draft_hint)){

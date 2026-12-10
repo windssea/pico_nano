@@ -37,6 +37,8 @@ typedef enum {
 } pn_reader_tool_t;
 #include "pn_reading_rails.h"
 
+/// 从当前纸面恢复横排状态带（含独立返回条的预留空间）。/ Restore horizontal status strips (including any reserved return strip) from the current paper.
+pn_status_t pn_reader_bar_restore_paper(const pn_paper_t *,const pn_style_t *,pn_frame_t *);
 /// 按当前激活的 pn_status_bar_active() 绘制自定义阅读状态栏（双栏/顶部单栏/底部单栏/关闭）；enabled==0 时返回 PN_EMPTY 由调用方走经典双栏。
 /// Render the active custom reading status bar (dual/top/bottom/off); returns PN_EMPTY when enabled==0 so callers use legacy dual bars.
 pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background);
