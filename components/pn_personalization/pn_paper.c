@@ -2,6 +2,7 @@
  * 中文：选中图片只加载一次，缓存压缩落卡，翻页无文件操作。 / English: load selected artwork once, compress persistent caches, and perform no file IO on turns. */
 #include "pn_paper.h"
 #include "pn_builtin_art.h"
+#include "pn_catalog.h"
 #include "pn_scan_dirs.h"
 #include "pn_sd_layout.h"
 #include <stdlib.h>
@@ -22,6 +23,30 @@ const char *pn_paper_cache_directory(void){
 bool pn_paper_matches(const pn_paper_t *p,const pn_style_t *s){return p && s && (s->background==PN_READING_BACKGROUND_EXTERNAL?(!strcmp(p->name,s->background_name) && !memcmp(p->identity.sha256,s->background_identity.sha256,32)):!p->name[0]);}
 void pn_paper_fallback(pn_paper_t *p,const pn_style_t *s){if(p && !p->frame.pixels && s && s->background==PN_READING_BACKGROUND_EXTERNAL){memcpy(p->name,s->background_name,sizeof p->name);p->identity=s->background_identity;}}
 void pn_paper_close(pn_paper_t *p){if(p){pn_free(p->frame.pixels);memset(p,0,sizeof *p);}}
+
+typedef struct {
+    pn_pool_t *pool;
+    pn_media_t *media;
+    const pn_media_lease_t *lease;
+    const pn_style_t *style;
+    const char *first;
+    char *match;
+    pn_status_t status;
+} paper_lookup_t;
+
+static void find_same_name(void *ctx,const char *path){
+    paper_lookup_t *lookup=ctx;
+    if(lookup->status!=PN_STALE_JOB || !strcmp(path,lookup->first) ||
+        strcmp(strrchr(path,'/')+1,lookup->style->background_name))return;
+    pn_book_id_t id;
+    pn_status_t status=pn_identity_file_pooled(lookup->pool,lookup->media,lookup->lease,path,8u*1024u*1024u,&id);
+    if(status==PN_LIMIT)return;
+    if(status!=PN_OK){lookup->status=status;return;}
+    if(memcmp(id.sha256,lookup->style->background_identity.sha256,sizeof id.sha256))return;
+    strcpy(lookup->match,path);
+    lookup->status=PN_OK;
+}
+
 pn_status_t pn_paper_open(pn_paper_t *p,pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const pn_style_t *s){
     if(!p || p->frame.pixels || !pool || !media || !lease || pn_style_validate(s)!=PN_OK)return PN_INVALID;
     if(s->background!=PN_READING_BACKGROUND_EXTERNAL)return PN_OK;
@@ -33,7 +58,18 @@ pn_status_t pn_paper_open(pn_paper_t *p,pn_pool_t *pool,pn_media_t *media,const 
     pn_frame_t f;(void)pn_frame_bind(&f,pixels,PN_WALLPAPER_BYTES,684,1216);
     size_t free=pool->limit>pool->used?pool->limit-pool->used:0,budget=free>256u*1024u?free-256u*1024u:1;
     if(budget>2u*1024u*1024u)budget=2u*1024u*1024u;
-    pn_status_t status=pn_wallpaper_prepare_identified(pool,media,lease,path,(pn_wallpaper_transform_t){.fit=PN_WALLPAPER_COVER},budget,&f,pn_paper_cache_directory(),&s->background_identity,NULL);
+    pn_wallpaper_transform_t transform={.fit=PN_WALLPAPER_COVER};
+    const char *cache=pn_paper_cache_directory();
+    pn_status_t status=pn_wallpaper_prepare_identified(pool,media,lease,path,transform,budget,&f,cache,&s->background_identity,NULL);
+    if(status==PN_STALE_JOB){
+        // 旧记录已有文件名和摘要，同名时按图库实际来源匹配；目录句柄关闭后再解码。/ Existing records carry name and digest; resolve aliases in the gallery and decode after closing the directories.
+        char match[PN_CATALOG_PATH_MAX];
+        paper_lookup_t lookup={.pool=pool,.media=media,.lease=lease,.style=s,.first=path,
+            .match=match,.status=PN_STALE_JOB};
+        status=pn_catalog_visit_images(media,lease,pn_paper_directory(),find_same_name,&lookup);
+        if(status==PN_OK)status=lookup.status;
+        if(status==PN_OK)status=pn_wallpaper_prepare_identified(pool,media,lease,match,transform,budget,&f,cache,&s->background_identity,NULL);
+    }
     if(status!=PN_OK){pn_free(pixels);return status;}
     p->frame=f;p->identity=s->background_identity;memcpy(p->name,s->background_name,sizeof p->name);return PN_OK;
 }

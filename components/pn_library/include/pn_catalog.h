@@ -73,6 +73,9 @@ pn_status_t pn_catalog_font_page_before(pn_media_t *,const pn_media_lease_t *,co
 pn_status_t pn_catalog_image_page(pn_media_t *,const pn_media_lease_t *,const char *,const char *,pn_catalog_page_t *);
 /// 壁纸目录向前六项。/ Previous six wallpaper items.
 pn_status_t pn_catalog_image_page_before(pn_media_t *,const pn_media_lease_t *,const char *,const char *,pn_catalog_page_t *);
+/// 按名称及完整路径分页，空游标从首项开始。/ Page by name and full path, starting at the first item with a null cursor.
+pn_status_t pn_catalog_image_page_from_item(pn_media_t *,const pn_media_lease_t *,const char *,
+    const pn_catalog_item_t *cursor,bool previous,pn_catalog_page_t *);
 typedef void (*pn_catalog_image_visit_fn)(void *ctx,const char *path); ///< 回调期间借用的原图路径 / Source path borrowed for the duration of the callback
 /// 遍历同图片列表一致的目录，不排序、分配整页或保留路径。/ Visit the same sources as the image list without sorting, allocating a page, or retaining paths.
 pn_status_t pn_catalog_visit_images(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,pn_catalog_image_visit_fn visit,void *ctx);
