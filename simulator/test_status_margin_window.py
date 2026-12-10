@@ -46,7 +46,7 @@ with TemporaryDirectory() as temporary:
 
         baseline, _ = run("baseline", settings + ",back,back,library,enter,wait:500")
         adjusted, output = run("adjusted", settings + "," + adjust + ",back,back,library,enter,wait:500")
-        assert "settings command=1040 status=0" in output and "settings command=1043 status=0" in output, output
+        assert "settings command=1050 status=0" in output and "settings command=1053 status=0" in output, output
         body = slice(90 * width, 1130 * width)
         assert baseline[-1][body] == adjusted[-1][body], ext
         base_track = baseline[-1][progress_y * width:(progress_y + 1) * width]

@@ -93,9 +93,9 @@ with tempfile.TemporaryDirectory() as directory:
     out,_=run('library,tap:345:350,back,home,window-close','second-book')
     assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out
     settings='tap:598:1150,tap:100:550'
-    for label,x,hit,y,book,command in (('spines',370,210,866,'01-file-name.epub',1041),
-                                       ('covers',480,132,780,'02-another.txt',1042),
-                                       ('minimal',590,300,780,'01-file-name.epub',1043)):
+    for label,x,hit,y,book,command in (('spines',370,210,866,'01-file-name.epub',1045),
+                                       ('covers',480,132,780,'02-another.txt',1046),
+                                       ('minimal',590,300,780,'01-file-name.epub',1047)):
         out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:{y},back,window-close',label)
         assert f'library_open name={book}' in out and f'settings command={command} status=0' in out,out
     out,_=run('wait:1700,tap:500:626,back,tap:300:780,back,window-close','styles-persist')
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as directory:
     for i,name in enumerate(names,1):
         (books/name).write_text(f'This is volume {i}. A quiet walk through the valley.\n'*360,encoding='utf-8')
     out,empty=run(f'{settings},tap:370:1088,tap:575:280,back,back,window-close','spines-empty')
-    assert 'settings command=1041 status=0' in out and 'settings command=902 status=0' in out,out
+    assert 'settings command=1045 status=0' in out and 'settings command=902 status=0' in out,out
     assert 'navigation root=home count=0' in out and 'library_open name=' not in out,out
     assert empty[-1][966*684+342]==255
     assert empty[0][78*684:136*684]!=empty[-1][78*684:136*684]
