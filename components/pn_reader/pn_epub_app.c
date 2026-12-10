@@ -1533,8 +1533,23 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
     if(!success || !a->last_confirmed || a->sheet_paint){if(!success && return_resized)(void)sync_return_bar(a,prev_return_bar);a->force_full=true;}else{a->force_full=false;a->font_recovery_pending=false;a->has_restore=false;a->resume_dirty=a->resume_next_dirty=true;if(dismiss_return){a->has_bookmark_origin=false;a->footnote_origin=false;}pn_refresh_policy_commit(&a->refresh,profile,turn);}
     return shown!=PN_OK?shown:displayed!=PN_OK?displayed:committed;
 }
-pn_status_t pn_epub_app_step(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return navigate(app,action,NULL,now,present,ctx,false);}
-pn_status_t pn_epub_app_step_yield(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return navigate(app,action,NULL,now,present,ctx,true);}
+static pn_status_t jump_section_start(pn_epub_app_t *,const pn_epub_location_t *,uint64_t,pn_reader_present_fn,void *);
+static pn_status_t step_action(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx,bool yielding){
+    if(action!=PN_APP_PREV_CHAPTER && action!=PN_APP_NEXT_CHAPTER)
+        return navigate(app,action,NULL,now,present,ctx,yielding);
+    if(!app || !app->impl)return PN_INVALID;
+    app_t *a=app->impl;
+    a->last_confirmed=false;
+    if(!present || now<a->last_now)return PN_INVALID;
+    if(a->lost)return PN_STALE_MEDIA;
+    if(a->suspended)return PN_BUSY;
+    if(!a->has_visible)return PN_EMPTY;
+    pn_epub_location_t at;
+    pn_status_t status=pn_epub_reader_adjacent_chapter(&a->reader,action==PN_APP_NEXT_CHAPTER,&at);
+    return status==PN_OK?jump_section_start(app,&at,now,present,ctx):status;
+}
+pn_status_t pn_epub_app_step(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return step_action(app,action,now,present,ctx,false);}
+pn_status_t pn_epub_app_step_yield(pn_epub_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){return step_action(app,action,now,present,ctx,true);}
 /// 此字形入口跳过图片节点；图片在正常空闲的整页预绘中处理。/ This glyph entry skips image nodes, which normal-idle full-page prerender handles separately.
 static pn_status_t warm_glyph(void *ctx,const pn_epub_page_node_t *n){app_t *a=ctx;if(n->image_index!=UINT_MAX || n->codepoint==9 || n->codepoint==10)return PN_EMPTY;pn_status_t s=font_size(a,n->metrics.pixels);pn_font_choice_t choice;if(s==PN_OK)s=pn_style_fonts_choose(&a->special_fonts,text_role(a,&n->style),chain(a),text_face(a,&n->style),n->codepoint,&choice);if(s!=PN_OK)return s;return choice.ignored?PN_EMPTY:pn_font_warm(choice.font,choice.codepoint,n->x_64);}
 typedef struct {app_t *app;const pn_epub_page_t *page;size_t budget;bool prepared,images;} bitmap_work_t; ///< 仅回调期借用邻页 / Neighbor borrowing lasts only for a callback
@@ -2278,11 +2293,15 @@ pn_status_t pn_epub_app_section_jump(pn_epub_app_t *app,size_t index,uint64_t no
     if(!app || !app->impl)return PN_INVALID;
     app_t *a=app->impl;if(!a->has_visible)return PN_EMPTY;
     pn_epub_item_t item;pn_status_t status=pn_epub_spine(&a->epub,index,&item);if(status!=PN_OK)return status;
-    pn_epub_progress_t before=a->visible;pn_epub_location_t at={.version=PN_XHTML_LOCATOR_VERSION,.chapter_start=true};
+    pn_epub_location_t at={.version=PN_XHTML_LOCATOR_VERSION,.chapter_start=true};
     if(strlen(item.path)>=sizeof at.path)return PN_LIMIT;
     strcpy(at.path,item.path);
+    return jump_section_start(app,&at,now,present,ctx);
+}
+static pn_status_t jump_section_start(pn_epub_app_t *app,const pn_epub_location_t *at,uint64_t now,pn_reader_present_fn present,void *ctx){
+    app_t *a=app->impl;pn_epub_progress_t before=a->visible;
     bool prev_preview=a->highlight_preview;a->highlight_preview=false;
-    a->bookmark_navigation=true;status=pn_epub_app_jump(app,&at,now,present,ctx);a->bookmark_navigation=false;
+    a->bookmark_navigation=true;pn_status_t status=pn_epub_app_jump(app,at,now,present,ctx);a->bookmark_navigation=false;
     if(a->last_confirmed){a->bookmark_origin=before;a->has_bookmark_origin=true;a->footnote_origin=false;}
     else a->highlight_preview=prev_preview;
     return status;

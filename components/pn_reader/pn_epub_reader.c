@@ -75,6 +75,11 @@ static pn_status_t next_chapter(reader_t *r,const char *path,bool forward,pn_epu
     if(!forward && !index)return PN_EMPTY;
     return linear(r,forward?index+1:index-1,forward,out);
 }
+pn_status_t pn_epub_reader_adjacent_chapter(const pn_epub_reader_t *handle,bool forward,pn_epub_location_t *out){
+    if(!handle || !handle->impl || !out)return PN_INVALID;
+    reader_t *r=handle->impl;if(!r->has_visible)return PN_EMPTY;
+    return next_chapter(r,r->visible.begin.path,forward,out);
+}
 static pn_status_t load_page(reader_t *r,const pn_epub_location_t *at,const pn_xhtml_position_t *stop,pn_epub_page_t *page){
     const pn_xhtml_position_t *start=at->chapter_start?NULL:&at->position;
     pn_status_t status=stop?pn_epub_page_prepare_until(r->pool,r->epub,at->path,r->salt,start,stop,&r->layout,&r->measure,page):pn_epub_page_prepare(r->pool,r->epub,at->path,r->salt,start,&r->layout,&r->measure,page);

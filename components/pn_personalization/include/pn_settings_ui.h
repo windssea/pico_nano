@@ -119,9 +119,9 @@
 #define PN_SETUI_SBAR_MODAL_CLOSE 404 ///< 关闭状态栏插槽选择弹窗 / Dismiss slot picker modal
 #define PN_SETUI_GESTURES 410 ///< 打开可视化“屏幕手势”线框页 / Open visual screen-gesture wireframe sub-page
 #define PN_SETUI_GSLOT 411 ///< 411..419点击9个手势方位胶囊 / 411..419 tap one of 9 gesture wireframe slots
-#define PN_SETUI_GACT_PICK 420 ///< 420..429在弹窗中选择手势动作 / 420..429 pick gesture action in modal
+#define PN_SETUI_GACT_PICK 420 ///< 420..432在弹窗中选择手势动作 / 420..432 pick gesture action in modal
 #define PN_SETUI_GMODAL_CLOSE 459 ///< 关闭手势动作选择弹窗 / Dismiss gesture action modal
-#define PN_SETUI_TAP_ZONES 431 ///< 打开“阅读触控区域”可视化选择页 / Open visual tap-zone picker sub-page
+#define PN_SETUI_TAP_ZONES 433 ///< 打开“阅读触控区域”可视化选择页 / Open visual tap-zone picker sub-page
 #define PN_SETUI_TAP_ZONE_PICK 480 ///< 480..486选择7种触控区方案 / 480..486 pick 7 tap-zone schemes
 #define PN_SETUI_KEY_HIGHLIGHT 437 ///< 打开“三键、摘录与自动翻页”子页 / Open bottom keys, highlight & auto-turn sub-page
 #define PN_SETUI_KEY_MAP 438 ///< 438..441底部三键映射（默认/反手/双下页/关闭）/ 438..441 bottom 3-key map
@@ -175,11 +175,11 @@
 #define PN_SETUI_BLE_PAIR_REJECT 1027 ///< 拒绝或取消当前配对弹窗 / Reject or cancel active pairing prompt
 #define PN_SETUI_BLE_LEARN_RETRY 1028 ///< 按键配置：重新录入当前步骤 / Key config: retry current step
 #define PN_SETUI_BLE_LEARN_NEXT 1029 ///< 按键配置：继续 / 跳过 / 保存 / Key config: continue / skip / save
-#define PN_SETUI_BLE_LEARN_OPT 1030 ///< 1030..1033 可选扩展动作（菜单/全刷/书签/锁屏）/ Optional learning action (tools/refresh/bookmark/lock)
 #define PN_SETUI_BLE_LEARN_DEFAULT 1034 ///< 打开「恢复本设备默认解码」确认弹窗 / Open restore-default confirmation
 #define PN_SETUI_BLE_LEARN_DEFAULT_OK 1035 ///< 确认恢复默认解码 / Confirm restoring default decoding
 #define PN_SETUI_BLE_LEARN_DEFAULT_CANCEL 1036 ///< 取消恢复默认或放弃草稿弹窗 / Cancel restore-default or discard modal
 #define PN_SETUI_BLE_LEARN_DISCARD_OK 1037 ///< 确认放弃未保存的学习草稿并返回 / Confirm discarding unsaved learning draft
+#define PN_SETUI_BLE_LEARN_OPT 1038 ///< 1038..1043 可选扩展动作，控制层接收基值 / Optional learning actions, controller receives the base value
 
 /// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
 typedef struct {

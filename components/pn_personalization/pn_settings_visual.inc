@@ -14,7 +14,7 @@ enum {
 };
 
 static const char *const keys_tab_labels[KEYS_TAB_COUNT]={"屏下三键","屏幕手势","触控区域","摘录自翻"};
-static const char *const gact_names[PN_GACT_COUNT]={"关闭","上一页","下一页","阅读菜单","阅读目录","阅读进度","添加书签","离线查词","立即全刷","自动翻页","锁屏"};
+static const char *const gact_names[PN_GACT_COUNT]={"关闭","上一页","下一页","阅读菜单","阅读目录","阅读进度","添加书签","离线查词","立即全刷","自动翻页","锁屏","上一章","下一章"};
 static const char *const gslot_titles[PN_GSLOT_COUNT]={
     "屏幕内 ↑","屏幕内 ↓","顶部下拉 ↓","左上边缘 →","右上边缘 ←","左边缘 ↕","右边缘 ↕","左下边缘 ↑","右下边缘 ↑"
 };

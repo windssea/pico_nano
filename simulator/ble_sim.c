@@ -417,7 +417,7 @@ void pn_sim_ble_sync_settings(const pn_sim_ble_t *ble, pn_settings_ui_t *setting
 
 bool pn_sim_ble_handle_settings_req(pn_sim_ble_t *ble, pn_settings_ui_t *settings, int req, uint64_t sdl_now_ms) {
     if (!ble || (!settings && req != PN_SETUI_BLE_TOGGLE) ||
-        req < PN_SETUI_NET_TAB || req > PN_SETUI_BLE_LEARN_DISCARD_OK) {
+        req < PN_SETUI_NET_TAB || req > PN_SETUI_BLE_LEARN_OPT) {
         return false;
     }
     uint64_t now = pn_sim_ble_now(ble, sdl_now_ms);
@@ -483,7 +483,7 @@ bool pn_sim_ble_handle_settings_req(pn_sim_ble_t *ble, pn_settings_ui_t *setting
         (void)pn_bt_learn_begin(&ble->sm, now);
         break;
     case PN_SETUI_BLE_LEARN_OPT:
-        (void)pn_bt_learn_select_optional(&ble->sm, param.opt_action);
+        (void)pn_bt_learn_select_optional(&ble->sm, param.opt_action, now);
         break;
     case PN_SETUI_BLE_LEARN_RETRY:
         (void)pn_bt_learn_retry(&ble->sm, now);

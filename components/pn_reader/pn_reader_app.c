@@ -976,6 +976,16 @@ static pn_status_t step_location(pn_reader_app_t *app,pn_reader_action_t action,
     return a->persistent?pn_save_policy_tick(&a->save,now):PN_OK;
 }
 pn_status_t pn_reader_app_step(pn_reader_app_t *app,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){
+    if(action==PN_APP_PREV_CHAPTER || action==PN_APP_NEXT_CHAPTER){
+        if(!app || !app->impl)return PN_INVALID;
+        app_t *a=app->impl;
+        a->last_confirmed=false;
+        if(!present || now<a->last_now)return PN_INVALID;
+        if(a->media_lost)return PN_STALE_MEDIA;
+        if(a->suspended)return PN_BUSY;
+        // TXT 只识别章标题供显示，尚无章节导航。/ TXT detects headings for display and has no chapter navigation.
+        return PN_EMPTY;
+    }
     if(app && app->impl && (action==PN_APP_SMALLER || action==PN_APP_LARGER)){
         pn_style_t candidate=((app_t *)app->impl)->style;int size=candidate.pixels+(action==PN_APP_SMALLER?-2:2);if(size<28 || size>PN_STYLE_BODY_MAX_PIXELS)return PN_EMPTY;candidate.pixels=(uint16_t)size;
         return pn_reader_app_style_apply(app,&candidate,now,present,ctx);

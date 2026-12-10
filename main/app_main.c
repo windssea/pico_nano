@@ -4142,6 +4142,11 @@ static void apply_selection(int selection);
 static bool focus_page(void){
     return actions_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED || files_mode || hub_mode || transfer.impl || online_assets.impl || usb.open || wallpaper_ui.impl || font_manage.impl || settings_ui.impl || search_mode || index_mode || reading_menu || fonts.active || toc.active || jump_ui.active || styles.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED || footnote_ui.active || lp_menu.active || toolbar_open || status_page;
 }
+static bool reader_body_active(void){
+    return reader_active() && !locked && !opening && !shelf_mode && !focus_page() &&
+        !scoundrel.active && !tsumego.active && !klotski.active && !xiangqi.active &&
+        !nonogram.active && !minesweeper.active && !sokoban.active && !sudoku.active;
+}
 /// 充电状态变化只补顶部，失败留待安静时重试；锁屏/传输/模态不被后台画面覆盖。/ Patch only the top on charge changes, retrying when quiet; never cover locks, transfers or modals.
 static pn_status_t battery_status_present(bool reader_body){
     if(entertainment==PN_SHELF_WORKBENCH_VIEW)return PN_EMPTY;
@@ -4660,7 +4665,7 @@ static void apply_selection_inner(int selection){
         if(settings_ui.network_changed){settings_ui.network_changed=false;refresh_network_name();update_time_ui(false);update_ota_ui(false);}
         if(settings_ui.request==PN_SETUI_WIFI_SCAN || settings_ui.request==PN_SETUI_WIFI_TEST || settings_ui.request==PN_SETUI_WIFI_TEST_CANCEL){int request=settings_ui.request;settings_ui.request=0;
             if(request!=PN_SETUI_WIFI_TEST_CANCEL)begin_wifi_probe(request==PN_SETUI_WIFI_SCAN);else if(wifi_probe.impl)(void)pn_device_wifi_probe_stop(&wifi_probe);else (void)pn_settings_ui_wifi_result(&settings_ui,PN_CANCELLED,present,NULL);}
-        else if(settings_ui.request>=PN_SETUI_BLE_TOGGLE && settings_ui.request<=PN_SETUI_BLE_LEARN_DISCARD_OK){int request=settings_ui.request;settings_ui.request=0;
+        else if(settings_ui.request>=PN_SETUI_BLE_TOGGLE && settings_ui.request<=PN_SETUI_BLE_LEARN_OPT){int request=settings_ui.request;settings_ui.request=0;
             if(pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,&settings_ui,request,now_ms()))(void)pn_settings_ui_present(&settings_ui,present,NULL);}
         else if(settings_ui.request>=PN_SETUI_UPDATE_CHECK && settings_ui.request<=PN_SETUI_UPDATE_CANCEL){int request=settings_ui.request;settings_ui.request=0;update_command(request);}
         else if(settings_ui.request==PN_SETUI_TIME_SYNC || settings_ui.request==PN_SETUI_TIME_CANCEL){int request=settings_ui.request;settings_ui.request=0;if(request==PN_SETUI_TIME_SYNC)begin_time_sync();else{(void)pn_device_time_request_stop(&time_sync);snprintf(time_notice,sizeof time_notice,"正在结束对时…");update_time_ui(true);}}
@@ -4932,7 +4937,7 @@ static void device_task(void *arg){
         wake_trace_poll(now);
 #endif
         if(scope_active)pn_async_end(&scope);
-        bool body=!scoundrel.active && !tsumego.active && !klotski.active && !xiangqi.active && !nonogram.active && !minesweeper.active && !sokoban.active && !sudoku.active && reader_active() && !locked && !focus_page() && !status_page && !reading_menu && !shelf_mode && !toolbar_open && !footnote_ui.active && !lp_menu.active;
+        bool body=reader_body_active();
         reading_stats_poll(body && !opening && !reader_turn_pending);
         uint32_t view=locked?1:entertainment==PN_SHELF_WORKBENCH_VIEW?31:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
         if(!opening && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
@@ -5006,13 +5011,13 @@ static void device_task(void *arg){
             pn_reader_action_t bt_action=PN_APP_OPEN;
             bool bt_ui_dirty=false;
             pn_device_ble_poll(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,
-                               body && !opening && !locked,settings_ble && !locked,
+                               reader_body_active(),settings_ble && !locked,
                                bt_ws.battery,bt_ws.charging,
                                settings_ui.impl?&settings_ui:NULL,now,&bt_action,&bt_ui_dirty);
             if(bt_ui_dirty && settings_ui.impl && !locked && !touch_held && !tap.down)(void)pn_settings_ui_present(&settings_ui,present,NULL);
             if(toolbar_open && !locked && !touch_held && !tap.down &&
                strcmp(toolbar_ble_drawn,pn_device_ble_toolbar_status()))toolbar_show_notice(NULL);
-            if(bt_action!=PN_APP_OPEN && body && !opening && !locked){
+            if(bt_action!=PN_APP_OPEN && reader_body_active()){
                 last_input=now_ms();power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);
                 execute_reader_action(bt_action,0,0,false,now_ms(),&tap,&input);
             }

@@ -139,6 +139,8 @@ typedef enum {
     PN_GACT_REFRESH, ///< 立即全刷 / Full refresh
     PN_GACT_AUTO_TURN, ///< 自动翻页 / Auto page-turn
     PN_GACT_LOCK, ///< 锁屏 / Lock screen
+    PN_GACT_PREV_CHAPTER = 11, ///< 上一章 / Previous chapter
+    PN_GACT_NEXT_CHAPTER = 12, ///< 下一章 / Next chapter
     PN_GACT_COUNT
 } pn_gesture_action_t;
 

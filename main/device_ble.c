@@ -1633,7 +1633,7 @@ bool pn_device_ble_handle_settings_req(pn_media_t *media, const char *dir,
         (void)pn_bt_learn_retry(&s_ble.sm, now_ms);
         break;
     case PN_SETUI_BLE_LEARN_OPT:
-        (void)pn_bt_learn_select_optional(&s_ble.sm, param.opt_action);
+        (void)pn_bt_learn_select_optional(&s_ble.sm, param.opt_action, now_ms);
         break;
     case PN_SETUI_BLE_LEARN_NEXT:
         (void)pn_bt_learn_next_or_save(&s_ble.sm, now_ms, &eff);

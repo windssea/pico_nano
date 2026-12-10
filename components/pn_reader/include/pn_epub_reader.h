@@ -35,6 +35,8 @@ void pn_epub_reader_close(pn_epub_reader_t *);
 pn_status_t pn_epub_reader_prepare(pn_epub_reader_t *,pn_read_intent_t,const pn_epub_location_t *,pn_epub_reader_receipt_t *);
 /// NEXT每次只推进一个预排步骤，BUSY保留候选；其余意图沿原契约。/ Advance one NEXT prefetch step per call, retaining candidates on BUSY; other intents keep their existing contract.
 pn_status_t pn_epub_reader_prepare_step(pn_epub_reader_t *,pn_read_intent_t,const pn_epub_location_t *,pn_epub_reader_receipt_t *);
+/// 从已确认页定位相邻线性章节的章首，越界返回 PN_EMPTY。/ Locate the neighboring linear chapter start from the confirmed page, returning PN_EMPTY at the boundary.
+pn_status_t pn_epub_reader_adjacent_chapter(const pn_epub_reader_t *,bool forward,pn_epub_location_t *);
 /// 读取完整排版或完整验证续读锚点的候选回执，不解析或确认；续读不伪造页节点，EMPTY时输出保持。/ Copy a complete layout or fully verified resume-anchor receipt without parsing/confirmation; resume never fabricates nodes, and EMPTY preserves output.
 pn_status_t pn_epub_reader_prepared(const pn_epub_reader_t *,pn_epub_reader_receipt_t *);
 /// 仅供完整验证的续读位图：原锚点产生待显示回执，不伪造页节点，不提前提交位置。/ Fully verified resume bitmaps only: prepare a receipt from original anchors without fabricated nodes or early position commits.

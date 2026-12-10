@@ -76,7 +76,7 @@ static bool valid_map_record(const pn_bt_peer_map_t *m) {
     }
     for (uint8_t i = 0; i < m->count; i++) {
         const pn_bt_learn_entry_t *e = &m->entries[i];
-        if ((unsigned)e->action > PN_BT_ACT_DISABLED || e->channel_kind > 4u ||
+        if ((unsigned)e->action > PN_BT_ACT_NEXT_CHAPTER || e->channel_kind > 4u ||
             e->frame_len == 0u || e->frame_len > PN_BT_FRAME_MAX) {
             return false;
         }

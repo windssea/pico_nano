@@ -1879,7 +1879,8 @@ static int library_worker(void *ctx){
                 else if(bt_act==PN_APP_LOCK)status=lock_preview(s,now);
                 else if(bt_act==PN_APP_BOOKMARK){uint64_t bid=0;pn_status_t bs=s->epub.impl?pn_epub_app_bookmark_add(&s->epub,"书签",&bid):pn_reader_app_bookmark_add(&s->reader,"书签",&bid);status=bs==PN_OK?PN_OK:toolbar_show_ex(s,"书签保存失败",false);}
                 else if(bt_act==PN_APP_REFRESH){pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);status=active_step(s,PN_APP_OPEN,now,present,s);}
-                else if(bt_act==PN_APP_NEXT || bt_act==PN_APP_PREVIOUS){
+                else if(bt_act==PN_APP_NEXT || bt_act==PN_APP_PREVIOUS || bt_act==PN_APP_PREV_CHAPTER || bt_act==PN_APP_NEXT_CHAPTER){
+                    pn_auto_turn_stop(&s->auto_turn);
                     status=active_step(s,bt_act,now,present,s);
                     printf("library_turn pointer=0 ble=1 status=%d\n",(int)status);
                     if(status==PN_OK && s->reader.impl){pn_txt_progress_t position;if(pn_reader_app_progress(&s->reader,&position)==PN_OK)printf("library_confirmed offset=%llu\n",(unsigned long long)position.source_offset);}
@@ -3043,7 +3044,7 @@ static int library_worker(void *ctx){
         if(turn && reading(s) && action==PN_APP_REFRESH){turn=false;pn_reader_app_refresh_reset(&s->reader);pn_epub_app_refresh_reset(&s->epub);status=active_step(s,PN_APP_OPEN,now,present,s);}
         if(turn && reading(s) && action==PN_APP_AUTO_TURN){turn=false;pn_auto_turn_start(&s->auto_turn,s->gestures.auto_turn_sec,now);}
         if(turn && reading(s)){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 正在翻页");uint64_t turn_start=SDL_GetTicks64();status=active_step(s,action,now,present,s);if(timing_on())fprintf(stderr,"timing page-turn total=%llums\n",(unsigned long long)(SDL_GetTicks64()-turn_start));printf("library_turn pointer=%d status=%d\n",event.type==SDL_MOUSEBUTTONUP,(int)status);if(status==PN_OK && s->reader.impl){pn_txt_progress_t position;if(pn_reader_app_progress(&s->reader,&position)==PN_OK)printf("library_confirmed offset=%llu\n",(unsigned long long)position.source_offset);}}
-        if(turn && reading(s) && status==PN_OK)pn_sdl_async_title(&s->async,PN_BRAND_NAME);
+        if(turn && reading(s) && (status==PN_OK || status==PN_EMPTY))pn_sdl_async_title(&s->async,PN_BRAND_NAME);
         if(status!=PN_OK && status!=PN_EMPTY && status!=PN_CANCELLED && !(status==PN_BUSY && s->reader_turn_pending)){
             bool confirmed=turn && reading(s) && (s->epub.impl?pn_epub_app_last_confirmed(&s->epub):pn_reader_app_last_confirmed(&s->reader));
             pn_sdl_async_title(&s->async,confirmed?PN_BRAND_NAME " - 当前页已显示，保存失败，请重试":PN_BRAND_NAME " - 操作未完成，请重试");

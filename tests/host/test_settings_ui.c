@@ -180,7 +180,11 @@ static void ble_ui_regression_and_shots(pn_pool_t *pool,pn_media_t *media,const 
         pn_settings_ui_set_ble(&ui,&vm);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BLE_LEARN,present,NULL)==PN_OK && ui.request==PN_SETUI_BLE_LEARN);ui.request=0;
         {
-            static const int learn_cmds[]={PN_SETUI_BACK,PN_SETUI_BLE_LEARN_OPT,PN_SETUI_BLE_LEARN_OPT+1,PN_SETUI_BLE_LEARN_OPT+2,PN_SETUI_BLE_LEARN_OPT+3,PN_SETUI_BLE_LEARN_RETRY,PN_SETUI_BLE_LEARN_NEXT,PN_SETUI_BLE_LEARN_DEFAULT};
+            static const int learn_cmds[]={
+                PN_SETUI_BACK,PN_SETUI_BLE_LEARN_OPT,PN_SETUI_BLE_LEARN_OPT+1,PN_SETUI_BLE_LEARN_OPT+2,
+                PN_SETUI_BLE_LEARN_OPT+3,PN_SETUI_BLE_LEARN_OPT+4,PN_SETUI_BLE_LEARN_OPT+5,
+                PN_SETUI_BLE_LEARN_RETRY,PN_SETUI_BLE_LEARN_NEXT,PN_SETUI_BLE_LEARN_DEFAULT
+            };
             scan_settings_hitboxes(&ui,learn_cmds,sizeof learn_cmds/sizeof learn_cmds[0]);
         }
         if(si==0u)CAPTURE_SHOT("08_ble_learn_wizard.pgm");

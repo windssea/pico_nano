@@ -118,7 +118,7 @@ typedef struct {
     pn_bt_learn_phase_t phase;             ///< 当前向导阶段 / Current wizard phase
     uint8_t step_index;                    ///< 当前步骤：0基线、1上页、2下页、3可选1、4可选2、5核对 / Step index 0..5
     pn_bt_action_t target_action;          ///< 当前步骤待录动作 / Target action for current step
-    pn_bt_action_t optional_choice;        ///< 可选步骤当前选中的扩展动作（TOOLS/REFRESH/BOOKMARK/LOCK）/ Selected optional action
+    pn_bt_action_t optional_choice;        ///< 可选步骤当前选中的扩展动作 / Selected optional action
     uint32_t conn_epoch;                   ///< 绑定的连接代次 / Bound connection epoch
     uint8_t peer_slot;                     ///< 绑定的设备槽 / Bound peer slot
     uint64_t step_started_ms;              ///< 本步骤开始单调时刻 / Monotonic timestamp when step began
@@ -374,8 +374,8 @@ pn_status_t pn_bt_learn_begin(pn_bt_sm_t *sm, uint64_t now_ms);
 /// 学习向导：重新录入当前步骤。/ Learning wizard: retry current step.
 pn_status_t pn_bt_learn_retry(pn_bt_sm_t *sm, uint64_t now_ms);
 
-/// 学习向导：选择第 4 步的可选扩展动作（TOOLS/REFRESH/BOOKMARK/LOCK）。/ Learning wizard: choose optional action for step 4.
-pn_status_t pn_bt_learn_select_optional(pn_bt_sm_t *sm, pn_bt_action_t action);
+/// 学习向导：选择第 4 步的可选扩展动作。/ Learning wizard: choose an optional action for step 4.
+pn_status_t pn_bt_learn_select_optional(pn_bt_sm_t *sm, pn_bt_action_t action, uint64_t now_ms);
 
 /// 学习向导：进入下一步、跳过可选步骤或在核对页提交保存。/ Learning wizard: advance, skip optional step, or save from review.
 pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effects_t *effects);

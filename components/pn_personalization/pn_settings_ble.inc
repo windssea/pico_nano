@@ -45,6 +45,9 @@ enum {
     BLE_LEARN_BINDS_H = 276,
     BLE_LEARN_OPT_Y = 752,
     BLE_LEARN_OPT_H = 64,
+    BLE_LEARN_OPT_X = 48,
+    BLE_LEARN_OPT_W = 588,
+    BLE_LEARN_OPT_COUNT = 6,
     BLE_LEARN_ACT_Y = 848,
     BLE_LEARN_ACT_H = 76,
     BLE_LEARN_DEF_Y = 944,
@@ -65,10 +68,10 @@ enum {
     BLE_PAIR_BTN_H = 72
 };
 
-static const pn_bt_action_t ble_opt_actions[4] = {
-    PN_BT_ACT_TOOLS, PN_BT_ACT_REFRESH, PN_BT_ACT_BOOKMARK, PN_BT_ACT_LOCK
+static const pn_bt_action_t ble_opt_actions[BLE_LEARN_OPT_COUNT] = {
+    PN_BT_ACT_TOOLS, PN_BT_ACT_REFRESH, PN_BT_ACT_BOOKMARK, PN_BT_ACT_LOCK,
+    PN_BT_ACT_PREV_CHAPTER, PN_BT_ACT_NEXT_CHAPTER
 };
-static const char *const ble_opt_labels[4] = {"菜单", "全刷", "书签", "锁屏"};
 
 static const char *ble_action_label(pn_bt_action_t a) {
     switch (a) {
@@ -78,6 +81,8 @@ static const char *ble_action_label(pn_bt_action_t a) {
     case PN_BT_ACT_REFRESH: return "全刷";
     case PN_BT_ACT_BOOKMARK: return "书签";
     case PN_BT_ACT_LOCK: return "锁屏";
+    case PN_BT_ACT_PREV_CHAPTER: return "上一章";
+    case PN_BT_ACT_NEXT_CHAPTER: return "下一章";
     case PN_BT_ACT_DISABLED: return "已禁用";
     default: return "未绑定";
     }
@@ -560,13 +565,13 @@ static pn_status_t draw_ble_learn(su_t *u) {
     }
     if (s == PN_OK && show_opt) {
         int sel_opt = 0;
-        for (int k = 0; k < 4; k++) {
-            if (ble_opt_actions[k] == l->optional_choice) {
-                sel_opt = k;
-                break;
-            }
+        const char *labels[BLE_LEARN_OPT_COUNT];
+        for (int k = 0; k < BLE_LEARN_OPT_COUNT; k++) {
+            labels[k] = ble_action_label(ble_opt_actions[k]);
+            if (ble_opt_actions[k] == l->optional_choice) sel_opt = k;
         }
-        s = draw_inline_seg(font, f, ble_opt_labels, 4u, sel_opt, 48, BLE_LEARN_OPT_Y, 588, BLE_LEARN_OPT_H);
+        s = draw_inline_seg(font, f, labels, BLE_LEARN_OPT_COUNT, sel_opt,
+                            BLE_LEARN_OPT_X, BLE_LEARN_OPT_Y, BLE_LEARN_OPT_W, BLE_LEARN_OPT_H);
     }
 
     /* 控制按钮行（y=848..924）。/ Control row. */
@@ -691,9 +696,10 @@ static int ble_learn_hit(const su_t *u, int x, int y) {
     if (pn_w_header_hit(x, y, false) == 1) return PN_SETUI_BACK;
     if (x < PN_UI_MARGIN || x >= 652) return -1;
     if ((l->step_index == 3u || l->step_index == 4u) &&
-        y >= BLE_LEARN_OPT_Y && y < BLE_LEARN_OPT_Y + BLE_LEARN_OPT_H && x >= 48 && x < 636) {
-        int idx = (int)((unsigned)(x - 48) * 4u / 588u);
-        if (idx > 3) idx = 3;
+        y >= BLE_LEARN_OPT_Y && y < BLE_LEARN_OPT_Y + BLE_LEARN_OPT_H &&
+        x >= BLE_LEARN_OPT_X + 4 && x < BLE_LEARN_OPT_X + BLE_LEARN_OPT_W - 4) {
+        // 使用分段绘制的内边界计算命中。/ Match the inner boundaries used to draw the segments.
+        int idx = ((x - BLE_LEARN_OPT_X - 3) * BLE_LEARN_OPT_COUNT - 1) / (BLE_LEARN_OPT_W - 8);
         return PN_SETUI_BLE_LEARN_OPT + idx;
     }
     bool can_next = (l->phase == PN_BT_LEARN_BASELINE || l->step_index == 3u || l->step_index == 4u ||
@@ -887,7 +893,7 @@ static pn_status_t ble_handle_event(pn_settings_ui_t *ui, su_t *u, int command,
             ui->request = PN_SETUI_BLE_LEARN_DISCARD_OK;
             return show(ui, present, ctx);
         }
-        if (command >= PN_SETUI_BLE_LEARN_OPT && command < PN_SETUI_BLE_LEARN_OPT + 4) {
+        if (command >= PN_SETUI_BLE_LEARN_OPT && command < PN_SETUI_BLE_LEARN_OPT + BLE_LEARN_OPT_COUNT) {
             memset(&u->ble_req, 0, sizeof(u->ble_req));
             u->ble_req.opt_action = ble_opt_actions[command - PN_SETUI_BLE_LEARN_OPT];
             ui->request = PN_SETUI_BLE_LEARN_OPT;

@@ -28,6 +28,8 @@ static bool map_gesture_action(uint8_t gact,pn_reader_action_t *out){
     switch(gact){
         case PN_GACT_PREV_PAGE:*out=PN_APP_PREVIOUS;return true;
         case PN_GACT_NEXT_PAGE:*out=PN_APP_NEXT;return true;
+        case PN_GACT_PREV_CHAPTER:*out=PN_APP_PREV_CHAPTER;return true;
+        case PN_GACT_NEXT_CHAPTER:*out=PN_APP_NEXT_CHAPTER;return true;
         case PN_GACT_TOOLBAR:*out=PN_APP_TOOLS;return true;
         case PN_GACT_TOC:*out=PN_APP_TOC;return true;
         case PN_GACT_JUMP:*out=PN_APP_JUMP;return true;

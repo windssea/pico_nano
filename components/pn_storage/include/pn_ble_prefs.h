@@ -60,7 +60,9 @@ typedef enum {
     PN_BT_ACT_REFRESH,       ///< 立即全刷（PN_APP_REFRESH）/ Full refresh
     PN_BT_ACT_BOOKMARK,      ///< 添加/切换书签（PN_APP_BOOKMARK）/ Quick bookmark
     PN_BT_ACT_LOCK,          ///< 快捷锁屏（PN_APP_LOCK，需显式映射确认）/ Lock screen (requires explicit mapping)
-    PN_BT_ACT_DISABLED       ///< 显式禁用该帧，阻止回退内置解码 / Explicitly disabled learned frame, blocking built-in fallback
+    PN_BT_ACT_DISABLED,      ///< 显式禁用该帧，阻止回退内置解码 / Explicitly disabled learned frame, blocking built-in fallback
+    PN_BT_ACT_PREV_CHAPTER = 8, ///< 上一章 / Previous chapter
+    PN_BT_ACT_NEXT_CHAPTER = 9 ///< 下一章 / Next chapter
 } pn_bt_action_t;
 
 /// 单条 16 字节整帧学习映射。/ Single 16-byte whole-frame learned mapping.

@@ -387,6 +387,18 @@ static void test_lifecycle_rf_pairing_learning_sleep(void) {
     (void)pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_next, 6u, t += 160u, &eff);
     assert(sm.learn.step_index == 3u && sm.learn.draft.count == 2u);
 
+    // 重用翻页键不会覆盖已有映射；中途改选需要重新采集。/ A page-key conflict preserves its binding, and changing action restarts the capture.
+    assert(pn_bt_learn_select_optional(&sm, PN_BT_ACT_PREV_CHAPTER, t += 20u) == PN_OK);
+    (void)pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_prev, 16u, t += 20u, &eff);
+    (void)pn_bt_feed(&sm, sm.conn_epoch, 0x21u, zero4, 4u, t += 20u, &eff);
+    (void)pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_prev, 16u, t += 20u, &eff);
+    assert(sm.learn.step_index == 3u && sm.learn.phase == PN_BT_LEARN_WAIT_PRESS && sm.learn.draft.count == 2u);
+    assert(sm.learn.draft.entries[0].action == PN_BT_ACT_PREVIOUS);
+    (void)pn_bt_feed(&sm, sm.conn_epoch, 0x21u, key_drift, 16u, t += 20u, &eff);
+    assert(sm.learn.phase == PN_BT_LEARN_WAIT_RELEASE);
+    assert(pn_bt_learn_select_optional(&sm, PN_BT_ACT_NEXT_CHAPTER, t += 20u) == PN_OK);
+    assert(sm.learn.phase == PN_BT_LEARN_WAIT_PRESS && sm.learn.target_action == PN_BT_ACT_NEXT_CHAPTER);
+
     /* 跳过可选步 -> 进入核对试按区：按已学键只更新 last_test_action，绝不发射 READER_ACTION！ */
     assert(pn_bt_learn_next_or_save(&sm, t += 20u, &eff) == PN_OK);
     assert(sm.learn.phase == PN_BT_LEARN_REVIEW);

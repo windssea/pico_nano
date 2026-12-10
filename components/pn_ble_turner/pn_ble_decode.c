@@ -92,6 +92,12 @@ bool pn_bt_action_to_reader(pn_bt_action_t action, pn_reader_action_t *out) {
     case PN_BT_ACT_NEXT:
         *out = PN_APP_NEXT;
         return true;
+    case PN_BT_ACT_PREV_CHAPTER:
+        *out = PN_APP_PREV_CHAPTER;
+        return true;
+    case PN_BT_ACT_NEXT_CHAPTER:
+        *out = PN_APP_NEXT_CHAPTER;
+        return true;
     case PN_BT_ACT_TOOLS:
         *out = PN_APP_TOOLS;
         return true;

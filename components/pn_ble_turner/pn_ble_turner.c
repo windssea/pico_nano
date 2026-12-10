@@ -395,6 +395,10 @@ bool pn_bt_input_gate_open(const pn_bt_sm_t *sm) {
 
 static void learn_enter_step(pn_bt_sm_t *sm, uint8_t step, uint64_t now_ms) {
     pn_bt_learn_state_t *l = &sm->learn;
+    if (step == 4u && l->step_index == 3u) {
+        l->optional_choice = (l->optional_choice == PN_BT_ACT_TOOLS || l->optional_choice == PN_BT_ACT_BOOKMARK)
+            ? PN_BT_ACT_REFRESH : PN_BT_ACT_BOOKMARK;
+    }
     l->step_index = step;
     l->step_started_ms = now_ms;
     l->has_first_press = false;
@@ -414,10 +418,6 @@ static void learn_enter_step(pn_bt_sm_t *sm, uint8_t step, uint64_t now_ms) {
         snprintf(l->notice, sizeof(l->notice), "请按「下一页」按键，松开后再按一次确认");
     } else if (step == 3u || step == 4u) {
         l->phase = PN_BT_LEARN_WAIT_PRESS;
-        if (l->optional_choice != PN_BT_ACT_TOOLS && l->optional_choice != PN_BT_ACT_REFRESH &&
-            l->optional_choice != PN_BT_ACT_BOOKMARK && l->optional_choice != PN_BT_ACT_LOCK) {
-            l->optional_choice = step == 3u ? PN_BT_ACT_TOOLS : PN_BT_ACT_REFRESH;
-        }
         l->target_action = l->optional_choice;
         snprintf(l->notice, sizeof(l->notice), "可选：按下要绑定的扩展键，或点「跳过」");
     } else {
@@ -435,22 +435,6 @@ static bool learn_draft_has_action(const pn_bt_peer_map_t *draft, pn_bt_action_t
         }
     }
     return false;
-}
-
-static void learn_draft_store_entry(pn_bt_peer_map_t *draft, const pn_bt_learn_entry_t *entry) {
-    /* 若已有相同帧或相同动作则原地覆盖，避免重复冲突。/ Replace matching frame or action in place. */
-    for (uint8_t i = 0; i < draft->count && i < PN_BT_LEARN_SLOTS; i++) {
-        bool same_frame = (draft->entries[i].frame_len == entry->frame_len &&
-                           draft->entries[i].report_id == entry->report_id &&
-                           memcmp(draft->entries[i].frame, entry->frame, entry->frame_len) == 0);
-        if (draft->entries[i].action == entry->action || same_frame) {
-            draft->entries[i] = *entry;
-            return;
-        }
-    }
-    if (draft->count < PN_BT_LEARN_SLOTS) {
-        draft->entries[draft->count++] = *entry;
-    }
 }
 
 pn_status_t pn_bt_learn_begin(pn_bt_sm_t *sm, uint64_t now_ms) {
@@ -485,18 +469,24 @@ pn_status_t pn_bt_learn_retry(pn_bt_sm_t *sm, uint64_t now_ms) {
     return PN_OK;
 }
 
-pn_status_t pn_bt_learn_select_optional(pn_bt_sm_t *sm, pn_bt_action_t action) {
-    if (!sm || sm->learn.phase == PN_BT_LEARN_OFF) {
+pn_status_t pn_bt_learn_select_optional(pn_bt_sm_t *sm, pn_bt_action_t action, uint64_t now_ms) {
+    if (!sm || (sm->learn.step_index != 3u && sm->learn.step_index != 4u)) {
         return PN_INVALID;
     }
     if (action != PN_BT_ACT_TOOLS && action != PN_BT_ACT_REFRESH &&
-        action != PN_BT_ACT_BOOKMARK && action != PN_BT_ACT_LOCK) {
+        action != PN_BT_ACT_BOOKMARK && action != PN_BT_ACT_LOCK &&
+        action != PN_BT_ACT_PREV_CHAPTER && action != PN_BT_ACT_NEXT_CHAPTER) {
         return PN_INVALID;
     }
-    sm->learn.optional_choice = action;
-    if (sm->learn.step_index == 3u || sm->learn.step_index == 4u) {
-        sm->learn.target_action = action;
+    pn_bt_learn_state_t *l = &sm->learn;
+    if (learn_draft_has_action(&l->draft, action)) {
+        snprintf(l->notice, sizeof(l->notice), "该动作已有按键，请选择另一项");
+        return PN_BUSY;
     }
+    if (l->optional_choice == action) return PN_OK;
+    l->optional_choice = action;
+    // 改选后必须为新动作重新采集两次。/ A new action selection requires two fresh captures.
+    learn_enter_step(sm, l->step_index, now_ms);
     return PN_OK;
 }
 
@@ -533,7 +523,6 @@ pn_status_t pn_bt_learn_next_or_save(pn_bt_sm_t *sm, uint64_t now_ms, pn_bt_effe
     if (l->step_index == 3u) {
         /* 跳过可选 1 直接进核对；若已录可选 1 则可进可选 2。/ Skip optional 1 to review, or proceed to optional 2 if bound. */
         if (l->draft.count >= 3u) {
-            l->optional_choice = l->optional_choice == PN_BT_ACT_TOOLS ? PN_BT_ACT_REFRESH : PN_BT_ACT_BOOKMARK;
             learn_enter_step(sm, 4u, now_ms);
         } else {
             learn_enter_step(sm, 5u, now_ms);
@@ -702,29 +691,23 @@ static void learn_feed_frame(pn_bt_sm_t *sm, const pn_bt_channel_t *ch,
             snprintf(l->notice, sizeof(l->notice), "两次按键帧不一致（可能漂移），请重新按同一键");
             return;
         }
-        /* 检查是否与已录入的其他动作同帧。/ Check duplicate frame conflict against earlier actions. */
-        bool conflict = false;
+        // 与运行时一样处理通配报告 ID；冲突时保留原有映射。/ Match runtime report-ID wildcards and preserve existing bindings on conflict.
         for (uint8_t i = 0; i < l->draft.count && i < PN_BT_LEARN_SLOTS; i++) {
             const pn_bt_learn_entry_t *e = &l->draft.entries[i];
-            if (e->action != l->target_action && e->frame_len == len &&
-                e->report_id == ch->report_id && memcmp(e->frame, bytes, len) == 0) {
-                conflict = true;
-                break;
+            if (e->frame_len == len && (e->report_id == 0u || ch->report_id == 0u || e->report_id == ch->report_id) &&
+                memcmp(e->frame, bytes, len) == 0) {
+                learn_enter_step(sm, l->step_index, now_ms);
+                snprintf(l->notice, sizeof(l->notice), "该按键已绑定其他动作，请换一个按键");
+                return;
             }
         }
-        learn_draft_store_entry(&l->draft, &l->candidate);
+        if (l->draft.count >= PN_BT_LEARN_SLOTS) return;
+        l->draft.entries[l->draft.count++] = l->candidate;
         if (l->step_index == 1u) {
             learn_enter_step(sm, 2u, now_ms);
-            if (conflict) {
-                snprintf(l->notice, sizeof(l->notice), "已改绑上一页；请继续录入「下一页」");
-            }
         } else if (l->step_index == 2u) {
             learn_enter_step(sm, 3u, now_ms);
-            if (conflict) {
-                snprintf(l->notice, sizeof(l->notice), "已改绑下一页；可选扩展键或点「跳过」");
-            }
         } else if (l->step_index == 3u) {
-            l->optional_choice = l->optional_choice == PN_BT_ACT_TOOLS ? PN_BT_ACT_REFRESH : PN_BT_ACT_BOOKMARK;
             learn_enter_step(sm, 4u, now_ms);
         } else {
             learn_enter_step(sm, 5u, now_ms);
