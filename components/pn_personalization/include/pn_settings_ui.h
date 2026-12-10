@@ -180,6 +180,8 @@
 #define PN_SETUI_BLE_LEARN_DEFAULT_CANCEL 1036 ///< 取消恢复默认或放弃草稿弹窗 / Cancel restore-default or discard modal
 #define PN_SETUI_BLE_LEARN_DISCARD_OK 1037 ///< 确认放弃未保存的学习草稿并返回 / Confirm discarding unsaved learning draft
 #define PN_SETUI_BLE_LEARN_OPT 1038 ///< 1038..1043 可选扩展动作，控制层接收基值 / Optional learning actions, controller receives the base value
+#define PN_SETUI_HOME_RECENT_STYLE 1044 ///< 1044..1047 选择首页最近阅读样式 / Select Home recent reading style
+#define PN_SETUI_HOME_RHYTHM 1048 ///< 1048..1049 选择首页阅读节奏样式 / Select Home reading rhythm style
 
 /// 蓝牙设置页向控制层提交的目标参数（只读副本，无内部指针）。/ Target parameters emitted by BLE settings to the controller.
 typedef struct {

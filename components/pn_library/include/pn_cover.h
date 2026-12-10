@@ -39,16 +39,20 @@ pn_status_t pn_cover_cached_one(pn_pool_t *pool,pn_media_t *media,const char *ca
 static inline unsigned pn_cover_idle_delay_ms(const pn_catalog_page_t *page){
     return page && page->face_count ? 80u : 250u;
 }
-/// 密排页仅加载每层朝前的书，其他页面依书目顺序加载。/ Dense pages load only face-out books; other pages use catalog order.
+/// 书脊页按展开位置绑定封面，含仍未准备的密排书库页。/ Spine pages bind face-out slots, including dense library pages before preparation.
+static inline bool pn_shelf_face_cover_slots(const pn_catalog_page_t *page){
+    return page && (page->face_count || page->per_page==PN_CATALOG_PAGE_MAX);
+}
+/// 书脊页仅加载朝前的书，其他页面依书目顺序加载。/ Spine pages load only face-out books; other pages use catalog order.
 static inline size_t pn_shelf_page_cover_count(const pn_catalog_page_t *page){
     if(!page)return 0;
-    if(page->per_page==PN_CATALOG_PAGE_MAX)return page->face_count<=PN_SPINE_ROWS?page->face_count:0;
+    if(pn_shelf_face_cover_slots(page))return page->face_count<=PN_SPINE_ROWS?page->face_count:0;
     return page->count<PN_COVER_SLOT_LAST?page->count:PN_COVER_SLOT_LAST;
 }
 /// 查找该书当前绑定的封面槽，未展开的书返回 SIZE_MAX。/ Find the current cover slot; an unexposed spine returns SIZE_MAX.
 static inline size_t pn_shelf_item_cover_slot(const pn_catalog_page_t *page,size_t index){
     size_t slots=pn_shelf_page_cover_count(page);
-    if(page && page->per_page==PN_CATALOG_PAGE_MAX){
+    if(pn_shelf_face_cover_slots(page)){
         for(size_t i=0;i<slots;i++)if(page->face_indices[i]==index)return i;
         return SIZE_MAX;
     }

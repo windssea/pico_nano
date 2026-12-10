@@ -199,7 +199,7 @@ static bool coverable(const pn_catalog_item_t *item){return item && (item->forma
 /* 槽对应的书：0..5为本页条目，PN_COVER_SLOT_LAST为继续阅读的书。/ The book behind a slot: 0..5 are page entries, PN_COVER_SLOT_LAST is the continue-reading book. */
 static const pn_catalog_item_t *page_slot_item(const pn_catalog_page_t *page,size_t slot){
     if(slot>=pn_shelf_page_cover_count(page))return NULL;
-    size_t index=page->per_page==PN_CATALOG_PAGE_MAX?page->face_indices[slot]:slot;
+    size_t index=pn_shelf_face_cover_slots(page)?page->face_indices[slot]:slot;
     return index<page->count?&page->items[index]:NULL;
 }
 static const pn_catalog_item_t *slot_item(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page,size_t slot){

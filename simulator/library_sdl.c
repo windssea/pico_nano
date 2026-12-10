@@ -222,12 +222,16 @@ static pn_shelf_options_t shelf_options(const library_t *s){
     const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query && s->shelf_folder_count>0)?(s->shelf_folder_index==0?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
     pn_shelf_options_t o={.home=s->home,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.entertainment_tab=true,.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.tools_hidden=s->shelf_prefs.tools_hidden,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
+        o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
         o.reading.known=o.reading.known && s->covers && s->covers->has_last && s->covers->last.identified && !memcmp(s->covers->last.expected.sha256,s->reading_stats.book.id.sha256,32);
-        unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);}
+        unsigned year,month,day,weekday;if(dated && pn_bookmark_lock_date((uint32_t)(utc/1000u),&year,&month,&day,&weekday)){
+            o.reading.dated=true;o.reading.weekday=weekday;snprintf(o.home_date,sizeof o.home_date,"%u月%u日 · 周%s",month,day,((const char *const[]){"一","二","三","四","五","六","日"})[weekday]);
+            if(o.home_rhythm==PN_HOME_RHYTHM_MONTH)o.reading_month=pn_reading_stats_month(&s->reading_stats,utc,month,day,pn_bookmark_lock_month_days(year,month));
+        }
     }
     return o;
 }
-static size_t shelf_per_page(const library_t *s){pn_shelf_options_t o=shelf_options(s);return s->home?4u:pn_shelf_capacity(&o);}
+static size_t shelf_per_page(const library_t *s){pn_shelf_options_t o=shelf_options(s);return pn_shelf_capacity(&o);}
 static bool reading(library_t *s){return s->reader.impl || s->epub.impl;}
 static bool stats_clock(uint64_t *utc){struct timespec t;if(clock_gettime(CLOCK_REALTIME,&t) || t.tv_sec<0)return false;*utc=(uint64_t)t.tv_sec*1000u+(uint64_t)t.tv_nsec/1000000u;return *utc<=UINT64_C(4294967295999);}
 static void stats_pause(library_t *s){uint64_t utc=0;bool dated=stats_clock(&utc);pn_reading_stats_gate(&s->reading_stats,SDL_GetTicks64(),false,dated,utc);}
@@ -606,6 +610,7 @@ static pn_status_t draw_impl(library_t *s){
     pn_wallpaper_mask_close(&s->lock_mask);
     if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);if(!pixels || !pn_frame_bind(&s->frame,pixels,342u*1216u,684,1216)){pn_free(pixels);return PN_NO_MEMORY;}}
     if(!s->font.impl){pn_text_source_t builtin=pn_font_builtin_source();pn_status_t opened=pn_font_open(&s->font,s->pool,&builtin,24);if(opened!=PN_OK)return opened;}
+    s->font.interface_text=true;
     uint64_t t0=SDL_GetTicks64();
     pn_shelf_options_t options=shelf_options(s);
     if(!options.entertainment && favorites_ensure(s)==PN_OK)options.favorite_items=s->favorites;
@@ -621,7 +626,6 @@ static pn_status_t draw_impl(library_t *s){
     return status;
 }
 static pn_status_t draw(library_t *s){
-    s->font.interface_text=true;
     pn_profile_span_t span;pn_profile_begin(&span,s->pool,"ui.shelf");
     pn_status_t status=draw_impl(s);pn_profile_end(&span,status);return status;
 }
@@ -764,7 +768,8 @@ static void covers_reset(library_t *s){
     s->shelf_focus_visible=false;
     covers_ensure(s);
     bool changed;pn_catalog_item_t last;bool has_last=covers_last(s,&last);
-    pn_shelf_prepare_spines(s->page,has_last?s->recent:NULL,s->spine_seed);
+    if(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(s->page);
+    else pn_shelf_prepare_spines(s->page,has_last?s->recent:NULL,s->spine_seed);
     if(!s->covers)return;
     s->covers_shown_at=0;s->covers_dirty=false;s->covers_cache_done=true;
     if(pn_shelf_covers_bind(s->covers,s->page,has_last?&last:NULL,s->pool,&s->media,*s->cover_dir?s->cover_dir:NULL,&changed)!=PN_OK){pn_shelf_covers_set_last(s->covers,NULL);pn_shelf_covers_reset(s->covers,NULL);}
@@ -1083,8 +1088,10 @@ static pn_status_t page(library_t *s,bool previous,bool first){
         if(start>=s->favorites->count && start)return PN_EMPTY;
         status=pn_catalog_favorites_page(s->favorites,start,per,s->page);if(status==PN_OK){s->fav_start=start;s->selected=s->page->count?0:-1;covers_reset(s);status=draw(s);printf("favorites_page start=%zu count=%zu\n",start,s->page->count);}return status;
     }
-    if(s->home || s->recent_mode){pn_status_t status=recent_load(s);if(status!=PN_OK)return status;
-        size_t per=shelf_per_page(s);size_t start=(s->home || first)?0:previous?(s->recent_start>=per?s->recent_start-per:0):s->recent_start+per;
+    if(s->home || s->recent_mode){
+        if(!first && s->home && (s->home_prefs.recent_style!=PN_HOME_RECENT_SPINES || (previous?!s->page->index:!s->page->more)))return PN_EMPTY;
+        pn_status_t status=recent_load(s);if(status!=PN_OK)return status;
+        size_t per=shelf_per_page(s);size_t start=first?0:previous?(s->recent_start>=per?s->recent_start-per:0):s->recent_start+per;
         if(start>=s->recent->count && start)return PN_EMPTY;
         status=pn_catalog_recent_page_n(s->recent,start,per,s->page);if(status==PN_OK){s->recent_start=start;s->selected=s->page->count?0:-1;covers_reset(s);status=draw(s);printf("recent_page start=%zu count=%zu\n",start,s->page->count);}return status;
     }
@@ -2912,8 +2919,18 @@ static int library_worker(void *ctx){
                 }
                 if(key==SDLK_1 || key==SDLK_2 || key==SDLK_3){
                     if(s->home){
-                        if(key==SDLK_2){hit=s->page->count?(s->shelf_focus_visible?s->selected:0):PN_SHELF_HOME;commit=true;}
-                        else if(s->page->count){int next=!s->shelf_focus_visible?(key==SDLK_3?0:(int)s->page->count-1):s->selected+(key==SDLK_3?1:-1);if(next>=0 && (size_t)next<s->page->count){int before=s->shelf_focus_visible?s->selected:-1;s->selected=next;s->shelf_focus_visible=true;status=draw_focus(s,before);}}
+                        bool spines=s->home_prefs.recent_style==PN_HOME_RECENT_SPINES;
+                        if(key==SDLK_2){hit=s->page->count?(s->shelf_focus_visible?s->selected:spines && s->page->index?PN_SHELF_CONTINUE:0):PN_SHELF_HOME;commit=true;}
+                        else if(s->page->count){
+                            bool previous=key==SDLK_1;
+                            int before=s->shelf_focus_visible?s->selected:-1;
+                            int next=before<0?(previous?(int)s->page->count-1:0):before+(previous?-1:1);
+                            if(next>=0 && (size_t)next<s->page->count){s->selected=next;s->shelf_focus_visible=true;status=draw_focus(s,before);}
+                            else if(spines && (previous?s->page->index>0:s->page->more)){
+                                status=page(s,previous,false);
+                                if(status==PN_OK){s->selected=previous?(int)s->page->count-1:0;s->shelf_focus_visible=true;status=draw_focus(s,-1);}
+                            }
+                        }
                     }else if(key==SDLK_2){
                         if(!s->page->count)continue;
                         if(!s->shelf_focus_visible){s->selected=0;s->shelf_focus_visible=true;status=draw_focus(s,-1);}

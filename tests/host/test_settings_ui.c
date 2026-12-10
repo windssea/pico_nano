@@ -409,6 +409,7 @@ int main(int argc,char **argv){
      hp.ui_size=2;hp.ui_depth=1;hp.banner_depth=PN_HOME_BANNER_DEPTH_RAW;strcpy(hp.header,"测试横幅");
      assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_OK && pn_home_prefs_load_dir(&media,root,&reread)==PN_OK);
      assert(reread.ui_size==2 && reread.ui_depth==1 && reread.banner_depth==PN_HOME_BANNER_DEPTH_RAW && !strcmp(reread.header,"测试横幅"));
+     assert(reread.recent_style==PN_HOME_RECENT_LIST && reread.rhythm==PN_HOME_RHYTHM_WEEK);
      hp.banner_depth=4;assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_INVALID);
      hp=pn_home_prefs_default();assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_OK);
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_LIGHT)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_STANDARD));
@@ -416,6 +417,15 @@ int main(int argc,char **argv){
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW)==4);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,910)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,1010)==PN_SETUI_HOME_BANNER);
+    {const int xs[]={260,370,480,590};
+     for(unsigned i=0;i<PN_HOME_RECENT_COUNT;i++){
+         int cmd=pn_settings_ui_hit(&ui,xs[i],1088);
+         assert(cmd==PN_SETUI_HOME_RECENT_STYLE+(int)i && pn_settings_ui_event(&ui,cmd,present,NULL)==PN_OK && ui.home.recent_style==i);
+     }
+     assert(pn_settings_ui_hit(&ui,540,1150)==PN_SETUI_HOME_RHYTHM+1);
+     assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM+1,present,NULL)==PN_OK);
+     pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.recent_style==PN_HOME_RECENT_MINIMAL && hp.rhythm==PN_HOME_RHYTHM_MONTH);
+     assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RECENT_STYLE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM,present,NULL)==PN_OK);}
     assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_MOTTO,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_MOTTO_PRESET+1,present,NULL)==PN_OK && !strcmp(ui.home.header,"开卷有益") && !strcmp(pn_w_brand(),"开卷有益"));
     {pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && !strcmp(hp.header,"开卷有益"));}
     assert(pn_settings_ui_event(&ui,PN_SETUI_MOTTO_RESET,present,NULL)==PN_OK && !*ui.home.header && !*pn_w_brand());
@@ -639,7 +649,9 @@ int main(int argc,char **argv){
             PN_SETUI_SYSTEM_DEPTH,PN_SETUI_SYSTEM_DEPTH+1,PN_SETUI_SYSTEM_DEPTH+2,
             PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,
             PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER,
-            PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER
+            PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,
+            PN_SETUI_HOME_RECENT_STYLE,PN_SETUI_HOME_RECENT_STYLE+1,PN_SETUI_HOME_RECENT_STYLE+2,PN_SETUI_HOME_RECENT_STYLE+3,
+            PN_SETUI_HOME_RHYTHM,PN_SETUI_HOME_RHYTHM+1
         };
         scan_settings_hitboxes(&ui,app_cmds,sizeof app_cmds/sizeof app_cmds[0]);
     }

@@ -12,11 +12,25 @@
 #define PN_HOME_BANNER_DEPTH_LIGHT 1u ///< 首页横幅较浅 / Light Home banner shade
 #define PN_HOME_BANNER_DEPTH_DARK 2u ///< 首页横幅较深 / Dark Home banner shade
 #define PN_HOME_BANNER_DEPTH_RAW 3u ///< 首页横幅原图灰阶 / Original Home banner grayscale
+typedef enum {
+    PN_HOME_RECENT_LIST, ///< 列表（默认）/ List (default)
+    PN_HOME_RECENT_SPINES, ///< 书脊 / Spines
+    PN_HOME_RECENT_COVERS, ///< 封面 / Covers
+    PN_HOME_RECENT_MINIMAL, ///< 极简 / Minimal
+    PN_HOME_RECENT_COUNT ///< 最近阅读样式数 / Recent style count
+} pn_home_recent_style_t;
+typedef enum {
+    PN_HOME_RHYTHM_WEEK, ///< 周统计（默认）/ Weekly statistics (default)
+    PN_HOME_RHYTHM_MONTH, ///< 月度热力图 / Monthly heatmap
+    PN_HOME_RHYTHM_COUNT ///< 阅读节奏样式数 / Rhythm style count
+} pn_home_rhythm_t;
 typedef struct {
     char header[PN_HOME_HEADER_MAX]; ///< 主页左上角自定义文案，空串回退“PicoNano” / Custom Home top-left text; empty falls back to "PicoNano"
     uint8_t ui_depth; ///< 0 标准、1 淡、2 深 / Standard, light or dark UI ink
     uint8_t ui_size; ///< 0 标准、1 小、2 大 / Standard, small, or large interface text
     uint8_t banner_depth; ///< 首页横幅颜色深浅：0标准、1浅、2深、3原图 / Home banner shade: 0 standard, 1 light, 2 dark, 3 raw
+    uint8_t recent_style; ///< 最近阅读样式，默认列表 / Recent reading style, defaults to list
+    uint8_t rhythm; ///< 阅读节奏样式，默认周统计 / Reading rhythm style, defaults to weekly
     char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于wallpapers目录），空串使用默认山水 / Custom Home top banner filename in wallpapers dir; empty uses default mountains
 } pn_home_prefs_t;
 /// 按首页横幅深浅档位对单个 4bpp 灰阶像素实时混白（整条横幅统一处理）。
