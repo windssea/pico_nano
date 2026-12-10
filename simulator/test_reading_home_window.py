@@ -1,6 +1,7 @@
 """独立首页真实阅读、元数据与四栏返回。 / Independent Home with real reading, metadata and four-tab returns."""
 import os
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -92,11 +93,46 @@ with tempfile.TemporaryDirectory() as directory:
     out,_=run('library,tap:345:350,back,home,window-close','second-book')
     assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out
     settings='tap:598:1150,tap:100:550'
-    for label,x,hit,book,command in (('spines',370,132,'01-file-name.epub',1041),
-                                     ('covers',480,132,'02-another.txt',1042),
-                                     ('minimal',590,300,'01-file-name.epub',1043)):
-        out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:780,back,window-close',label)
+    for label,x,hit,y,book,command in (('spines',370,210,866,'01-file-name.epub',1041),
+                                       ('covers',480,132,780,'02-another.txt',1042),
+                                       ('minimal',590,300,780,'01-file-name.epub',1043)):
+        out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:{y},back,window-close',label)
         assert f'library_open name={book}' in out and f'settings command={command} status=0' in out,out
     out,_=run('wait:1700,tap:500:626,back,tap:300:780,back,window-close','styles-persist')
     assert 'stats_view open status=0' in out and 'library_open name=02-another.txt' in out,out
-    print('reading home: metadata/covers, continue, banner shades, recent style routing, rhythm settings and restart passed')
+
+    # 由真实开书、翻页和退出生成全部历史；分页时顶部仍续读最新书。/ Fill history by reading and returning; the top card still resumes the newest book on older pages.
+    books=root/'overflow-books';books.mkdir()
+    state=root/'overflow-state';state.mkdir()
+    cache=root/'overflow-cache';cache.mkdir()
+    names=[f'{i:02d}-第{i}卷的漫长书名穿过山谷和图书馆里的旧书架.txt' for i in range(1,21)]
+    for i,name in enumerate(names,1):
+        (books/name).write_text(f'This is volume {i}. A quiet walk through the valley.\n'*360,encoding='utf-8')
+    out,empty=run(f'{settings},tap:370:1088,tap:575:280,back,back,window-close','spines-empty')
+    assert 'settings command=1041 status=0' in out and 'settings command=902 status=0' in out,out
+    assert 'navigation root=home count=0' in out and 'library_open name=' not in out,out
+    assert empty[-1][966*684+342]==255
+    assert empty[0][78*684:136*684]!=empty[-1][78*684:136*684]
+
+    taps=[f'tap:{120+222*(i%3)}:{350+262*(i//3)}' for i in range(9)]
+    out,one=run(f'library,{taps[0]},next,back,home,tap:100:866,back,window-close','spines-one')
+    positions=re.findall(r'library_position offset=(\d+)',out)
+    assert out.count(f'library_open name={names[0]}')==2 and positions[0]=='0' and int(positions[1])>0,out
+    assert one[-1][966*684+342]<255 and one[-1][866*684+100]<255
+
+    script=['library']
+    for i in range(1,20):
+        if i%9==0:script.append('tap:460:1074')
+        script.extend([taps[i%9],'next','back'])
+    out,_=run(','.join([*script,'home','window-close']),'spines-fill')
+    assert re.findall(r'^library_open name=(.*)$',out,re.M)==names[1:],out
+    assert 'recent_page start=0 count=8' in out,out
+    out,_=run('tap:460:1050,tap:460:1050,tap:460:1050,tap:220:1050,tap:460:1050,tap:320:866,back,window-close','spines-last-page')
+    assert re.findall(r'^recent_page start=(\d+) count=(\d+)$',out,re.M)==[('0','8'),('8','8'),('16','4'),('8','8'),('16','4'),('0','8')],out
+    assert f'library_open name={names[0]}' in out and f'library_position offset={positions[1]}' in out,out
+    out,_=run('tap:460:1050,tap:300:340,back,tap:210:866,back,window-close','spines-continue')
+    assert re.findall(r'^library_open name=(.*)$',out,re.M)==[names[0],names[-1]],out
+    assert all(int(offset)>0 for offset in re.findall(r'library_position offset=(\d+)',out)),out
+    out,_=run('key-left,key-confirm,key-home,back,window-close','spines-key-focus')
+    assert 'recent_page start=8 count=8' in out and f'library_open name={names[12]}' in out,out
+    print('reading home: continue, banner, styles, rhythm, 112% single/overflow spines and saved positions passed')

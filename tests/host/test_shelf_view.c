@@ -243,7 +243,7 @@ int main(void){
     assert(pn_frame_get(&frame,85-45,1135)==PN_UI_SURFACE && pn_frame_get(&frame,256-45,1135)==PN_UI_PAPER);
     // 新样式共用同一书目索引；空列及列间距不会打开书籍。/ The new styles retain catalog indices; empty columns and gaps never open books.
     strcpy(covers->display[1].title,"这是一本书名非常非常非常长而且不能覆盖旁边那本书的测试书");
-    for(unsigned style=PN_HOME_RECENT_SPINES;style<PN_HOME_RECENT_COUNT;style++){
+    for(unsigned style=PN_HOME_RECENT_COVERS;style<PN_HOME_RECENT_COUNT;style++){
         home.home_recent_style=style;
         for(unsigned count=2;count<=4;count++){
             p->count=count;
@@ -259,6 +259,45 @@ int main(void){
         memcpy(before,bytes,684*1216/2);
         assert(pn_shelf_render_ex(p,&font,&frame,2,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
     }
+    home.home_recent_style=PN_HOME_RECENT_SPINES;
+    assert(pn_shelf_capacity(&home)==8);
+    const size_t counts[]={0,1,8,8,4};
+    const size_t starts[]={0,0,0,8,16};
+    const size_t totals[]={0,1,20,20,20};
+    font.interface_text=true;
+    for(unsigned scale=0;scale<=2;scale+=2){
+        pn_w_set_system_size((uint8_t)scale);
+        for(size_t j=0;j<sizeof counts/sizeof counts[0];j++){
+            p->count=counts[j];p->index=starts[j];p->total=totals[j];p->per_page=8;
+            p->more=p->index+p->count<p->total;
+            pn_shelf_prepare_home_spines(p);
+            pn_shelf_covers_set_last(covers,p->count?&p->items[0]:NULL);
+            assert(pn_shelf_page_cover_count(p)==(p->count?1u:0u));
+            assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && font.pixels==24);
+            assert(pn_shelf_hit_ex(p,300,340,&home)==(p->count?PN_SHELF_CONTINUE:PN_SHELF_HOME));
+            assert(pn_shelf_hit_ex(p,220,1050,&home)==(p->index?PN_SHELF_PREVIOUS:-1));
+            assert(pn_shelf_hit_ex(p,460,1050,&home)==(p->more?PN_SHELF_NEXT:-1));
+            if(!p->count){
+                assert(pn_frame_get(&frame,342,971)==PN_UI_PAPER);
+                assert(pn_shelf_hit_ex(p,300,870,&home)==PN_SHELF_TRANSFER);
+                continue;
+            }
+            int widths[PN_SPINES_PER_ROW]={0},last=-1;
+            for(int x=0;x<684;x++){
+                int hit=pn_shelf_hit_ex(p,x,866,&home);
+                if(hit>=0){assert((size_t)hit<p->count && hit>=last);last=hit;widths[hit]++;}
+            }
+            for(size_t i=0;i<p->count;i++)assert(widths[i]>=(i?48:130));
+            // 同一条隔板支撑所有图书，焦点补绘与整页一致。/ A continuous shelf supports all books, and focus patches match a full draw.
+            for(int x=28;x<656;x++)assert(pn_frame_get(&frame,x,966)<PN_UI_PAPER);
+            assert(pn_shelf_render_focus(p,&font,&frame,-1,0,covers,&home)==PN_OK);
+            assert(pn_shelf_render_focus(p,&font,&frame,0,(int)p->count-1,covers,&home)==(p->count==1?PN_EMPTY:PN_OK));
+            memcpy(before,bytes,684*1216/2);
+            assert(pn_shelf_render_ex(p,&font,&frame,(int)p->count-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+        }
+    }
+    pn_w_set_system_size(0);font.interface_text=false;
+    p->count=4;p->total=4;p->index=0;p->per_page=0;p->face_count=0;pn_shelf_covers_set_last(covers,&p->items[0]);
     home.home_recent_style=PN_HOME_RECENT_LIST;home.home_rhythm=PN_HOME_RHYTHM_MONTH;
     for(unsigned days=28;days<=31;days++){
         home.reading_month=(pn_reading_month_t){.month=days<30?2:8,.days=days,.today=29<days?29:days,.first_weekday=6,.day_ms={1,300000,1200000,3600000}};

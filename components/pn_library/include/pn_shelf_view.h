@@ -104,6 +104,8 @@ typedef struct {
 /// 同源的可见容量与样式缩略预览，纯绘制。/ Shared visible capacity and miniature style preview; drawing only.
 /// 在分页后选择每层最近读过的书，无记录时使用本次种子，重绘复用结果。/ Pick each tier's latest read or a seeded choice; repaints reuse the page snapshot.
 void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,uint32_t seed);
+/// 首页书脊页首使用展开封面槽。/ The first entry on a Home spine page uses the face-out cover slot.
+void pn_shelf_prepare_home_spines(pn_catalog_page_t *);
 size_t pn_shelf_capacity(const pn_shelf_options_t *options);
 void pn_shelf_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,int x,int y,int w,int h);
 /// 带选项的绘制与命中（options可为NULL）。list_mode下每页5行，条目序号按行计。

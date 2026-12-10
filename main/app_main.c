@@ -355,8 +355,8 @@ static char trust_failed_path[PN_CATALOG_PATH_MAX] PN_EXT_BSS; ///< 后台复核
 static size_t recent_start;
 static bool list_mode; ///< 书架列表模式（每页5本）/ Shelf list mode (five per page)
 /// 当前书架每页条数。/ Entries per shelf page right now.
-static size_t shelf_per_page(void){pn_shelf_options_t o={.style=shelf_prefs.style,.columns=shelf_prefs.columns,.list_mode=list_mode || (!recent_mode && !fav_mode && *search_query)};
-    return home_mode?4u:pn_shelf_capacity(&o);}
+static size_t shelf_per_page(void){pn_shelf_options_t o={.home=home_mode,.home_recent_style=home_prefs.recent_style,.style=shelf_prefs.style,.columns=shelf_prefs.columns,.list_mode=list_mode || (!recent_mode && !fav_mode && *search_query)};
+    return pn_shelf_capacity(&o);}
 static pn_book_id_t selected_expected;
 static char selected_path[PN_CATALOG_PATH_MAX] PN_EXT_BSS;
 static pn_opening_view_t opening_view; ///< 同一次开书/解锁的自有展示快照，不作来源凭据 / Owned presentation snapshot for one opening/unlock, never source credentials
@@ -1543,6 +1543,10 @@ static uint64_t shelf_render_key(void){
         pn_shelf_options_t o=shelf_options();
         h=menu_hash_text(h,o.home_date);h=menu_hash_text(h,home_banner_pixels?home_banner_loaded:"");h=menu_hash(h,home_prefs.banner_depth);
         h=menu_hash(h,o.home_recent_style);h=menu_hash(h,o.home_rhythm);h=home_reading_key(h,&o.reading);
+        if(shelf_covers && shelf_covers->has_last){
+            const pn_catalog_item_t *last=&shelf_covers->last;
+            h=menu_hash_text(h,last->path);h=menu_hash(h,last->progress);
+        }
         if(o.home_rhythm==PN_HOME_RHYTHM_MONTH){
             h=menu_hash(h,o.reading_month.days);h=menu_hash(h,o.reading_month.first_weekday);
             for(unsigned i=0;i<o.reading_month.today;i++)h=menu_hash(h,o.reading_month.day_ms[i]);
@@ -1750,7 +1754,7 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     system_font_ready();
     pn_wallpaper_mask_close(&lock_mask);
     if(!shelf_page){shelf_page=pn_alloc_tagged(&pool,PN_MEM_UI,sizeof *shelf_page);if(!shelf_page){message("内存不足","稍后重试");return;}}
-    if(home_mode){if(entertainment==PN_SHELF_WORKBENCH_VIEW)pn_device_workbench_close();entertainment=0;}
+    if(home_mode){home_prefs_ensure();if(entertainment==PN_SHELF_WORKBENCH_VIEW)pn_device_workbench_close();entertainment=0;}
     if(entertainment){
         covers_dirty=false;covers_inactive=true;shelf_focus=-1;
         pn_status_t shown=draw_shelf(panel_known?profile:PN_REFRESH_GC16);
@@ -1769,9 +1773,10 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
         if(status!=PN_OK){fav_mode=false;pn_free(next);message("收藏读取失败","记录保留，点下方回书架");return;}
     }else if(home_mode || recent_mode){
         status=load_recent();
-        size_t start=(home_mode || !*cursor)?0:previous?(recent_start>=shelf_per_page()?recent_start-shelf_per_page():0):recent_start+shelf_per_page();
+        size_t per=shelf_per_page();
+        size_t start=!*cursor?0:previous?(recent_start>=per?recent_start-per:0):recent_start+per;
         if(status==PN_OK && start>=recent_snapshot->count && start){pn_free(next);return;}
-        if(status==PN_OK){status=pn_catalog_recent_page_n(recent_snapshot,start,shelf_per_page(),next);if(status==PN_OK)recent_start=start;}
+        if(status==PN_OK){status=pn_catalog_recent_page_n(recent_snapshot,start,per,next);if(status==PN_OK)recent_start=start;}
         if(status!=PN_OK){recent_mode=false;pn_free(next);message("历史读取失败","记录保留，点下方回书架");return;}
     }else{
         shelf_sort_load();
@@ -1809,7 +1814,9 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     if(status==PN_OK && !shelf_covers){shelf_covers=pn_cache_alloc(&pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *shelf_covers);if(shelf_covers)pn_shelf_covers_reset(shelf_covers,NULL);}
     if(status==PN_OK){bool changed;pn_catalog_item_t last;bool has_last=refresh_last(&last);
         uint32_t seed=0;if(shelf_page->per_page==PN_CATALOG_PAGE_MAX)esp_fill_random(&seed,sizeof seed);
-        pn_shelf_prepare_spines(shelf_page,has_last?recent_snapshot:NULL,seed);covers_dirty=false;covers_cache_done=true;covers_shown_at=0;
+        if(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(shelf_page);
+        else pn_shelf_prepare_spines(shelf_page,has_last?recent_snapshot:NULL,seed);
+        covers_dirty=false;covers_cache_done=true;covers_shown_at=0;
         if(shelf_covers && pn_shelf_covers_bind(shelf_covers,shelf_page,has_last?&last:NULL,&pool,&sd_media,cover_cache,&changed)!=PN_OK){pn_shelf_covers_set_last(shelf_covers,NULL);pn_shelf_covers_reset(shelf_covers,NULL);}}
     pn_profile_end(&span,status);
     // 同一书库内翻页只局部替换列表；首次进入、换栏仍整页显示。/ Paging within the library replaces the list locally; first entry and tab switches still show the whole page.
@@ -1821,6 +1828,13 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     status_page=false;shelf_mode=true;locked=false;
 }
 static void show_shelf(const char *cursor,bool previous){show_shelf_profile(cursor,previous,PN_REFRESH_GL16);}
+/// 触摸页码按钮与首页书脊按键走同一翻页路径。/ Touch pager buttons and Home spine keys use the same page-turn path.
+static void turn_shelf(bool previous){
+    if(!shelf_page->count || (previous?!shelf_page->index:!shelf_page->more))return;
+    char cursor[PN_CATALOG_NAME_MAX];
+    strcpy(cursor,shelf_page->items[previous?0:shelf_page->count-1].name);
+    show_shelf(cursor,previous);
+}
 /// 借用原池画布；不常驻第二张屏幕。/ Borrow a canvas from the existing pool; retain no second screen.
 static pn_status_t sudoku_draw(void){
     pn_profile_span_t timing;pn_profile_begin(&timing,&pool,"ui.sudoku.render");
@@ -4384,8 +4398,19 @@ static void handle_key(int key,pn_key_event_t event){
         if(home_mode){
             if(key==PN_KEY_2 && event==PN_KEY_LONG){if(shelf_focus>=0){int before=shelf_focus;shelf_focus=-1;(void)draw_shelf_focus(before);}return;}
             if(event!=PN_KEY_SHORT)return;
-            if(key==PN_KEY_2){if(shelf_page->count)open_shelf_item(shelf_focus<0?0:shelf_focus);else{home_mode=false;show_shelf("",false);}}
-            else if(shelf_page->count){int next=shelf_focus<0?(key==PN_KEY_3?0:(int)shelf_page->count-1):shelf_focus+(key==PN_KEY_3?1:-1);if(next>=0 && next<(int)shelf_page->count){int before=shelf_focus;shelf_focus=next;(void)draw_shelf_focus(before);}}
+            bool spines=home_prefs.recent_style==PN_HOME_RECENT_SPINES;
+            if(key==PN_KEY_2){
+                if(!shelf_page->count){home_mode=false;show_shelf("",false);}
+                else if(spines && shelf_focus<0 && shelf_page->index)apply_selection(PN_SHELF_CONTINUE);
+                else open_shelf_item(shelf_focus<0?0:shelf_focus);
+            }else if(shelf_page->count){
+                bool previous=key==PN_KEY_1;
+                int next=shelf_focus<0?(previous?(int)shelf_page->count-1:0):shelf_focus+(previous?-1:1);
+                if(next>=0 && next<(int)shelf_page->count){int before=shelf_focus;shelf_focus=next;(void)draw_shelf_focus(before);}
+                else if(spines && (previous?shelf_page->index>0:shelf_page->more)){
+                    pending_shelf_focus=previous?-3:0;turn_shelf(previous);
+                }
+            }
             return;
         }
         // 书库统一方案A：浏览态 KEY1/KEY3 翻页、KEY2短按进入选择态、KEY2长按回主页；选择态 KEY1/KEY3 移动书目焦点（支持跨页）、KEY2短按打开、KEY2长按退出选择态。
@@ -4781,7 +4806,7 @@ static void apply_selection_inner(int selection){
             else{selected_format=last->format;strcpy(selected_path,last->path);selected_identified=last->identified;selected_expected=last->expected;selected_size=last->identified?last->size:0;start_reader();}}
     }
     else if(shelf_mode && !entertainment && selection>=0 && selection<PN_CATALOG_PAGE_MAX && shelf_page)open_shelf_item(selection);else if(shelf_mode && !entertainment && shelf_page && shelf_page->count && (selection==PN_SHELF_NEXT || selection==PN_SHELF_PREVIOUS)){
-        char cursor[PN_CATALOG_NAME_MAX];strcpy(cursor,shelf_page->items[selection==PN_SHELF_NEXT?shelf_page->count-1:0].name);show_shelf(cursor,selection==PN_SHELF_PREVIOUS);
+        turn_shelf(selection==PN_SHELF_PREVIOUS);
     }else if(selection==8){reading_menu=true;refresh_network_name();paint_transfer(true);}
     else if(selection==9){selected_path[0]=0;start_reader();}
 }

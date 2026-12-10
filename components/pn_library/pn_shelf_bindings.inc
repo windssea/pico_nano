@@ -48,6 +48,14 @@ static unsigned binding_first(size_t count,unsigned row){
     return first<count?first:(unsigned)count;
 }
 
+void pn_shelf_prepare_home_spines(pn_catalog_page_t *page){
+    page->face_count=page->count?1:0;
+    if(page->count){
+        page->face_indices[0]=0;
+        page->items[0].prefer_embedded=page->items[0].format==PN_BOOK_EPUB;
+    }
+}
+
 void pn_shelf_prepare_spines(pn_catalog_page_t *page,const pn_recent_snapshot_t *recent,uint32_t seed){
     if(!page)return;
     for(size_t i=0;i<page->count && i<PN_CATALOG_PAGE_MAX;i++)page->items[i].prefer_embedded=false;
@@ -140,7 +148,7 @@ static int binding_padding(const binding_t *book,bool right){
     while(blank<book->width && heads[right?book->width-1-blank:blank]==255)blank++;
     return blank;
 }
-static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *books,size_t count){
+static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *books,size_t count,bool upright){
     for(unsigned row=0;row<BINDING_ROWS;row++){
         const tier_t *t=&tiers[row];unsigned first=binding_first(count,row),end=binding_first(count,row+1);
         if(first==end)break;
@@ -155,7 +163,7 @@ static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *boo
             b->source_x=native_x(t->cuts[source]);b->width=native_x(t->cuts[source+1])-b->source_x;
             int top=native_y(t->top[source]),bottom=native_y(t->foot);
             b->face=(grid_box_t){0,ART_Y+top,b->width,bottom-top};
-            b->sine=binding_lean(row,i-first,n,front-first);
+            b->sine=upright?0:binding_lean(row,i-first,n,front-first);
             b->cosine=b->sine?1023:1024;
             if(i>first){
                 const binding_t *left=&books[i-1];
@@ -189,9 +197,7 @@ static void binding_local(const binding_t *b,int x,int y,int *fx,int *fy){
     *fx=b->cosine*dx+b->sine*dy+pivot*1024;
     *fy=b->cosine*dy-b->sine*dx+(b->face.h-1)*1024;
 }
-static int binding_hit(const pn_catalog_page_t *page,const pn_shelf_options_t *o,int x,int y){
-    size_t cap=pn_shelf_capacity(o),count=page->count<cap?page->count:cap;
-    binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,count);
+static int binding_hit(const binding_t *books,size_t count,int x,int y){
     int nearest=-1,best=4*1024;
     for(size_t i=0;i<count;i++){
         const binding_t *b=&books[i];int fx,fy;binding_local(b,x,y,&fx,&fy);
@@ -236,7 +242,7 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
     (void)columns;
     uint8_t line[ART_STRIDE];int line_y=-1;
     const uint8_t faces[]={3};binding_t books[PN_SPINES_PER_ROW];
-    binding_layout(faces,1,books,PN_SPINES_PER_ROW);
+    binding_layout(faces,1,books,PN_SPINES_PER_ROW,false);
     int foot=native_y(tiers[0].foot),height=w*(foot+48)/ART_W;
     if(height>h){
         int fitted=w*h/height;
