@@ -6,6 +6,7 @@
 #include "pn_favorites.h"
 #include "pn_read_marks.h"
 #include "pn_shelf_prefs.h"
+#include "pn_home_prefs.h"
 #include "pn_reading_stats.h"
 #define PN_SHELF_PREVIOUS 40
 #define PN_SHELF_NEXT 41
@@ -76,7 +77,9 @@ typedef struct {
     const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示PicoNano / Custom Home top-left text; NULL/empty shows PicoNano
     const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146原始灰阶），NULL使用默认山水 / Custom Home top banner frame (684x146 raw grayscale); NULL uses default mountains
     uint8_t home_banner_depth; ///< 首页横幅颜色深浅（PN_HOME_BANNER_DEPTH_*，0为标准）/ Home banner shade (PN_HOME_BANNER_DEPTH_*, 0 standard)
+    uint8_t home_recent_style,home_rhythm; ///< 首页最近阅读与节奏样式 / Home recent and rhythm styles
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book
+    pn_reading_month_t reading_month; ///< 本地当月日时长，仅月图使用 / Local daily dwell, used only by the monthly grid
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
     bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed

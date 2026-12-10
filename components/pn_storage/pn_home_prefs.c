@@ -1,8 +1,8 @@
 /*
  * SPDX-FileCopyrightText: 2026 pico_nano contributors
  * SPDX-License-Identifier: Apache-2.0
- * 中文：主页个性化偏好A/B存储，魔数PNHM版本1，固定252字节。
- * English: Home personalization A/B journal, magic PNHM version 1, fixed 252 bytes.
+ * 中文：主页个性化偏好A/B存储，版本5追加一个样式字节。
+ * English: Home personalization A/B journal; version 5 appends one style byte.
  */
 #include "pn_home_prefs.h"
 #include "pn_crc32.h"
@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #define PAYLOAD_SIZE (8+PN_HOME_HEADER_MAX+PN_HOME_BANNER_MAX)
-_Static_assert(PAYLOAD_SIZE<=PN_JOURNAL_PAYLOAD_MAX,"pn_home_prefs exceeds journal payload");
+_Static_assert(PAYLOAD_SIZE+1<=PN_JOURNAL_PAYLOAD_MAX,"pn_home_prefs exceeds journal payload");
 static bool valid_header(const char *s,size_t len){
     if(len>=PN_HOME_HEADER_MAX)return false;
     for(size_t i=0;i<len;i++){unsigned char c=(unsigned char)s[i];if(c<32 || c==127)return false;}
@@ -49,30 +49,36 @@ pn_status_t pn_home_prefs_files(pn_journal_files_t *f,pn_media_t *m,const pn_med
 pn_status_t pn_home_prefs_load(const pn_journal_io_t *io,pn_home_prefs_t *out){
     if(!io || !out)return PN_INVALID;
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
-    if(r.size!=PAYLOAD_SIZE || memcmp(r.payload,"PNHM",4))return PN_CORRUPT;
+    if(r.size<8 || memcmp(r.payload,"PNHM",4))return PN_CORRUPT;
     uint8_t version=r.payload[4],flags=r.payload[7],size=flags,depth=0,banner_depth=0;
+    if(r.size!=PAYLOAD_SIZE+(version==5))return PN_CORRUPT;
     if(version==3){depth=flags>>4;size=flags&15u;}
-    else if(version==4){if(flags&0xc0u)return PN_UNSUPPORTED;size=flags&3u;banner_depth=(flags>>2)&3u;depth=(flags>>4)&3u;}
-    if(version<1 || version>4 || (version==1 && flags) || size>2 || depth>2 || banner_depth>PN_HOME_BANNER_DEPTH_RAW)return PN_UNSUPPORTED;
+    else if(version==4 || version==5){if(flags&0xc0u)return PN_UNSUPPORTED;size=flags&3u;banner_depth=(flags>>2)&3u;depth=(flags>>4)&3u;}
+    if(version<1 || version>5 || (version==1 && flags) || size>2 || depth>2 || banner_depth>PN_HOME_BANNER_DEPTH_RAW)return PN_UNSUPPORTED;
+    uint8_t styles=version==5?r.payload[PAYLOAD_SIZE]:0;
+    if((styles>>2)>=PN_HOME_RHYTHM_COUNT)return PN_UNSUPPORTED;
     size_t hlen=r.payload[5],blen=r.payload[6];
     if(!valid_header((const char *)r.payload+8,hlen) || !valid_banner((const char *)r.payload+8+PN_HOME_HEADER_MAX,blen))return PN_CORRUPT;
-    pn_home_prefs_t v={.ui_size=size,.ui_depth=depth,.banner_depth=banner_depth};
+    pn_home_prefs_t v={.ui_size=size,.ui_depth=depth,.banner_depth=banner_depth,.recent_style=styles&3u,.rhythm=styles>>2};
     if(hlen)memcpy(v.header,r.payload+8,hlen);
     if(blen)memcpy(v.banner,r.payload+8+PN_HOME_HEADER_MAX,blen);
     *out=v;return PN_OK;
 }
 static size_t bounded_len(const char *s,size_t limit){size_t n=0;while(n<limit && s[n])n++;return n;}
 pn_status_t pn_home_prefs_save(const pn_journal_io_t *io,const pn_home_prefs_t *prefs){
-    if(!io || !prefs || prefs->ui_size>2 || prefs->ui_depth>2 || prefs->banner_depth>PN_HOME_BANNER_DEPTH_RAW)return PN_INVALID;
+    if(!io || !prefs || prefs->ui_size>2 || prefs->ui_depth>2 || prefs->banner_depth>PN_HOME_BANNER_DEPTH_RAW ||
+       prefs->recent_style>=PN_HOME_RECENT_COUNT || prefs->rhythm>=PN_HOME_RHYTHM_COUNT)return PN_INVALID;
     size_t hlen=bounded_len(prefs->header,PN_HOME_HEADER_MAX),blen=bounded_len(prefs->banner,PN_HOME_BANNER_MAX);
     if(!valid_header(prefs->header,hlen) || !valid_banner(prefs->banner,blen))return PN_INVALID;
-    uint8_t data[PAYLOAD_SIZE]={0};
-    memcpy(data,"PNHM",4);data[4]=prefs->banner_depth?4:prefs->ui_depth?3:prefs->ui_size?2:1;
+    uint8_t data[PAYLOAD_SIZE+1]={0};
+    bool extended=prefs->recent_style || prefs->rhythm;
+    memcpy(data,"PNHM",4);data[4]=extended?5:prefs->banner_depth?4:prefs->ui_depth?3:prefs->ui_size?2:1;
     data[7]=(uint8_t)((prefs->ui_depth<<4)|(prefs->banner_depth<<2)|prefs->ui_size);
     data[5]=(uint8_t)hlen;data[6]=(uint8_t)blen;
     if(hlen)memcpy(data+8,prefs->header,hlen);
     if(blen)memcpy(data+8+PN_HOME_HEADER_MAX,prefs->banner,blen);
-    return pn_journal_save(io,data,sizeof data);
+    data[PAYLOAD_SIZE]=(uint8_t)(prefs->recent_style|(prefs->rhythm<<2));
+    return pn_journal_save(io,data,PAYLOAD_SIZE+extended);
 }
 pn_status_t pn_home_prefs_load_dir(pn_media_t *state_media,const char *state_dir,pn_home_prefs_t *out){
     if(!state_media || !state_dir || !*state_dir || !out)return PN_INVALID;

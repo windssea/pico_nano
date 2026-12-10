@@ -88,4 +88,15 @@ with tempfile.TemporaryDirectory() as directory:
     assert home_raw[60*684+342]<home_light[60*684+342]-80,(home_raw[60*684+342],home_light[60*684+342])
     out,persist_frames=run_banner('window-close','banner-persist')
     assert persist_frames[0][60*684+342]==home_raw[60*684+342]
-    print('reading home: actual EPUB metadata/PNG cover, empty/start, continue/return, warm cache, four tabs, banner shade presets and no background overwrite passed')
+    # 最近记录随开书换位，点击须对应当前可见的前一册。/ Opening reorders recents; each tap must open the currently displayed book.
+    out,_=run('library,tap:345:350,back,home,window-close','second-book')
+    assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out
+    settings='tap:598:1150,tap:100:550'
+    for label,x,hit,book,command in (('spines',370,132,'01-file-name.epub',1041),
+                                     ('covers',480,132,'02-another.txt',1042),
+                                     ('minimal',590,300,'01-file-name.epub',1043)):
+        out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:780,back,window-close',label)
+        assert f'library_open name={book}' in out and f'settings command={command} status=0' in out,out
+    out,_=run('wait:1700,tap:500:626,back,tap:300:780,back,window-close','styles-persist')
+    assert 'stats_view open status=0' in out and 'library_open name=02-another.txt' in out,out
+    print('reading home: metadata/covers, continue, banner shades, recent style routing, rhythm settings and restart passed')

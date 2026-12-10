@@ -241,6 +241,37 @@ int main(void){
     /* 轻量底栏：1px浅灰顶线，选中项浅雾圆角胶囊配纯黑图标，未选中无底框。/ Lightweight nav bar: 1 px light rule, fog pill with ink icon for active tab, plain paper behind inactive tabs. */
     assert(pn_frame_get(&frame,342,1104)==PN_UI_SELECT && pn_frame_get(&frame,342,1105)==PN_UI_PAPER);
     assert(pn_frame_get(&frame,85-45,1135)==PN_UI_SURFACE && pn_frame_get(&frame,256-45,1135)==PN_UI_PAPER);
+    // 新样式共用同一书目索引；空列及列间距不会打开书籍。/ The new styles retain catalog indices; empty columns and gaps never open books.
+    strcpy(covers->display[1].title,"这是一本书名非常非常非常长而且不能覆盖旁边那本书的测试书");
+    for(unsigned style=PN_HOME_RECENT_SPINES;style<PN_HOME_RECENT_COUNT;style++){
+        home.home_recent_style=style;
+        for(unsigned count=2;count<=4;count++){
+            p->count=count;
+            assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+            for(unsigned i=1;i<=3;i++){
+                bool rows=style==PN_HOME_RECENT_MINIMAL;
+                int x=rows?300:132+(int)(i-1)*210,y=rows?782+(int)(i-1)*122:890;
+                assert(pn_shelf_hit_ex(p,x,y,&home)==(i<count?(int)i:-1));
+            }
+            if(style!=PN_HOME_RECENT_MINIMAL)assert(pn_shelf_hit_ex(p,236,890,&home)==-1);
+        }
+        assert(pn_shelf_render_focus(p,&font,&frame,-1,2,covers,&home)==PN_OK);
+        memcpy(before,bytes,684*1216/2);
+        assert(pn_shelf_render_ex(p,&font,&frame,2,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));
+    }
+    home.home_recent_style=PN_HOME_RECENT_LIST;home.home_rhythm=PN_HOME_RHYTHM_MONTH;
+    for(unsigned days=28;days<=31;days++){
+        home.reading_month=(pn_reading_month_t){.month=days<30?2:8,.days=days,.today=29<days?29:days,.first_weekday=6,.day_ms={1,300000,1200000,3600000}};
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+        assert(pn_frame_get(&frame,233,545)==PN_UI_PAPER && pn_frame_get(&frame,575,545)==10);
+        assert(pn_frame_get(&frame,233,568)==7 && pn_frame_get(&frame,290,568)==4 && pn_frame_get(&frame,347,568)==1);
+        for(int y=636;y<655;y++)for(int x=32;x<190;x++)assert(pn_frame_get(&frame,x,y)==PN_UI_PAPER);
+        unsigned today=home.reading_month.today+5;
+        assert(pn_frame_get(&frame,226+(int)(today%7)*57+24,536+(int)(today/7)*22)==PN_UI_INK);
+        if(days==31)assert(pn_frame_get(&frame,233,658)==PN_UI_PAPER);
+        assert(pn_shelf_hit_ex(p,500,626,&home)==PN_SHELF_READING_STATS);
+    }
+    home.home_rhythm=PN_HOME_RHYTHM_WEEK;
     /* 阅读节奏详情页、自定义主页左上角文案与顶部背景、已读标识与排序按钮。/ Reading stats view, custom Home header/banner, read badge and sort button. */
     {pn_stats_view_t sv={.summary=home.reading};strcpy(sv.date_label,"11月24日 · 周二");strcpy(sv.current_title,"测试书");
      assert(pn_stats_view_render(&sv,&font,&frame)==PN_OK && pn_stats_view_hit(80,90)==PN_STATS_BACK && pn_stats_view_hit(340,600)==-1);

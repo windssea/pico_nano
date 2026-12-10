@@ -4,6 +4,7 @@
 #pragma once
 #include "pn_journal.h"
 #include "pn_identity.h"
+#define PN_READING_MONTH_DAYS 31u ///< 月图最多显示的天数 / Maximum days in the monthly grid
 
 typedef struct {
     uint32_t day; ///< UTC+8日序加一，零表示空槽 / UTC+8 day ordinal plus one, zero for empty
@@ -22,10 +23,15 @@ typedef struct {
     unsigned weekday; ///< 周一为零 / Monday is zero
 } pn_reading_summary_t;
 typedef struct {
+    uint32_t day_ms[PN_READING_MONTH_DAYS]; ///< 本月按日正文时长，未记录与未来日期为零 / Body time by day; unrecorded and future dates are zero
+    unsigned month,today,days,first_weekday; ///< 月份、今日、月长及月初星期（周一为零）/ Month, today, length and first weekday (Monday is zero)
+} pn_reading_month_t;
+typedef struct {
     pn_media_t *media; ///< 内部状态介质，owner串行调用 / Internal state medium; serialized owner calls
     char root[PN_JOURNAL_PATH_MAX-80]; ///< 已存在状态目录 / Existing state directory
     pn_reading_book_t book; ///< 全局日志中的最新书籍事务 / Latest book transaction in the global journal
-    pn_reading_day_t global[7]; ///< 全局日时长，turns不用 / Global daily time; turns unused
+    uint64_t global_ms[PN_READING_MONTH_DAYS]; ///< 以本地日序取模的全局时长 / Global dwell indexed by local day ordinal modulo capacity
+    uint32_t global_latest; ///< 最近记录的本地日序，零表示无数据 / Latest recorded local day ordinal, zero when empty
     uint64_t last_now,last_utc,last_attempt,last_saved; ///< 单调计时、日期锚点和存档限频 / Monotonic time, date anchor and save throttling
     bool loaded,has_book,dirty,active,clocked,ticked,attempted; ///< 生命周期与计时状态 / Lifecycle and timing state
 } pn_reading_stats_t;
@@ -45,3 +51,5 @@ pn_status_t pn_reading_stats_save(pn_reading_stats_t *,uint64_t now,bool force);
 pn_status_t pn_reading_history_clear(pn_reading_stats_t *,pn_pool_t *,const pn_book_id_t *,const char *path,bool epub,uint64_t now);
 /// 只读快照；周图按已确认的当前周显示，未记录日期保持零。/ Read-only snapshot; weekly bars use the confirmed current week and leave unrecorded dates zero.
 pn_reading_summary_t pn_reading_stats_summary(const pn_reading_stats_t *,bool dated,uint64_t utc_ms);
+/// 使用调用方确认的本地年月日，返回只读月份快照。/ Read-only monthly snapshot using the caller's confirmed local calendar date.
+pn_reading_month_t pn_reading_stats_month(const pn_reading_stats_t *,uint64_t utc_ms,unsigned month,unsigned today,unsigned days);

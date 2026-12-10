@@ -15,12 +15,12 @@ def snapshot(state):
         assert data[:4] == b"PNJR" and int.from_bytes(data[-4:], "little") == zlib.crc32(data[:-4])
         records.append((int.from_bytes(data[8:16], "little"), data[16:-4]))
     payload = max(records)[1]
-    assert len(payload) == 252 and payload[:8] == b"PNRS\x01\0\0\0"
+    assert len(payload) == 296 and payload[:8] == b"PNRS\x02\0\0\0"
     value = lambda start, length=8: int.from_bytes(payload[start:start + length], "little")
     total_ms, turns = value(40), value(48)
     assert sum(value(64 + i * 16) for i in range(7)) == total_ms
     assert sum(value(60 + i * 16, 4) for i in range(7)) == turns
-    assert sum(value(172 + i * 12) for i in range(7)) == total_ms
+    assert value(168, 4) and sum(value(172 + i * 4, 4) for i in range(31)) == total_ms
     return total_ms, turns, payload[8:40]
 
 

@@ -13,6 +13,47 @@
 #define MONDAY UINT64_C(1792339200000)
 static pn_reading_stats_t fresh(pn_media_t *media,const char *root){pn_reading_stats_t s;assert(pn_reading_stats_init(&s,media,root)==PN_OK);return s;}
 static void cleanup(const char *root){DIR *d=opendir(root);assert(d);struct dirent *e;char p[512];while((e=readdir(d)))if(strcmp(e->d_name,".") && strcmp(e->d_name,"..")){snprintf(p,sizeof p,"%s/%s",root,e->d_name);assert(!unlink(p));}assert(!closedir(d) && !rmdir(root));}
+static void put32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(8*i));}
+static void monthly(pn_media_t *media){
+    char root[]="/tmp/pn-monthly-XXXXXX";assert(mkdtemp(root));
+    char a[128],b[128];snprintf(a,sizeof a,"%s/reading.a",root);snprintf(b,sizeof b,"%s/reading.b",root);
+    // 旧版夹具保存跨年的 UTC+8 日期槽。/ Write a legacy fixture with UTC+8 buckets spanning New Year.
+    const uint64_t day_ms=86400000u,jan1=UINT64_C(1798732800000);
+    uint32_t jan1_day=(uint32_t)((jan1+28800000u)/day_ms)+1;
+    uint8_t legacy[252]={0};memcpy(legacy,"PNRS",4);legacy[4]=1;legacy[8]=1;
+    for(unsigned i=0;i<3;i++){
+        uint32_t day=jan1_day-1+i;
+        uint8_t *slot=legacy+168+12*(day%7);
+        put32(slot,day);put32(slot+4,60000u*(i+1));
+    }
+    pn_media_lease_t lease;pn_journal_files_t files;pn_journal_io_t io;
+    assert(pn_media_acquire(media,PN_MEDIA_WRITE,&lease)==PN_OK);
+    assert(pn_journal_files_init(&files,media,&lease,a,b,&io)==PN_OK);
+    assert(pn_journal_save(&io,legacy,sizeof legacy)==PN_OK && pn_media_release(media,&lease)==PN_OK);
+    pn_reading_stats_t s=fresh(media,root);assert(pn_reading_stats_load(&s)==PN_OK);
+    pn_reading_summary_t week=pn_reading_stats_summary(&s,true,jan1);
+    assert(week.weekday==4 && week.week_ms[3]==60000 && week.week_ms[4]==120000 && week.week_ms[5]==0);
+    pn_reading_month_t month=pn_reading_stats_month(&s,jan1,1,1,31);
+    assert(month.first_weekday==4 && month.day_ms[0]==120000 && !month.day_ms[1]);
+    for(unsigned i=2;i<31;i++){
+        uint64_t utc=jan1+i*day_ms;
+        pn_reading_stats_gate(&s,1000u+i*2000u,true,true,utc);
+        pn_reading_stats_gate(&s,2000u+i*2000u,false,true,utc+1000u);
+    }
+    assert(pn_reading_stats_save(&s,100000,true)==PN_OK);
+    s=fresh(media,root);assert(pn_reading_stats_load(&s)==PN_OK);
+    month=pn_reading_stats_month(&s,jan1+30*day_ms,1,31,31);
+    assert(month.day_ms[0]==120000 && month.day_ms[1]==180000);
+    for(unsigned i=2;i<31;i++)assert(month.day_ms[i]==1000);
+    // 下个月没有累计；回拨到已淘汰的日序也不能清除较新的时长。/ A new month has no dwell; rollback to an expired ordinal cannot clear newer dwell.
+    month=pn_reading_stats_month(&s,jan1+31*day_ms,2,1,28);
+    assert(month.days==28 && month.first_weekday==0 && month.day_ms[0]==0);
+    pn_reading_stats_gate(&s,101000,true,true,jan1-day_ms);
+    pn_reading_stats_gate(&s,102000,false,true,jan1-day_ms+1000);
+    month=pn_reading_stats_month(&s,jan1+30*day_ms,1,31,31);
+    assert(month.day_ms[30]==1000);
+    cleanup(root);
+}
 int main(void){
     char path[]="/tmp/pn-reading-XXXXXX";assert(mkdtemp(path));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     pn_book_id_t a={{1}},b={{2}};pn_reading_stats_t s=fresh(&media,path);assert(!s.loaded && !s.has_book && !s.dirty);
@@ -59,5 +100,6 @@ int main(void){
     assert(recent.count==1 && !memcmp(&recent.items[0].book,&a,sizeof a));assert(pn_media_release(&media,&held)==PN_OK && !pool.used);
     char fpath[512];for(unsigned i=0;i<2;i++){snprintf(fpath,sizeof fpath,"%s/reading.%c",path,'a'+i);FILE *f=fopen(fpath,"wb");assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));}
     s=fresh(&media,path);assert(pn_reading_stats_select(&s,&a)==PN_CORRUPT && !s.loaded && !s.has_book);assert(pn_reading_stats_save(&s,10000,true)==PN_OK && !s.dirty);
-    assert(!pn_media_active(&media));cleanup(path);puts("reading_stats: gating, date split, correction, persistence, switching, retry and corrupt preservation passed");return 0;
+    assert(!pn_media_active(&media));cleanup(path);monthly(&media);
+    puts("reading_stats: gating, date split, correction, persistence, switching, retry, corrupt preservation and monthly migration passed");return 0;
 }
