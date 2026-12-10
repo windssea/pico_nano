@@ -28,7 +28,11 @@
 #define PN_SBAR_UI_USE_GLOBAL 31 ///< 清除本书独立状态栏并恢复跟随全局设置 / Clear per-book status bar override and follow global
 
 #define PN_SBAR_UI_STEP_BASE 32 ///< 32..34：间距步进 ×1 / ×5 / ×10 / Edge spacing multipliers
-#define PN_SBAR_UI_LAST (PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_COUNT-1) ///< 最后一个有效动作 / Last valid editor action
+#define PN_SBAR_UI_LEFT_DEC (PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_COUNT) ///< 减左侧偏移 / Decrease left inset offset
+#define PN_SBAR_UI_LEFT_INC (PN_SBAR_UI_LEFT_DEC+1) ///< 加左侧偏移 / Increase left inset offset
+#define PN_SBAR_UI_RIGHT_DEC (PN_SBAR_UI_LEFT_DEC+2) ///< 减右侧偏移 / Decrease right inset offset
+#define PN_SBAR_UI_RIGHT_INC (PN_SBAR_UI_LEFT_DEC+3) ///< 加右侧偏移 / Increase right inset offset
+#define PN_SBAR_UI_LAST PN_SBAR_UI_RIGHT_INC ///< 最后一个有效动作 / Last valid editor action
 
 /// 状态栏设置页作用域 / Scope mode for the shared visual status-bar settings UI
 typedef enum {

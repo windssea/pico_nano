@@ -19,22 +19,49 @@ static void slot_text(char *buf,size_t cap,uint8_t slot_kind,const pn_reader_bar
         default:break;
     }
 }
-pn_status_t pn_sbar_slot(pn_font_t *ui,pn_frame_t *frame,uint8_t slot_kind,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,int x,int w,int baseline,int bar_y,int bar_h,pn_align_t align){
-    if(slot_kind==PN_SBAR_SLOT_NONE || w<=4)return PN_OK;
-    if(slot_kind==PN_SBAR_SLOT_BATTERY){
-        int bw=32,bh=18,by=bar_y+(bar_h-bh)/2;
-        int bx=(align==PN_ALIGN_RIGHT)?(x+w-bw):(align==PN_ALIGN_CENTER)?(x+(w-bw)/2):x;
-        pn_w_battery_status(frame,bx,by,bw,bh,st->battery,st->charging,PN_UI_MUTED);
-        if(w>=bw+44){
-            char bp[12];if(st->battery>=0)snprintf(bp,sizeof bp,"%d%%",st->battery);else snprintf(bp,sizeof bp,"--%%");
-            if(align==PN_ALIGN_RIGHT)return pn_w_text_ex(ui,frame,bp,x,baseline,bx-x-6,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-            if(align==PN_ALIGN_LEFT)return pn_w_text_ex(ui,frame,bp,bx+bw+6,baseline,x+w-(bx+bw+6),PN_ALIGN_LEFT,PN_UI_MUTED,false);
-        }
-        return PN_OK;
+static pn_status_t horizontal_value(pn_font_t *font,pn_frame_t *frame,const char *text,int x,int baseline,int w,pn_align_t align){
+    int width=0,original=font->pixels;
+    pn_status_t status=pn_w_text_width(font,text,&width);
+    if(status!=PN_OK)return status;
+    // 窄槽缩小整个数值，避免显示有歧义的截断百分比或页码。/ Fit the whole value in narrow slots so percentages and page numbers stay unambiguous.
+    if(width>=w){
+        int pixels=original*(w-1)/width;
+        if(pixels<(int)PN_SBAR_FONT_MIN)return PN_OK;
+        status=pn_font_size(font,pixels);
+        if(status==PN_OK)status=pn_w_text_width(font,text,&width);
     }
-    char buf[96];slot_text(buf,sizeof buf,slot_kind,info,st);
-    if(!buf[0])return PN_OK;
-    return pn_w_text_ex(ui,frame,buf,x,baseline,w,align,PN_UI_MUTED,false);
+    if(status==PN_OK && width<w)status=pn_w_text_ex(font,frame,text,x,baseline,w,align,PN_UI_MUTED,false);
+    pn_status_t restored=pn_font_size(font,original);
+    return status==PN_OK?restored:status;
+}
+static pn_status_t horizontal_slot(pn_font_t *ui,pn_frame_t *frame,uint8_t kind,
+    const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,int x,int w,int baseline,int y,int h,pn_align_t align){
+    if(kind==PN_SBAR_SLOT_NONE || w<=4)return PN_OK;
+    // 4bpp 子视图裁掉字形侧承和加深像素，保持文字与相邻槽分离。/ The packed subview clips glyph overhang and darkening at the slot boundary.
+    pn_frame_t cell={frame->pixels+(size_t)y*frame->stride+x/2,w,h,frame->stride};
+    baseline-=y;
+    if(kind==PN_SBAR_SLOT_BATTERY){
+        int bw=32,bh=18,by=(h-bh)/2;
+        if(w<bw)return PN_OK;
+        int bx=align==PN_ALIGN_RIGHT?w-bw:align==PN_ALIGN_CENTER?(w-bw)/2:0;
+        pn_w_battery_status(&cell,bx,by,bw,bh,st->battery,st->charging,PN_UI_MUTED);
+        if(w<bw+44 || align==PN_ALIGN_CENTER)return PN_OK;
+        char pct[12];
+        if(st->battery>=0)snprintf(pct,sizeof pct,"%d%%",st->battery);
+        else snprintf(pct,sizeof pct,"--%%");
+        return horizontal_value(ui,&cell,pct,align==PN_ALIGN_RIGHT?0:bw+6,baseline,w-bw-6,align);
+    }
+    // 标题直接用来源字符串，由现有文本组件按像素省略。/ Send titles directly to the existing pixel-based elision.
+    char buf[96];
+    const char *text=buf;
+    if(kind==PN_SBAR_SLOT_BOOK)text=info->book;
+    else if(kind==PN_SBAR_SLOT_CHAPTER)text=info->chapter && *info->chapter?info->chapter:info->book;
+    else{
+        slot_text(buf,sizeof buf,kind,info,st);
+        return *buf?horizontal_value(ui,&cell,buf,0,baseline,w,align):PN_OK;
+    }
+    if(!text || !*text)return PN_OK;
+    return pn_w_text_ex(ui,&cell,text,0,baseline,w,align,PN_UI_MUTED,false);
 }
 static void slot_bounds(const uint8_t *slots,int *sx,int *sw){
     // 5格宽：相邻槽位为空时，中间章节/书名槽自动向两侧扩展，左右槽也可向内侧空槽扩展，避免不必要截断。
@@ -48,14 +75,61 @@ static void slot_bounds(const uint8_t *slots,int *sx,int *sw){
     else if(slots[3]==PN_SBAR_SLOT_NONE){sw[2]=304;}
 }
 static const pn_align_t aligns[5]={PN_ALIGN_LEFT,PN_ALIGN_LEFT,PN_ALIGN_CENTER,PN_ALIGN_RIGHT,PN_ALIGN_RIGHT};
-pn_status_t pn_sbar_row(pn_font_t *ui,pn_frame_t *frame,const uint8_t *slots,const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st,int baseline,int text_y,int text_h){
+// 将旧栏宽坐标映射到新留白内区，按半字节对齐子视图。/ Map legacy coordinates into the new inset span on packed-byte boundaries.
+static int row_x(int width,int x){
+    return ((x-PN_SBAR_SIDE_BASE)*width/(PN_UI_WIDTH-2*PN_SBAR_SIDE_BASE))&~1;
+}
+static pn_status_t horizontal_row(pn_font_t *ui,pn_frame_t *frame,const uint8_t *slots,const pn_reader_bar_info_t *info,
+    const pn_w_status_snapshot_t *st,int baseline,int y,int h){
     int sx[5],sw[5];slot_bounds(slots,sx,sw);
+    // 左槽和中槽同时使用空白第二槽时，各取一半借位。/ Share the empty second slot when both adjacent cells borrow it.
+    if(slots[0] && !slots[1] && slots[2]){
+        sw[2]-=182-sx[2];sx[2]=182;sw[0]=174-sx[0];
+    }
     pn_status_t s=PN_OK;
     for(unsigned i=0;i<5 && s==PN_OK;i++){
-        if(slots[i]==PN_SBAR_SLOT_NONE)continue;
-        s=pn_sbar_slot(ui,frame,slots[i],info,st,sx[i],sw[i],baseline,text_y,text_h,aligns[i]);
+        int x=row_x(frame->width,sx[i]),end=row_x(frame->width,sx[i]+sw[i]);
+        s=horizontal_slot(ui,frame,slots[i],info,st,x,end-x,baseline,y,h,aligns[i]);
     }
     return s;
+}
+
+pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status_bar_prefs_t *cfg,
+    const pn_reader_bar_info_t *info,const pn_w_status_snapshot_t *st){
+    if(!font || !font->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT ||
+       !info || !st || pn_status_bar_prefs_validate(cfg)!=PN_OK)return PN_INVALID;
+    if(cfg->position==PN_SBAR_POS_OFF)return PN_OK;
+    int left=PN_SBAR_SIDE_BASE+cfg->left_offset_px,right=PN_SBAR_SIDE_BASE+cfg->right_offset_px;
+    pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
+    int fpx=cfg->font_px,h=pn_status_bar_text_height(fpx),original=font->pixels;
+    int track=cfg->progress_bar==PN_SBAR_PROG_OFF?0:6;
+    bool draft=info->draft_hint && *info->draft_hint;
+    pn_status_t s=pn_font_size(font,fpx);
+    for(int bottom=0;bottom<=1 && s==PN_OK;bottom++){
+        if(cfg->position==(bottom?PN_SBAR_POS_TOP:PN_SBAR_POS_BOTTOM))continue;
+        int track_h=!bottom && cfg->position==PN_SBAR_POS_DUAL?0:track;
+        int y=bottom?PN_UI_HEIGHT-cfg->margin_px-h:cfg->margin_px+track_h;
+        int baseline=y+h-(h-fpx)/2-2;
+        const uint8_t *slots=bottom && cfg->position==PN_SBAR_POS_DUAL?cfg->bottom_slots:cfg->slots;
+        if(track_h && !draft){
+            int basis=cfg->progress_bar==PN_SBAR_PROG_CHAPTER?info->chapter_basis:info->book_basis;
+            int ty=y-track_h+1;
+            pn_frame_rect(&band,0,ty,band.width,2,12);
+            if(basis>=0 && basis<=10000)pn_frame_rect(&band,0,ty,band.width*basis/10000,3,PN_UI_INK);
+        }
+        if(draft && (bottom || cfg->position==PN_SBAR_POS_TOP)){
+            int hint=row_x(band.width,456);
+            s=pn_w_text_ex(font,&band,info->draft_hint,0,baseline,row_x(band.width,444),PN_ALIGN_LEFT,PN_UI_INK,false);
+            if(s==PN_OK)s=pn_w_text_ex(font,&band,"点击返回设置",hint,baseline,band.width-hint,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+        }else if(bottom && info->show_return){
+            s=pn_w_text_ex(font,&band,"< 返回跳转前位置",0,baseline,row_x(band.width,424),PN_ALIGN_LEFT,PN_UI_INK,true);
+            uint8_t kind=slots[4]?slots[4]:cfg->position==PN_SBAR_POS_DUAL?PN_SBAR_SLOT_PROGRESS:PN_SBAR_SLOT_BATTERY;
+            int x=row_x(band.width,480);
+            if(s==PN_OK)s=horizontal_slot(font,&band,kind,info,st,x,band.width-x,baseline,y,h,PN_ALIGN_RIGHT);
+        }else s=horizontal_row(font,&band,slots,info,st,baseline,y,h);
+    }
+    pn_status_t restored=pn_font_size(font,original);
+    return s==PN_OK?restored:s;
 }
 
 pn_reading_rails_t pn_reading_rails(const pn_style_t *s,pn_status_bar_prefs_t cfg){

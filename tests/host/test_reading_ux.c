@@ -115,6 +115,7 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     pn_status_bar_prefs_t prefs;
     assert(pn_journal_save(&io, payload, 16) == PN_OK);
     assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 18 && prefs.margin_px == 24);
+    assert(prefs.left_offset_px == 0 && prefs.right_offset_px == 0);
     payload[4] = 2;
     payload[8] = 1;
     assert(pn_journal_save(&io, payload, sizeof payload) == PN_OK);
@@ -129,6 +130,14 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     prefs.margin_px = 400;
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 4);
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    prefs.left_offset_px = PN_SBAR_SIDE_MIN;
+    prefs.right_offset_px = PN_SBAR_SIDE_MAX;
+    assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK);
+    assert(record.size == 23 && record.payload[4] == 5 && record.payload[21] == 0 && record.payload[22] == 160);
+    assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    prefs.left_offset_px = 1;
+    assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
+    prefs.left_offset_px = 0;
     prefs.margin_px = 402;
     assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
     prefs = pn_status_bar_prefs_default();
@@ -162,6 +171,50 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     pn_status_bar_set_active(NULL);
 }
 
+static void test_status_bar_side_pixels(pn_pool_t *pool, pn_frame_t *frame) {
+    pn_font_t font = {0};
+    pn_text_source_t source = pn_font_builtin_source();
+    assert(pn_font_open(&font, pool, &source, 24) == PN_OK);
+    font.interface_text = true;
+    pn_status_bar_prefs_t prefs = pn_status_bar_prefs_default();
+    prefs.enabled = 1;
+    prefs.font_px = 36;
+    prefs.slots[0] = PN_SBAR_SLOT_BOOK;
+    prefs.slots[2] = PN_SBAR_SLOT_CHAPTER;
+    prefs.slots[3] = PN_SBAR_SLOT_CHAPTER_PAGES;
+    memcpy(prefs.bottom_slots, prefs.slots, sizeof prefs.slots);
+    pn_reader_bar_info_t info = {.chapter="第九章 春日 9 / 雨后长标题 ABCDEF", .book="远山 PicoNano",
+        .book_basis=10000, .chapter_basis=8400, .chapter_page=120, .chapter_pages=123};
+    const pn_w_status_snapshot_t live = {.clock="12:34", .battery=100, .charging=true};
+    const int offsets[][2] = {{0,0},{-24,136},{136,-24},{136,136}};
+    for(int scale=0;scale<=2;scale+=2){
+        pn_w_set_system_size((uint8_t)scale);
+        for(unsigned i=0;i<sizeof offsets/sizeof offsets[0];i++){
+            prefs.left_offset_px=(int16_t)offsets[i][0];
+            prefs.right_offset_px=(int16_t)offsets[i][1];
+            int left=24+prefs.left_offset_px,end=660-prefs.right_offset_px;
+            for(int pos=PN_SBAR_POS_TOP;pos<=PN_SBAR_POS_DUAL;pos++){
+                prefs.position=(uint8_t)pos;
+                pn_frame_clear(frame,15);
+                assert(pn_sbar_horizontal(&font,frame,&prefs,&info,&live)==PN_OK && font.pixels==24);
+                unsigned ink=0;
+                for(int y=0;y<PN_UI_HEIGHT;y++)for(int x=0;x<PN_UI_WIDTH;x++){
+                    if(pn_frame_get(frame,x,y)==15)continue;
+                    assert(x>=left && x<end && (y<80 || y>=PN_UI_HEIGHT-80));
+                    ink++;
+                }
+                assert(pos==PN_SBAR_POS_OFF?!ink:ink>0);
+                if(pos!=PN_SBAR_POS_OFF){
+                    int ty=pos==PN_SBAR_POS_TOP?9:PN_UI_HEIGHT-8-pn_status_bar_text_height(36)-6+1;
+                    assert(pn_frame_get(frame,left,ty)==PN_UI_INK && pn_frame_get(frame,end-1,ty)==PN_UI_INK);
+                }
+            }
+        }
+    }
+    pn_w_set_system_size(0);
+    pn_font_close(&font);
+}
+
 int main(void) {
     char root[] = "/tmp/pn-reading-ux-XXXXXX";
     assert(mkdtemp(root));
@@ -185,6 +238,8 @@ int main(void) {
     test_status_bar_versions(root, &state_media);
     screen_t *scr = calloc(1, sizeof *scr);
     assert(scr);
+    assert(pn_frame_bind(&scr->last_frame,scr->last_pixels,sizeof scr->last_pixels,PN_UI_WIDTH,PN_UI_HEIGHT));
+    test_status_bar_side_pixels(&pool,&scr->last_frame);
 
     /* 1. 可视化状态栏设置、屏幕手势/触控区与三键/摘录/自动翻页设置。
      * 1. Visual Status Bar, Screen Gestures, Tap Zones, and 3-Key/Highlight/Auto-Turn settings. */
@@ -198,6 +253,11 @@ int main(void) {
     scr->capture_name = "ux_status_bar_default";
     assert(pn_settings_ui_event(&set, PN_SETUI_STATUS_BAR, present, scr) == PN_OK);
     assert(set.status_bar.enabled == 0 && set.status_bar.position == PN_SBAR_POS_DUAL);
+    assert(pn_settings_ui_hit(&set,78,1008)==PN_SETUI_SBAR_SIDE);
+    assert(pn_settings_ui_hit(&set,610,1008)==PN_SETUI_SBAR_SIDE+3);
+    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE,present,scr)==PN_OK && set.status_bar.left_offset_px==-2);
+    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE+3,present,scr)==PN_OK && set.status_bar.right_offset_px==2);
+    assert(!set.status_bar.enabled);
     // 默认双栏下可直接配置上下两栏的格子（顶栏第2格=书名，底栏第3格=节号）。
     // Dual bar supports configuring both top and bottom slots (top slot 1 = book, bottom slot 2 = section).
     assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_SLOT + 1, present, scr) == PN_OK);
@@ -263,6 +323,13 @@ int main(void) {
         pn_status_bar_set_active(&dual);
         pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
         assert(rl > 0 && rr > 0);
+        pn_status_bar_prefs_t wide_left=dual;
+        wide_left.left_offset_px=PN_SBAR_SIDE_MIN;
+        wide_left.right_offset_px=PN_SBAR_SIDE_MAX;
+        pn_status_bar_set_active(&wide_left);
+        int same_l=0,same_r=0;
+        pn_reader_bar_rail_insets(&vstyle,&same_l,&same_r);
+        assert(same_l==rl && same_r==rr);
         assert(pn_reader_bar_hit_style(rl / 2, 600, &vstyle, false) == 14);
         assert(pn_reader_bar_hit_style(684 - rr / 2, 600, &vstyle, false) == 14);
         assert(pn_reader_bar_hit_style(342, 1190, &vstyle, false) == -1);
@@ -473,6 +540,23 @@ int main(void) {
     pn_reader_app_t app = {0};
     assert(pn_reader_app_open(&app, &pool, book, NULL, state, 44, 0) == PN_OK);
     assert(pn_reader_app_step(&app, PN_APP_OPEN, 10, present, scr) == PN_OK);
+    // 刷新时只改变状态带像素，确认位置和正文保持一致。/ A live refresh changes strip pixels while preserving confirmed position and body.
+    {
+        uint8_t *before=malloc(sizeof scr->last_pixels);
+        assert(before);
+        memcpy(before,scr->last_pixels,sizeof scr->last_pixels);
+        pn_txt_progress_t position={0};
+        assert(pn_reader_app_progress(&app,&position)==PN_OK);
+        uint64_t offset=position.source_offset;
+        pn_w_set_clock("08:59");
+        assert(pn_reader_app_status_refresh(&app,present,scr)==PN_OK);
+        assert(memcmp(before,scr->last_pixels,80*scr->last_frame.stride)!=0);
+        assert(!memcmp(before+80*scr->last_frame.stride,scr->last_pixels+80*scr->last_frame.stride,
+            (PN_UI_HEIGHT-80)*scr->last_frame.stride));
+        assert(pn_reader_app_progress(&app,&position)==PN_OK && position.source_offset==offset);
+        assert(pn_reader_app_status_refresh(&app,present,scr)==PN_EMPTY);
+        free(before);
+    }
 
     pn_style_ui_t sui = {0};
     assert(pn_style_ui_open_guide(&sui, &app, 20, present, scr) == PN_OK && sui.active && sui.guide_sheet);

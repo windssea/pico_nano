@@ -20,8 +20,7 @@ typedef struct {
 } pn_reading_rails_t;
 /// 计算竖排栏和正文的边界。/ Determine rail and text bounds in portrait pixels.
 pn_reading_rails_t pn_reading_rails(const pn_style_t *,pn_status_bar_prefs_t);
-/// 根据相同的槽位数据绘制一项或水平一行。/ Paint one slot or a horizontal row from the shared status snapshot.
-pn_status_t pn_sbar_slot(pn_font_t *,pn_frame_t *,uint8_t,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,int,int,int,int,int,pn_align_t);
-pn_status_t pn_sbar_row(pn_font_t *,pn_frame_t *,const uint8_t *,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,int,int,int);
+/// 按快照叠画横排自定义状态栏，背景由调用方准备。/ Composite custom horizontal bars from a snapshot over caller-provided paper.
+pn_status_t pn_sbar_horizontal(pn_font_t *,pn_frame_t *,const pn_status_bar_prefs_t *,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *);
 /// 叠印竖排栏，更新时只还原原有栏带。/ Composite the vertical rails and restore just their strips on update.
 pn_status_t pn_reading_rails_draw(pn_pool_t *,pn_font_t *,pn_font_t *,pn_frame_t *,const pn_style_t *,pn_status_bar_prefs_t,const pn_reader_bar_info_t *,const pn_w_status_snapshot_t *,const pn_paper_t *,bool);

@@ -514,9 +514,7 @@ static pn_status_t render_impl(app_t *a,pn_frame_t *frame,const pn_reader_receip
     bool restore_sidebar=a->resume_pixels_ready && a->style.vertical;
     if(a->resume_pixels_ready){
         a->resume_pixels_ready=false;missing=a->resume_missing;s=ensure_body(a,a->style.pixels);
-        int top_in=0,bot_in=0;pn_status_bar_insets(a->style.hide_bars || a->style.vertical,&top_in,&bot_in);
-        if(s==PN_OK && top_in>0)s=pn_paper_region_style(&a->paper,&a->style,frame,0,top_in);
-        if(s==PN_OK && bot_in>0)s=pn_paper_region_style(&a->paper,&a->style,frame,1216-bot_in,bot_in);
+        if(s==PN_OK)s=pn_reader_bar_restore_paper(&a->paper,&a->style,frame);
     }else if(a->first_paint.ready && frame->pixels==a->frame.pixels && pn_first_paint_matches(&a->first_paint,receipt->token,receipt->ticket)){
         pn_profile_span_t span;pn_profile_begin(&span,a->pool,"txt.first.use");
         s=pn_font_chain_validate(chain(a));if(s==PN_OK)s=pn_style_fonts_validate(&a->special_fonts);missing=a->first_paint.missing;a->first_paint.ready=false;pn_profile_end(&span,s);
@@ -1078,11 +1076,8 @@ pn_status_t pn_reader_app_status_refresh(pn_reader_app_t *app,pn_reader_present_
     resume_abort_retry(a);
     if(a->style.vertical || pn_status_bar_active().enabled){
         if(!a->style.vertical && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
-        int top_in=0,bot_in=0;pn_status_bar_insets(false,&top_in,&bot_in);
-        if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL){
-            if(top_in>0)status=pn_paper_region_style(&a->paper,&a->style,&a->frame,0,top_in);
-            if(status==PN_OK && bot_in>0)status=pn_paper_region_style(&a->paper,&a->style,&a->frame,1216-bot_in,bot_in);
-        }
+        if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+            status=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
         pn_reader_receipt_t fake={.anchor=a->reader.visible};
         if(status==PN_OK)status=paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true);
     }else{
@@ -1110,7 +1105,13 @@ pn_status_t pn_reader_app_resume(pn_reader_app_t *app,uint64_t now,pn_reader_pre
     }
     pn_w_status_snapshot_t current=pn_w_status_snapshot();
     if(!a->style.hide_bars && a->ui.impl && (current.battery!=a->status.battery || current.charging!=a->status.charging || strcmp(current.clock,a->status.clock))){
-        if(a->style.vertical || pn_status_bar_active().enabled){pn_reader_receipt_t fake={.anchor=a->reader.visible};if(paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true)==PN_OK)a->status=current;}
+        if(a->style.vertical || pn_status_bar_active().enabled){
+            pn_status_t restored=PN_OK;
+            if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+                restored=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
+            pn_reader_receipt_t fake={.anchor=a->reader.visible};
+            if(restored==PN_OK && paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true)==PN_OK)a->status=current;
+        }
         else if(pn_paper_region_style(&a->paper,&a->style,&a->frame,0,PN_READER_TOP)==PN_OK && pn_reader_status_text(&a->ui,&a->frame)==PN_OK)a->status=current;
     }
     status=present(ctx,&a->frame,PN_REFRESH_GC16);a->last_now=now;

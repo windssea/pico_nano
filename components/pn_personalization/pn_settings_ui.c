@@ -236,7 +236,7 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=draw_main_row(font,f,"翻页与按键",keys_sub,PN_ICON_SETTINGS,READ_CARD_Y+MAIN_ROW_H,false);
     char sbar_sub[80];
     if(!ui->status_bar.enabled){
-        snprintf(sbar_sub,sizeof sbar_sub,"双栏（默认）· 点击自定义上下内容");
+        snprintf(sbar_sub,sizeof sbar_sub,"经典双栏 · 可调横排左右边距");
     }else if(ui->status_bar.position==PN_SBAR_POS_OFF){
         snprintf(sbar_sub,sizeof sbar_sub,"自定义 · 已关闭阅读状态栏");
     }else{
@@ -766,33 +766,6 @@ static pn_status_t draw_global_chapter(su_t *u){
 }
 /* 全局排版 1:1 样页绘制（供「整页预览」与半屏「全局阅读线微调」共用，纯绘制零额外内存）。
  * 1:1 global typesetting sample page renderer shared by Full-Screen Preview and Half-Screen Guide Micro-Editor (pure draw, zero extra RAM). */
-static pn_status_t draw_preview_sbar_slots(pn_font_t *font,pn_frame_t *f,const uint8_t *slots,int bar_y,int bar_h,int fpx){
-    static const pn_align_t aligns[5]={PN_ALIGN_LEFT,PN_ALIGN_LEFT,PN_ALIGN_CENTER,PN_ALIGN_RIGHT,PN_ALIGN_RIGHT};
-    int sx[5]={24,134,234,450,540},sw[5]={104,96,216,86,120};
-    if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE && slots[2]==PN_SBAR_SLOT_NONE)sw[0]=360;
-    else if(slots[0]!=PN_SBAR_SLOT_NONE && slots[1]==PN_SBAR_SLOT_NONE)sw[0]=200;
-    if(slots[1]==PN_SBAR_SLOT_NONE && slots[3]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=392;}
-    else if(slots[1]==PN_SBAR_SLOT_NONE){sx[2]=140;sw[2]=304;}
-    else if(slots[3]==PN_SBAR_SLOT_NONE)sw[2]=304;
-    pn_status_t s=pn_font_size(font,fpx);
-    int baseline=bar_y+(bar_h+fpx)/2-2;
-    for(unsigned i=0;i<5 && s==PN_OK;i++){
-        uint8_t k=slots[i];if(k==PN_SBAR_SLOT_NONE)continue;
-        if(k==PN_SBAR_SLOT_BATTERY){
-            int bw=32,bh=18,by=bar_y+(bar_h-bh)/2;
-            int bx=(aligns[i]==PN_ALIGN_RIGHT)?(sx[i]+sw[i]-bw):(aligns[i]==PN_ALIGN_CENTER)?(sx[i]+(sw[i]-bw)/2):sx[i];
-            pn_w_battery_status(f,bx,by,bw,bh,76,false,PN_UI_MUTED);
-            if(sw[i]>=bw+44){
-                if(aligns[i]==PN_ALIGN_RIGHT)s=pn_w_text_ex(font,f,"76%",sx[i],baseline,bx-sx[i]-6,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-                else if(aligns[i]==PN_ALIGN_LEFT)s=pn_w_text_ex(font,f,"76%",bx+bw+6,baseline,sx[i]+sw[i]-(bx+bw+6),PN_ALIGN_LEFT,PN_UI_MUTED,false);
-            }
-            continue;
-        }
-        const char *txt=k==PN_SBAR_SLOT_TIME?"12:00":k==PN_SBAR_SLOT_CHAPTER?"第一章 拾起阅读":k==PN_SBAR_SLOT_BOOK?"全局排版示例":k==PN_SBAR_SLOT_PROGRESS?"书42%":k==PN_SBAR_SLOT_SECTION?"1/12":k==PN_SBAR_SLOT_CHAPTER_PERCENT?"章68%":k==PN_SBAR_SLOT_CHAPTER_PAGES?"3/8":"";
-        if(*txt)s=pn_w_text_ex(font,f,txt,sx[i],baseline,sw[i],aligns[i],PN_UI_MUTED,false);
-    }
-    return s;
-}
 static void close_sample_body(su_t *u){
     (void)pn_font_asset_close(&u->sample_body);
     (void)pn_font_asset_close(&u->sample_fallback);
@@ -996,31 +969,25 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
         if(!st->hide_bars && !st->vertical){
             if(sb->enabled){
-                int fpx=sb->font_px,bar_h=pn_status_bar_text_height(fpx),mg=(int)sb->margin_px;
-                int progress_h=sb->progress_bar==PN_SBAR_PROG_OFF?0:6;
-                if(sb->position==PN_SBAR_POS_DUAL){
-                    s=draw_preview_sbar_slots(font,f,sb->slots,mg,bar_h,fpx);
-                }
-                if(s==PN_OK && sb->position!=PN_SBAR_POS_OFF){
-                    int y0=sb->position==PN_SBAR_POS_TOP?mg:H-mg-bar_h-progress_h;
-                    if(progress_h){pn_frame_rect(f,24,y0+1,W-48,2,12);pn_frame_rect(f,24,y0+1,260,3,PN_UI_INK);}
-                    const uint8_t *slots=sb->position==PN_SBAR_POS_DUAL?sb->bottom_slots:sb->slots;
-                    s=draw_preview_sbar_slots(font,f,slots,y0+progress_h,bar_h,fpx);
-                }
+                pn_reader_bar_info_t sample={.chapter="第一章 拾起阅读",.book="全局排版示例",.section="1/12",
+                    .book_basis=4200,.chapter_basis=6800,.chapter_page=3,.chapter_pages=8};
+                pn_w_status_snapshot_t live={.clock="12:00",.battery=76};
+                s=pn_sbar_horizontal(font,f,sb,&sample,&live);
             }else{
-                pn_w_battery_status(f,620,6,32,18,76,false,PN_UI_MUTED);
+                int left=PN_UI_MARGIN+sb->left_offset_px,right=W-PN_UI_MARGIN-sb->right_offset_px;
+                pn_w_battery_status(f,right-32,6,32,18,76,false,PN_UI_MUTED);
                 s=pn_font_size(font,20);
-                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",410,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
-                int track=W-2*PN_UI_MARGIN,fill=track*42/100;
-                pn_w_round_fill(f,PN_UI_MARGIN,1138,track,4,2,10);
-                pn_w_round_fill(f,PN_UI_MARGIN,1138,fill,4,2,PN_UI_INK);
-                pn_w_dot(f,(float)(PN_UI_MARGIN+fill),1140.0f,7.0f,PN_UI_INK);
+                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",right-242,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+                int track=right-left,fill=track*42/100;
+                pn_w_round_fill(f,left,1138,track,4,2,10);
+                pn_w_round_fill(f,left,1138,fill,4,2,PN_UI_INK);
+                pn_w_dot(f,(float)(left+fill),1140.0f,7.0f,PN_UI_INK);
                 int fpx=pn_style_footer_pixels(st);
                 if(s==PN_OK)s=pn_font_size(font,fpx);
                 const char *fl=st->footer_title_mode==1?"第一章 拾起阅读":st->footer_title_mode==2?"全局排版示例":st->footer_title_mode==3?"":"第 1/12 节";
                 int base=1192+(fpx-26)/3;
-                if(s==PN_OK && *fl)s=pn_w_text(font,f,fl,PN_UI_MARGIN,base,480,PN_ALIGN_LEFT);
-                if(s==PN_OK)s=pn_w_text(font,f,"42%",PN_UI_MARGIN+480,base,140,PN_ALIGN_RIGHT);
+                if(s==PN_OK && *fl)s=pn_w_text(font,f,fl,left,base,track-140,PN_ALIGN_LEFT);
+                if(s==PN_OK)s=pn_w_text(font,f,"42%",right-140,base,140,PN_ALIGN_RIGHT);
             }
         }
         pn_w_round_fill(f,122,pill_y,440,52,26,PN_UI_PAPER);
@@ -1353,7 +1320,8 @@ static const int sbar_commands[PN_SBAR_UI_LAST+1]={
     [PN_SBAR_UI_RESET]=PN_SETUI_SBAR_RESET,
     [PN_SBAR_UI_MODAL_CLOSE]=PN_SETUI_SBAR_MODAL_CLOSE,
     [PN_SBAR_UI_USE_GLOBAL]=-1,
-    [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2
+    [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2,
+    [PN_SBAR_UI_LEFT_DEC]=PN_SETUI_SBAR_SIDE,PN_SETUI_SBAR_SIDE+1,PN_SETUI_SBAR_SIDE+2,PN_SETUI_SBAR_SIDE+3
 };
 
 #include "pn_settings_visual.inc"

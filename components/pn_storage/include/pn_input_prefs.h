@@ -78,6 +78,9 @@ typedef enum {
 
 #define PN_SBAR_SLOTS 5u ///< 状态栏单行可配置格子数 / Configurable slots per status bar
 #define PN_SBAR_MARGIN_MAX 400u ///< 状态栏距屏幕边沿最大像素 / Maximum status bar edge spacing in pixels
+#define PN_SBAR_SIDE_BASE 24 ///< 横排状态栏留白基准 / Baseline horizontal status-bar inset
+#define PN_SBAR_SIDE_MIN (-PN_SBAR_SIDE_BASE) ///< 横排留白最小偏移 / Minimum horizontal inset offset
+#define PN_SBAR_SIDE_MAX 136 ///< 横排留白最大偏移 / Maximum horizontal inset offset
 #define PN_SBAR_FONT_MIN 12u ///< 状态栏最小字号（像素）/ Minimum status bar font size in pixels
 #define PN_SBAR_FONT_MAX 36u ///< 状态栏最大字号（像素）/ Maximum status bar font size in pixels
 #define PN_SBAR_FONT_DEFAULT 22u ///< 状态栏默认字号（像素）/ Default status bar font size in pixels
@@ -92,6 +95,7 @@ typedef struct {
     uint16_t margin_px; ///< 距离屏幕边沿间距 0..400px（偶数，默认8）/ Edge spacing 0..400 even px (default 8)
     uint8_t slots[PN_SBAR_SLOTS]; ///< 顶栏（或单栏）5格插槽内容（pn_sbar_slot_t）/ Top (or single) bar 5 slots
     uint8_t bottom_slots[PN_SBAR_SLOTS]; ///< 双栏模式下底栏5格插槽内容（pn_sbar_slot_t）/ Bottom bar 5 slots in dual mode
+    int16_t left_offset_px, right_offset_px; ///< 横排上、下栏左右留白偏移（偶数像素）/ Left and right inset offsets for horizontal bars (even pixels)
 } pn_status_bar_prefs_t;
 
 /// 自定义状态栏文字行高，保留原小、中字号的行高。/ Custom status bar text height, preserving the old small and medium heights.
