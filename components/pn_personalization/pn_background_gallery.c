@@ -26,9 +26,9 @@ void pn_background_gallery_invalidate(pn_background_gallery_t *ui){gallery_t *g=
 pn_status_t pn_background_gallery_page(pn_background_gallery_t *ui,bool previous){
     gallery_t *g=ui?ui->impl:NULL;if(!g)return PN_INVALID;
     pn_catalog_page_t *next=pn_alloc_tagged(g->pool,PN_MEM_UI,sizeof *next);if(!next)return PN_NO_MEMORY;
-    const char *cursor=!g->page.count?"":previous?g->page.items[0].name:g->page.items[g->page.count-1].name;
+    const pn_catalog_item_t *cursor=g->page.count?&g->page.items[previous?0:g->page.count-1]:NULL;
     pn_media_lease_t lease;pn_status_t s=pn_media_acquire(g->media,PN_MEDIA_READ,&lease);
-    if(s==PN_OK){s=previous?pn_catalog_image_page_before(g->media,&lease,g->directory,cursor,next):pn_catalog_image_page(g->media,&lease,g->directory,cursor,next);(void)pn_media_release(g->media,&lease);}
+    if(s==PN_OK){s=pn_catalog_image_page_from_item(g->media,&lease,g->directory,cursor,previous,next);(void)pn_media_release(g->media,&lease);}
     if(s==PN_OK){stop(g);g->page=*next;g->next=0;memset(g->valid,0,sizeof g->valid);
         if(g->invalidate)pn_background_gallery_invalidate(ui);
         else if(pn_media_acquire(g->media,PN_MEDIA_READ,&lease)==PN_OK){for(size_t i=0;i<g->page.count && i<N;i++){pn_frame_t f;(void)pn_frame_bind(&f,g->pixels[i],BYTES,144,256);g->valid[i]=pn_wallpaper_thumbnail_load(g->media,&lease,g->cache,g->page.items[i].path,&f)==PN_OK;}(void)pn_media_release(g->media,&lease);}}

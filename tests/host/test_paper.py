@@ -9,10 +9,10 @@ import tempfile
 import zipfile
 import zlib
 
-def png():
+def png(shade_offset=0):
     def chunk(tag,data):
         return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
-    row=bytes((((2*x//43)%16)<<4)|((2*x+1)//43)%16 for x in range(342))
+    row=bytes(((((2*x//43)+shade_offset)%16)<<4)|(((2*x+1)//43)+shade_offset)%16 for x in range(342))
     raw=b''.join(b'\x00'+row for _ in range(1216))
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',684,1216,4,0,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
 
@@ -28,3 +28,6 @@ with tempfile.TemporaryDirectory() as temporary:
         z.writestr('chapter.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Paper</title></head><body>'+''.join('<p>'+text.splitlines()[0]+'</p>' for _ in range(40))+'</body></html>')
     env={**os.environ,'PN_BACKGROUND_DIR':str(images),'PN_BACKGROUND_CACHE':str(cache)}
     subprocess.run([sys.argv[1],str(source),str(native),str(book),str(epub),str(state)],env=env,check=True)
+    nested=images/'nested';nested.mkdir()
+    (nested/'05-paper.png').write_bytes(png(12))
+    subprocess.run([sys.argv[1],'same-name'],env=env,check=True)
