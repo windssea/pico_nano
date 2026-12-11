@@ -1565,7 +1565,7 @@ void pn_device_ble_sync_settings(pn_settings_ui_t *settings_ui, uint64_t now_ms)
 
 bool pn_device_ble_handle_settings_req(pn_media_t *media, const char *dir,
                                        pn_settings_ui_t *settings_ui, int req, uint64_t now_ms) {
-    if (req < PN_SETUI_BLE_TOGGLE || req > PN_SETUI_BLE_LEARN_DISCARD_OK) {
+    if (req < PN_SETUI_BLE_TOGGLE || req > PN_SETUI_BLE_LEARN_OPT) {
         return false;
     }
     if (!s_ble.inited || (!settings_ui && req != PN_SETUI_BLE_TOGGLE)) return false;
