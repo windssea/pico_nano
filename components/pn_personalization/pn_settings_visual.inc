@@ -16,7 +16,7 @@ enum {
 static const char *const keys_tab_labels[KEYS_TAB_COUNT]={"屏下三键","屏幕手势","触控区域","摘录自翻"};
 static const char *const gact_names[PN_GACT_COUNT]={"关闭","上一页","下一页","阅读菜单","阅读目录","阅读进度","添加书签","离线查词","立即全刷","自动翻页","锁屏","上一章","下一章"};
 static const char *const gslot_titles[PN_GSLOT_COUNT]={
-    "屏幕内 ↑","屏幕内 ↓","顶部下拉 ↓","左上边缘 →","右上边缘 ←","左边缘 ↕","右边缘 ↕","左下边缘 ↑","右下边缘 ↑"
+    "屏幕内 ↑","屏幕内 ↓","顶部下拉 ↓","左边缘 →","右边缘 ←","左边缘 ↕","右边缘 ↕","左下边缘 ↑","右下边缘 ↑"
 };
 static const char *const tap_zone_names[PN_TAP_ZONE_COUNT]={"左右两分","上下两分","左中右三区","单手右手","全屏下页","单手左手","关闭点按"};
 static const char *const tap_zone_descs[PN_TAP_ZONE_COUNT]={
@@ -159,9 +159,15 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
     // 顶部下拉把手示意。/ Top pull-down handle indicator.
     pn_w_round_fill(f,292,fy+2,100,24,8,6);
     for(int d=0;d<6;d++){pn_frame_rect(f,336+d,fy+10+d,2,2,PN_UI_PAPER);pn_frame_rect(f,347-d,fy+10+d,2,2,PN_UI_PAPER);}
-    // 左/右上边沿内滑耳朵。/ Left & right upper inward tabs.
-    pn_w_round_stroke(f,fx-2,388,34,88,14,1.5f,8);
-    pn_w_round_stroke(f,fx+fw-32,388,34,88,14,1.5f,8);
+    // 左右整边内滑触发带与向内箭头示意。/ Left & right full-edge inward swipe rails and arrows.
+    pn_w_round_stroke(f,fx-2,360,22,556,10,1.5f,8);
+    pn_w_round_stroke(f,fx+fw-20,360,22,556,10,1.5f,8);
+    pn_frame_rect(f,fx+12,431,14,2,6);
+    pn_frame_rect(f,fx+fw-26,431,14,2,6);
+    for(int d=0;d<6;d++){
+        pn_frame_rect(f,fx+21+d,426+d,2,2,6);pn_frame_rect(f,fx+21+d,436-d,2,2,6);
+        pn_frame_rect(f,fx+fw-23-d,426+d,2,2,6);pn_frame_rect(f,fx+fw-23-d,436-d,2,2,6);
+    }
     // 左右垂直滑动长箭头。/ Left & right vertical edge drag arrows.
     pn_frame_rect(f,118,504,2,394,8);pn_frame_rect(f,564,504,2,394,8);
     pn_w_dot(f,119.0f,504.0f,4.0f,6);pn_w_dot(f,119.0f,898.0f,4.0f,6);

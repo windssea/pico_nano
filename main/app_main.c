@@ -5280,7 +5280,7 @@ static void device_task(void *arg){
 #endif
             {if(!async_port.input_active){int key=-1;pn_key_event_t event=pn_key_feed(&keys,touch.count,touch.x,touch.y,read==ESP_OK,now_ms(),&key);if(event!=PN_KEY_NONE && !locked){pn_reader_input_cancel(&input);handle_key(key,event);}}}
             if(!tsumego.active && !klotski.active && !xiangqi.active && !nonogram.active && !minesweeper.active && !sokoban.active && !sudoku.active && !transfer.impl && !usb.open && !wallpaper_ui.impl && !font_manage.impl && !settings_ui.impl && !reading_menu && !shelf_mode && !status_page && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED && !footnote_ui.active && !lp_menu.active && !styles.active && !jump_ui.active && !fonts.active && !toc.active && !toolbar_open && !async_port.input_active && !locked){
-                bool fired=pn_reader_input_feed_timed(&input,touch.count,touch.x,touch.y,read==ESP_OK,now_ms(),&action);
+                bool fired=pn_reader_input_feed_timed_ex(&input,touch.count,touch.x,touch.y,read==ESP_OK,ending,now_ms(),&action);
                 if(fired){
                     execute_reader_action(action,input.start_x,input.start_y,input.last_tap,now_ms(),&tap,&input);
                 }else if(input.last_tap && epub.impl)(void)footnote_open_at(input.start_x,input.start_y);}}}}
