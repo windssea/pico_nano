@@ -70,6 +70,9 @@ static bool reference_valid(const pn_style_t *s){
     for(size_t i=strlen(s->background_name)+1;i<sizeof s->background_name;i++)if(s->background_name[i])return false;
     return true;
 }
+static bool bg_margin_valid(int px,int lower,int upper){
+    return px>=lower && px<=upper && px%2==0;
+}
 pn_status_t pn_style_validate(const pn_style_t *s){
     if(!s)return PN_INVALID;
     if(!pn_chapter_style_available(s->chapter_style) || s->chapter_italic>1 || s->chapter_face>2 || s->quote_flags>7 || s->quote_face>2 ||
@@ -79,12 +82,35 @@ pn_status_t pn_style_validate(const pn_style_t *s){
     if(s->hide_images>1 || s->hide_bars>1 || s->pixels<28 || s->pixels>PN_STYLE_BODY_MAX_PIXELS || s->line_percent<100 || s->line_percent>220 || s->gap_percent>100 || s->indent_em>2)return PN_INVALID;
     if(left<0 || left>160 || (left&1) || right<0 || right>160 || (right&1) || pn_style_body_width(s)<200)return PN_INVALID;
     if(top<0 || top>PN_STYLE_VERTICAL_MARGIN_MAX || (top&1) || bottom<0 || bottom>PN_STYLE_VERTICAL_MARGIN_MAX || (bottom&1))return PN_INVALID;
-    if(s->bg_margin_top>PN_STYLE_VERTICAL_MARGIN_MAX || (s->bg_margin_top&1) || s->bg_margin_bottom>PN_STYLE_VERTICAL_MARGIN_MAX || (s->bg_margin_bottom&1) || s->bg_margin_left>160 || (s->bg_margin_left&1) || s->bg_margin_right>160 || (s->bg_margin_right&1))return PN_INVALID;
+    if(!bg_margin_valid(s->bg_margin_top,PN_STYLE_BG_VERTICAL_MIN,PN_STYLE_VERTICAL_MARGIN_MAX) ||
+       !bg_margin_valid(s->bg_margin_bottom,PN_STYLE_BG_VERTICAL_MIN,PN_STYLE_VERTICAL_MARGIN_MAX) ||
+       !bg_margin_valid(s->bg_margin_left,PN_STYLE_BG_HORIZONTAL_MIN,160) ||
+       !bg_margin_valid(s->bg_margin_right,PN_STYLE_BG_HORIZONTAL_MIN,160))return PN_INVALID;
     if(684-(int)s->bg_margin_left-(int)s->bg_margin_right<120 || 1216-(int)s->bg_margin_top-(int)s->bg_margin_bottom<200)return PN_INVALID;
     if(s->gl_before_clear>30 || s->tracking_percent<-20 || s->tracking_percent>50 || s->reading_line>3 || s->reading_line_offset<-8 || s->reading_line_offset>8 || s->reading_line_offset%2 || s->reading_line_shade>3 || s->weight<PN_WEIGHT_MIN || s->weight>PN_WEIGHT_MAX || s->clarity>3 || (s->background>PN_READING_BACKGROUND_LEGACY_MAX && s->background!=PN_READING_BACKGROUND_EXTERNAL) || !reference_valid(s))return PN_INVALID;
     if(s->reading_line_thickness_extra>2 || s->reading_line_follow>1 || (s->chapter_scale_percent && (s->chapter_scale_percent<100 || s->chapter_scale_percent>180 || (s->chapter_scale_percent%5))) || s->chapter_align>3 || s->chapter_bold>1 || s->chapter_gap>3 || s->footer_title_mode>3 || (s->footer_font_pixels && (s->footer_font_pixels<20 || s->footer_font_pixels>30 || (s->footer_font_pixels&1))))return PN_INVALID;
     if((s->reading_line_dash && (s->reading_line_dash<4 || s->reading_line_dash>40 || (s->reading_line_dash&1))) || (s->reading_line_gap && (s->reading_line_gap<4 || s->reading_line_gap>40 || (s->reading_line_gap&1))))return PN_INVALID;
     return PN_OK;
+}
+// 保留四个原幅值字节，用紧随其后的保留字节保存符号位。/ Keep the four magnitude bytes and use the following reserved byte for signs.
+static void save_bg_margins(uint8_t *bytes,const pn_style_t *s,unsigned unit){
+    const int values[]={s->bg_margin_top,s->bg_margin_bottom,s->bg_margin_left,s->bg_margin_right};
+    for(unsigned i=0;i<4;i++){
+        int magnitude=values[i];
+        if(magnitude<0){bytes[4]|=(uint8_t)(1u<<i);magnitude=-magnitude;}
+        bytes[i]=(uint8_t)(magnitude/(i<2?(int)unit:1));
+    }
+}
+static bool load_bg_margins(const uint8_t *bytes,pn_style_t *s,unsigned unit){
+    int16_t *values[]={&s->bg_margin_top,&s->bg_margin_bottom,&s->bg_margin_left,&s->bg_margin_right};
+    if(bytes[4]&0xf0u)return false;
+    for(unsigned i=0;i<4;i++){
+        int magnitude=bytes[i]*(i<2?(int)unit:1);
+        bool negative=(bytes[4]&(1u<<i))!=0;
+        if(negative && !magnitude)return false;
+        *values[i]=(int16_t)(negative?-magnitude:magnitude);
+    }
+    return true;
 }
 pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,const pn_style_t *s){
     if(!book || pn_style_validate(s)!=PN_OK || s->hide_images>1)return PN_INVALID;
@@ -121,7 +147,7 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
     size_t size=64;
     if(version==11 || version==13 || version==15){
         bytes[64]=(uint8_t)(s->margin_top/margin_unit);bytes[65]=(uint8_t)(s->margin_bottom/margin_unit);bytes[66]=(uint8_t)pn_style_margin_right(s);
-        bytes[67]=(uint8_t)(s->bg_margin_top/margin_unit);bytes[68]=(uint8_t)(s->bg_margin_bottom/margin_unit);bytes[69]=(uint8_t)s->bg_margin_left;bytes[70]=(uint8_t)s->bg_margin_right;bytes[71]=0;
+        save_bg_margins(bytes+67,s,margin_unit);
         size=72;
         if(version==13 || version==15){
             bytes[72]=s->reading_line_thickness_extra;bytes[73]=s->reading_line_follow;
@@ -141,7 +167,7 @@ pn_status_t pn_style_save(const pn_journal_io_t *io,const pn_book_id_t *book,con
         if(name_len>=name_cap)return PN_LIMIT;
         memcpy(bytes+64,s->background_identity.sha256,32);
         bytes[96]=(uint8_t)(s->margin_top/margin_unit);bytes[97]=(uint8_t)(s->margin_bottom/margin_unit);bytes[98]=(uint8_t)pn_style_margin_right(s);
-        bytes[99]=(uint8_t)(s->bg_margin_top/margin_unit);bytes[100]=(uint8_t)(s->bg_margin_bottom/margin_unit);bytes[101]=(uint8_t)s->bg_margin_left;bytes[102]=(uint8_t)s->bg_margin_right;
+        save_bg_margins(bytes+99,s,margin_unit);
         if(version==14 || version==16){
             bytes[104]=s->reading_line_thickness_extra;bytes[105]=s->reading_line_follow;
             bytes[106]=s->chapter_scale_percent;bytes[107]=s->chapter_align;bytes[108]=s->chapter_bold;bytes[109]=s->chapter_gap;
@@ -202,9 +228,8 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
     if(version==8 || version==10){if(value.background!=PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;memcpy(value.background_identity.sha256,p+64,32);memcpy(value.background_name,p+96,PN_BACKGROUND_NAME_MAX);}
     else if(version==9 && value.background==PN_READING_BACKGROUND_EXTERNAL)return PN_CORRUPT;
     else if(version==11 || version==13 || version==15){
-        if(p[71])return PN_UNSUPPORTED;
         value.margin_top=p[64]*margin_unit;value.margin_bottom=p[65]*margin_unit;value.margin_right_delta=(int16_t)((int)p[66]-(int)value.margin);
-        value.bg_margin_top=p[67]*margin_unit;value.bg_margin_bottom=p[68]*margin_unit;value.bg_margin_left=p[69];value.bg_margin_right=p[70];
+        if(!load_bg_margins(p+67,&value,margin_unit))return PN_UNSUPPORTED;
         if(version==13 || version==15){
             value.reading_line_thickness_extra=p[72];value.reading_line_follow=p[73];
             value.chapter_scale_percent=p[74];value.chapter_align=p[75];value.chapter_bold=p[76];value.chapter_gap=p[77];
@@ -216,10 +241,9 @@ pn_status_t pn_style_load(const pn_journal_io_t *io,const pn_book_id_t *book,pn_
             }
         }
     }else if(version==12 || version==14 || version==16){
-        if(p[103])return PN_UNSUPPORTED;
         memcpy(value.background_identity.sha256,p+64,32);
         value.margin_top=p[96]*margin_unit;value.margin_bottom=p[97]*margin_unit;value.margin_right_delta=(int16_t)((int)p[98]-(int)value.margin);
-        value.bg_margin_top=p[99]*margin_unit;value.bg_margin_bottom=p[100]*margin_unit;value.bg_margin_left=p[101];value.bg_margin_right=p[102];
+        if(!load_bg_margins(p+99,&value,margin_unit))return PN_UNSUPPORTED;
         if(version==14 || version==16){
             value.reading_line_thickness_extra=p[104];value.reading_line_follow=p[105];
             value.chapter_scale_percent=p[106];value.chapter_align=p[107];value.chapter_bold=p[108];value.chapter_gap=p[109];

@@ -95,7 +95,10 @@ typedef struct {
     uint16_t margin_px; ///< 距离屏幕边沿间距 0..400px（偶数，默认8）/ Edge spacing 0..400 even px (default 8)
     uint8_t slots[PN_SBAR_SLOTS]; ///< 顶栏（或单栏）5格插槽内容（pn_sbar_slot_t）/ Top (or single) bar 5 slots
     uint8_t bottom_slots[PN_SBAR_SLOTS]; ///< 双栏模式下底栏5格插槽内容（pn_sbar_slot_t）/ Bottom bar 5 slots in dual mode
-    int16_t left_offset_px, right_offset_px; ///< 横排上、下栏左右留白偏移（偶数像素）/ Left and right inset offsets for horizontal bars (even pixels)
+    int16_t top_left_px; ///< 横排上栏左留白偏移 / Upper horizontal bar left inset offset
+    int16_t top_right_px; ///< 横排上栏右留白偏移 / Upper horizontal bar right inset offset
+    int16_t bottom_left_px; ///< 横排下栏左留白偏移 / Lower horizontal bar left inset offset
+    int16_t bottom_right_px; ///< 横排下栏右留白偏移 / Lower horizontal bar right inset offset
 } pn_status_bar_prefs_t;
 
 /// 自定义状态栏文字行高，保留原小、中字号的行高。/ Custom status bar text height, preserving the old small and medium heights.

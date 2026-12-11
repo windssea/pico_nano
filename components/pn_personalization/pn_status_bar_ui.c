@@ -12,7 +12,7 @@
 #define SBAR_W PN_UI_WIDTH
 #define SBAR_H PN_UI_HEIGHT
 
-enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90, SIDE_Y=976, FOOTER_Y=1056 };
+enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90, SIDE_Y=956, SIDE_PITCH=80, FOOTER_Y=1116, FOOTER_H=64 };
 
 static const char *const sbar_slot_names[PN_SBAR_SLOT_COUNT]={"空","时间","章节","书名","全书百分比","节号","电量","本章百分比","本章页码"};
 static const char *const sbar_slot_samples[PN_SBAR_SLOT_COUNT]={"+","12:00","章节","书名","书42%","3/20","76%","章68%","3/8"};
@@ -78,11 +78,21 @@ static int preview_bar_y(const pn_status_bar_prefs_t *sb,bool top,bool dual){
 
 // 等宽编辑格共用边界，左右偏移按预览宽度缩放。/ Draw and hit-test the same equal editing cells, with offsets scaled to the preview.
 static int preview_side_inset(int offset){return 18+offset*3/5;}
-static int preview_slot_width(const pn_status_bar_prefs_t *sb){
-    return (620-preview_side_inset(sb->left_offset_px)-preview_side_inset(sb->right_offset_px)-4*6)/5;
+static int preview_width(const pn_status_bar_prefs_t *sb,bool bottom){
+    return 620-preview_side_inset(bottom?sb->bottom_left_px:sb->top_left_px)
+        -preview_side_inset(bottom?sb->bottom_right_px:sb->top_right_px);
 }
-static pn_status_t draw_sbar_preview_row(pn_font_t *font,pn_frame_t *f,const pn_status_bar_prefs_t *sb,const uint8_t *slots,int bar_y,int bar_h,int pick_offset,int active_pick){
-    const int sx0=32+preview_side_inset(sb->left_offset_px),sw=preview_slot_width(sb),sgap=6;
+static int preview_left(const pn_status_bar_prefs_t *sb,bool bottom){
+    return 32+preview_side_inset(bottom?sb->bottom_left_px:sb->top_left_px);
+}
+static bool side_visible(uint8_t pos,bool bottom){
+    return pos==PN_SBAR_POS_DUAL || pos==(bottom?PN_SBAR_POS_BOTTOM:PN_SBAR_POS_TOP);
+}
+static bool has_side_offsets(const pn_status_bar_prefs_t *sb){
+    return sb->top_left_px || sb->top_right_px || sb->bottom_left_px || sb->bottom_right_px;
+}
+static pn_status_t draw_sbar_preview_row(pn_font_t *font,pn_frame_t *f,const pn_status_bar_prefs_t *sb,const uint8_t *slots,int bar_y,int bar_h,bool bottom,int pick_offset,int active_pick){
+    const int sx0=preview_left(sb,bottom),sw=(preview_width(sb,bottom)-4*6)/5,sgap=6;
     int font_px=sb->font_px;
     pn_status_t s=pn_font_size(font,font_px);
     for(unsigned i=0;i<PN_SBAR_SLOTS && s==PN_OK;i++){
@@ -157,13 +167,13 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     }
     if(!bar_off && sb->progress_bar!=PN_SBAR_PROG_OFF){
         int line_y=(bar_top?top_y:bottom_y)-8;
-        int inset=preview_side_inset(sb->left_offset_px),width=pw-inset-preview_side_inset(sb->right_offset_px);
-        pn_frame_rect(f,px+inset,line_y,width,3,12);
-        pn_frame_rect(f,px+inset,line_y,width*(sb->progress_bar==PN_SBAR_PROG_BOOK?55:33)/100,4,4);
+        int left=preview_left(sb,!bar_top),width=preview_width(sb,!bar_top);
+        pn_frame_rect(f,left,line_y,width,3,12);
+        pn_frame_rect(f,left,line_y,width*(sb->progress_bar==PN_SBAR_PROG_BOOK?55:33)/100,4,4);
     }
-    if(s==PN_OK && (bar_dual || bar_top))s=draw_sbar_preview_row(font,f,sb,sb->slots,top_y,bar_h,0,pick_slot);
+    if(s==PN_OK && (bar_dual || bar_top))s=draw_sbar_preview_row(font,f,sb,sb->slots,top_y,bar_h,false,0,pick_slot);
     if(s==PN_OK && (bar_dual || bar_bot))s=draw_sbar_preview_row(font,f,sb,bar_dual?sb->bottom_slots:sb->slots,
-        bottom_y,bar_h,bar_dual?(int)PN_SBAR_SLOTS:0,pick_slot);
+        bottom_y,bar_h,true,bar_dual?(int)PN_SBAR_SLOTS:0,pick_slot);
     if(s==PN_OK && bar_off){
         s=pn_font_size(font,22);
         if(s==PN_OK)s=pn_w_text_ex(font,f,"状态栏已关闭（纯全屏正文）",px+20,py+ph-24,pw-40,PN_ALIGN_CENTER,5,false);
@@ -219,34 +229,37 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
 
     if(s==PN_OK)s=pn_margin_step_bar(font,f,842,2,step_mult);
 
-    if(s==PN_OK)s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"仅横排状态栏 · 负值向屏边，正值向内",32,925,620,PN_ALIGN_CENTER,PN_UI_MUTED,false);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"左边距",32,964,300,PN_ALIGN_CENTER,PN_UI_INK,true);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"右边距",352,964,300,PN_ALIGN_CENTER,PN_UI_INK,true);
-    if(s==PN_OK)s=draw_px_stepper(font,f,32,SIDE_Y,sb->left_offset_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
-    if(s==PN_OK)s=draw_px_stepper(font,f,352,SIDE_Y,sb->right_offset_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+    for(int bottom=0;bottom<2 && s==PN_OK;bottom++){
+        if(!side_visible(eff_pos,bottom))continue;
+        int y=SIDE_Y+(bottom && bar_dual?SIDE_PITCH:0);
+        s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,bottom?"下栏左边距":"上栏左边距",32,y-4,300,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,bottom?"下栏右边距":"上栏右边距",352,y-4,300,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=draw_px_stepper(font,f,32,y,bottom?sb->bottom_left_px:sb->top_left_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+        if(s==PN_OK)s=draw_px_stepper(font,f,352,y,bottom?sb->bottom_right_px:sb->top_right_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+    }
 
     // 底部：按作用域显示可点击操作按钮或统一引导横条 / Footer: scope-aware action buttons or unified guidance callout.
     ry=FOOTER_Y;
     if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
-        pn_w_round_fill(f,32,ry,344,76,16,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复全局状态栏",32,ry+47,344,PN_ALIGN_CENTER,PN_UI_PAPER,true);}
-        pn_w_round_fill(f,392,ry,260,76,16,PN_UI_SURFACE);
-        pn_w_round_stroke(f,392,ry,260,76,16,1.5f,8);
-        if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,f,"本书恢复默认",392,ry+47,260,PN_ALIGN_CENTER,PN_UI_INK,false);}
+        pn_w_round_fill(f,32,ry,344,FOOTER_H,16,PN_UI_INK);
+        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复全局状态栏",32,ry+41,344,PN_ALIGN_CENTER,PN_UI_PAPER,true);}
+        pn_w_round_fill(f,392,ry,260,FOOTER_H,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,392,ry,260,FOOTER_H,16,1.5f,8);
+        if(s==PN_OK){s=pn_font_size(font,25);if(s==PN_OK)s=pn_w_text_ex(font,f,"本书恢复默认",392,ry+41,260,PN_ALIGN_CENTER,PN_UI_INK,false);}
     }else if(scope==PN_SBAR_SCOPE_BOOK_GLOBAL){
-        if(s==PN_OK)s=pn_w_callout(font,f,"当前已跟随全局状态栏；调整上方任意项将仅对本书生效。",ry,76,2u);
-    }else if(sb->enabled || sb->left_offset_px || sb->right_offset_px){
-        pn_w_round_fill(f,32,ry,620,76,16,PN_UI_SURFACE);
-        pn_w_round_stroke(f,32,ry,620,76,16,1.5f,8);
-        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认（经典双栏）",56,ry+47,500,PN_ALIGN_LEFT,PN_UI_INK,true);}
-        pn_w_icon(f,PN_ICON_CHEVRON,606,ry+26,24,6);
+        if(s==PN_OK)s=pn_w_callout(font,f,"当前已跟随全局状态栏；调整上方任意项将仅对本书生效。",ry,FOOTER_H,2u);
+    }else if(sb->enabled || has_side_offsets(sb)){
+        pn_w_round_fill(f,32,ry,620,FOOTER_H,16,PN_UI_SURFACE);
+        pn_w_round_stroke(f,32,ry,620,FOOTER_H,16,1.5f,8);
+        if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认（经典双栏）",56,ry+41,500,PN_ALIGN_LEFT,PN_UI_INK,true);}
+        pn_w_icon(f,PN_ICON_CHEVRON,606,ry+20,24,6);
     }else{
-        if(s==PN_OK)s=pn_w_callout(font,f,"经典双栏 · 调整左右边距可保留当前布局",ry,76,2u);
+        if(s==PN_OK)s=pn_w_callout(font,f,"经典双栏 · 调整左右边距可保留当前布局",ry,FOOTER_H,2u);
     }
     if(s==PN_OK && notice && *notice){
         s=pn_font_size(font,21);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,1161,604,2,28,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,1203,604,1,24,PN_UI_MUTED,false);
     }
 
     // 格子内容选择浮层（支持双栏顶/底共 10 格）/ Floating slot content picker modal (10 slots in dual mode).
@@ -268,19 +281,15 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
     if(pick_slot>=0)return pn_status_bar_ui_picker_hit(PN_SBAR_SLOT_COUNT,x,y,PN_SBAR_UI_PICK_BASE,PN_SBAR_UI_MODAL_CLOSE);
     if(pn_w_header_hit(x,y,false)==1)return PN_SBAR_UI_BACK;
     uint8_t eff_pos=sb->enabled?sb->position:(uint8_t)PN_SBAR_POS_DUAL;
-    const int sx0=32+preview_side_inset(sb->left_offset_px),sw=preview_slot_width(sb),sgap=6;
-    if(eff_pos==PN_SBAR_POS_DUAL){
-        int top_y=preview_bar_y(sb,true,true),bot_y=preview_bar_y(sb,false,true);
-        if(y>=top_y-6 && y<top_y+50){
-            for(int i=0;i<(int)PN_SBAR_SLOTS;i++){int bx=sx0+i*(sw+sgap);if(x>=bx && x<bx+sw)return PN_SBAR_UI_SLOT_BASE+i;}
-        }
-        if(y>=bot_y-6 && y<bot_y+50){
-            for(int i=0;i<(int)PN_SBAR_SLOTS;i++){int bx=sx0+i*(sw+sgap);if(x>=bx && x<bx+sw)return PN_SBAR_UI_BSLOT_BASE+i;}
-        }
-    }else if(eff_pos==PN_SBAR_POS_TOP || eff_pos==PN_SBAR_POS_BOTTOM){
-        int bar_y=preview_bar_y(sb,eff_pos==PN_SBAR_POS_TOP,false);
-        if(y>=bar_y-6 && y<bar_y+52){
-            for(int i=0;i<(int)PN_SBAR_SLOTS;i++){int bx=sx0+i*(sw+sgap);if(x>=bx && x<bx+sw)return PN_SBAR_UI_SLOT_BASE+i;}
+    for(int bottom=0;bottom<2;bottom++){
+        if(!side_visible(eff_pos,bottom))continue;
+        bool dual=eff_pos==PN_SBAR_POS_DUAL;
+        int y0=preview_bar_y(sb,!bottom,dual);
+        if(y<y0-6 || y>=y0+(dual?50:52))continue;
+        int sx0=preview_left(sb,bottom),sw=(preview_width(sb,bottom)-4*6)/5;
+        for(int i=0;i<(int)PN_SBAR_SLOTS;i++){
+            int bx=sx0+i*(sw+6);
+            if(x>=bx && x<bx+sw)return (bottom && dual?PN_SBAR_UI_BSLOT_BASE:PN_SBAR_UI_SLOT_BASE)+i;
         }
     }
     if(y>=476 && y<540 && x>=212 && x<652){
@@ -293,17 +302,21 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
     if(y>=668 && y<732 && x>=292 && x<652)return PN_SBAR_UI_PROG_BASE+(x-292)/120;
     if(y>=764 && y<828){if(minus)return PN_SBAR_UI_MARGIN_DEC;if(plus)return PN_SBAR_UI_MARGIN_INC;}
     if(y>=842 && y<900 && x>=292 && x<652)return PN_SBAR_UI_STEP_BASE+(x-292)/120;
-    if(y>=SIDE_Y && y<SIDE_Y+64){
-        if(x>=32 && x<32+STEPPER_BUTTON_W)return PN_SBAR_UI_LEFT_DEC;
-        if(x>=332-STEPPER_BUTTON_W && x<332)return PN_SBAR_UI_LEFT_INC;
-        if(minus)return PN_SBAR_UI_RIGHT_DEC;
-        if(plus)return PN_SBAR_UI_RIGHT_INC;
+    for(int bottom=0;bottom<2;bottom++){
+        if(!side_visible(eff_pos,bottom))continue;
+        int y0=SIDE_Y+(bottom && eff_pos==PN_SBAR_POS_DUAL?SIDE_PITCH:0);
+        if(y<y0 || y>=y0+64)continue;
+        int base=bottom?PN_SBAR_UI_BOTTOM_LEFT_DEC:PN_SBAR_UI_TOP_LEFT_DEC;
+        if(x>=32 && x<32+STEPPER_BUTTON_W)return base;
+        if(x>=332-STEPPER_BUTTON_W && x<332)return base+1;
+        if(minus)return base+2;
+        if(plus)return base+3;
     }
-    if(y>=FOOTER_Y && y<FOOTER_Y+76){
+    if(y>=FOOTER_Y && y<FOOTER_Y+FOOTER_H){
         if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
             if(x>=32 && x<376)return PN_SBAR_UI_USE_GLOBAL;
             if(x>=392 && x<652)return PN_SBAR_UI_RESET;
-        }else if(scope==PN_SBAR_SCOPE_GLOBAL && (sb->enabled || sb->left_offset_px || sb->right_offset_px) && x>=32 && x<652){
+        }else if(scope==PN_SBAR_SCOPE_GLOBAL && (sb->enabled || has_side_offsets(sb)) && x>=32 && x<652){
             return PN_SBAR_UI_RESET;
         }
     }
@@ -341,10 +354,13 @@ bool pn_status_bar_ui_apply(pn_status_bar_prefs_t *prefs,int *pick_slot,uint8_t 
         if(margin>(int)PN_SBAR_MARGIN_MAX)margin=PN_SBAR_MARGIN_MAX;
         if(margin==next.margin_px)return true;
         next.enabled=1;next.margin_px=(uint16_t)margin;
-    }else if(action>=PN_SBAR_UI_LEFT_DEC && action<=PN_SBAR_UI_RIGHT_INC){
-        int16_t *offset=action<PN_SBAR_UI_RIGHT_DEC?&next.left_offset_px:&next.right_offset_px;
+    }else if(action>=PN_SBAR_UI_TOP_LEFT_DEC && action<=PN_SBAR_UI_LAST){
+        unsigned index=(unsigned)(action-PN_SBAR_UI_TOP_LEFT_DEC);
+        if(!side_visible(next.position,index>=4))return false;
+        int16_t *offsets[]={&next.top_left_px,&next.top_right_px,&next.bottom_left_px,&next.bottom_right_px};
+        int16_t *offset=offsets[index/2];
         int step=2*pn_margin_step_mult(*step_mult);
-        int value=*offset+((action==PN_SBAR_UI_LEFT_INC || action==PN_SBAR_UI_RIGHT_INC)?step:-step);
+        int value=*offset+(index%2?step:-step);
         if(value<PN_SBAR_SIDE_MIN)value=PN_SBAR_SIDE_MIN;
         if(value>PN_SBAR_SIDE_MAX)value=PN_SBAR_SIDE_MAX;
         if(value==*offset)return true;

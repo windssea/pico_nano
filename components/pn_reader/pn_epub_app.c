@@ -713,7 +713,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
             pn_status_t ready=ui_font_ready(a);if(ready!=PN_OK)return ready;
             size_t index=0;unsigned basis=0;bool known=a->footer_path[0] && displayed_book_progress(a,at_end,&index,&basis);
             pn_reader_bar_info_t info={.book_basis=known?(int)basis:-1,.show_return=true};
-            pn_status_t status=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+            pn_status_t status=pn_reader_return_bar_paper(&a->ui,body(a),frame,&info,&a->paper,&a->style);
             if(status!=PN_OK)return status;
         }
         a->status=pn_w_status_snapshot();return PN_OK;
@@ -735,11 +735,12 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,bool at_end,unsigned 
         if(a->style.vertical){
             pn_w_status_snapshot_t live=pn_w_status_snapshot();
             pn_status_t rv=pn_reading_rails_draw(a->pool,&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
-            if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+            if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_paper(&a->ui,body(a),frame,&info,&a->paper,&a->style);
             if(rv==PN_OK)a->status=live;
             return rv;
         }
-        pn_status_t status=pn_reader_custom_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+        pn_status_t status=pn_reader_custom_bar_render(&a->ui,body(a),frame,&info,
+            pn_style_has_bg_margins(&a->style)?PN_READING_BACKGROUND_EXTERNAL:a->style.background);
         if(status==PN_OK)a->status=pn_w_status_snapshot();
         return status;
     }
@@ -1809,7 +1810,7 @@ pn_status_t pn_epub_app_status_refresh(pn_epub_app_t *app,pn_reader_present_fn p
     resume_abort_retry(a);
     if(a->style.vertical || pn_status_bar_active().enabled){
         if(!a->style.vertical && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
-        if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+        if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
             status=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
         if(status==PN_OK)status=paint_footer(a,&a->frame,visible_at_end(a),0,0,true,true);
     }else{
@@ -1840,7 +1841,7 @@ pn_status_t pn_epub_app_resume(pn_epub_app_t *app,uint64_t now,pn_reader_present
     if(!a->style.hide_bars && a->ui.impl && (current.battery!=a->status.battery || current.charging!=a->status.charging || strcmp(current.clock,a->status.clock))){
         if(a->style.vertical || pn_status_bar_active().enabled){
             pn_status_t restored=PN_OK;
-            if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+            if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
                 restored=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
             if(restored==PN_OK && paint_footer(a,&a->frame,visible_at_end(a),0,0,true,true)==PN_OK)a->status=current;
         }

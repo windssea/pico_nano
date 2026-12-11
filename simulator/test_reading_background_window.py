@@ -56,4 +56,13 @@ with tempfile.TemporaryDirectory() as folder:
   assert tall[:400*684]==bytes([255])*(400*684) and tall[816*684:]==bytes([255])*(400*684),kind
   assert min(tall[400*684:816*684])<128 and run('bg-margins-400-reopen','')[0]==tall,kind
   run('bg-margins-reset','styles,tap:500:775,tap:600:90,tap:500:1150,')
+  zero,_=run('zero','styles,tap:500:775,tap:600:90,tap:500:1150,')
+  crop_script='styles,tap:500:775,tap:590:1030,tap:68:820,tap:400:820,tap:68:930,tap:400:930,'
+  cancelled,_=run('crop-cancel',crop_script+'style-preview,style-form,style-cancel,')
+  assert cancelled==zero,kind
+  negative,out=run('crop-apply',crop_script+'tap:500:1150,')
+  assert 'style_ui command=2 status=0 active=0' in out and negative!=zero,kind
+  assert all(b==0 for a,b in zip(zero,negative) if a==0),kind
+  assert run('crop-warm','lock,lock,wait:200,')[0]==negative,kind
+  assert run('crop-turn','next,wait:300,previous,')[0]==negative,kind
   print(kind,'paper: IDs 4/7, preview/apply/reopen/turns, bar-less & 4-side body/bg margins; all eight legacy IDs preserve nondefault typesetting and original journal bytes')

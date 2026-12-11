@@ -423,3 +423,12 @@ int pn_typeset_panel_hit(unsigned tab,int x,int y){
     }
     return -1;
 }
+
+void pn_typeset_paper_diagram(pn_frame_t *frame,const pn_style_t *style,int x,int y,int w,int h){
+    int left=style->bg_margin_left>0?style->bg_margin_left*w/PN_UI_WIDTH:0;
+    int right=style->bg_margin_right>0?style->bg_margin_right*w/PN_UI_WIDTH:0;
+    int top=style->bg_margin_top>0?style->bg_margin_top*h/PN_UI_HEIGHT:0;
+    int bottom=style->bg_margin_bottom>0?style->bg_margin_bottom*h/PN_UI_HEIGHT:0;
+    pn_frame_rect(frame,x+left,y+top,w-left-right,h-top-bottom,13);
+    pn_w_outline(frame,x+left,y+top,w-left-right,h-top-bottom,1,8);
+}

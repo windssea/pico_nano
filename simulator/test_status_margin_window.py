@@ -13,7 +13,8 @@ exe = str(Path(sys.argv[1]).resolve())
 width = 684
 progress_y = 1167
 settings = "settings,tap:100:406,tap:270:500"
-adjust = ",".join(["tap:610:865", "tap:78:1008", "tap:78:1008"] + ["tap:610:1008"] * 7)
+adjust = ",".join(["tap:610:865", "tap:278:984", "tap:400:984",
+                   "tap:78:1060", "tap:78:1060"] + ["tap:610:1060"] * 7)
 
 with TemporaryDirectory() as temporary:
     root = Path(temporary)
@@ -46,7 +47,7 @@ with TemporaryDirectory() as temporary:
 
         baseline, _ = run("baseline", settings + ",back,back,library,enter,wait:500")
         adjusted, output = run("adjusted", settings + "," + adjust + ",back,back,library,enter,wait:500")
-        assert "settings command=1050 status=0" in output and "settings command=1053 status=0" in output, output
+        assert all(f"settings command={cmd} status=0" in output for cmd in (1051, 1052, 1054, 1057)), output
         body = slice(90 * width, 1130 * width)
         assert baseline[-1][body] == adjusted[-1][body], ext
         base_track = baseline[-1][progress_y * width:(progress_y + 1) * width]

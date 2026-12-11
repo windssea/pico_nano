@@ -122,10 +122,7 @@ static pn_status_t paint_margins(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     pn_w_round_fill(frame,px,py,pw,ph,8,PN_UI_PAPER);
     pn_w_round_stroke(frame,px,py,pw,ph,8,2.0f,PN_UI_INK);
     if(u->draft.background){
-        int bx=px+u->draft.bg_margin_left*pw/684,by=py+u->draft.bg_margin_top*ph/1216;
-        int bw=(684-(int)u->draft.bg_margin_left-(int)u->draft.bg_margin_right)*pw/684;
-        int bh=(1216-(int)u->draft.bg_margin_top-(int)u->draft.bg_margin_bottom)*ph/1216;
-        if(bw>2 && bh>2){pn_frame_rect(frame,bx,by,bw,bh,13);pn_w_outline(frame,bx,by,bw,bh,1,8);}
+        pn_typeset_paper_diagram(frame,&u->draft,px,py,pw,ph);
     }
     if(!u->draft.hide_bars){
         pn_frame_rect(frame,px+4,py+4,pw-8,5,9);
@@ -144,7 +141,7 @@ static pn_status_t paint_margins(pn_style_ui_t *u,pn_font_t *font,pn_frame_t *fr
     if(s==PN_OK){snprintf(info,sizeof info,"上下栏：%s",u->draft.hide_bars?"已隐藏（全屏正文）":"显示状态栏与页脚");s=pn_w_text_ex(font,frame,info,204,216,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     if(s==PN_OK){snprintf(info,sizeof info,"正文边距：上%d 下%d 左%d 右%d",pn_style_margin_top(&u->draft),pn_style_margin_bottom(&u->draft),pn_style_margin_left(&u->draft),pn_style_margin_right(&u->draft));s=pn_w_text_ex(font,frame,info,204,254,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     if(s==PN_OK){snprintf(info,sizeof info,"阅读背景：%s",u->draft.background==PN_READING_BACKGROUND_EXTERNAL?"自定义":pn_reading_background_name(u->draft.background));s=pn_w_text_ex(font,frame,info,204,292,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
-    if(s==PN_OK){snprintf(info,sizeof info,"背景边距：上%u 下%u 左%u 右%u",u->draft.bg_margin_top,u->draft.bg_margin_bottom,u->draft.bg_margin_left,u->draft.bg_margin_right);s=pn_w_text_ex(font,frame,info,204,330,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
+    if(s==PN_OK){snprintf(info,sizeof info,"背景边距：上%d 下%d 左%d 右%d",u->draft.bg_margin_top,u->draft.bg_margin_bottom,u->draft.bg_margin_left,u->draft.bg_margin_right);s=pn_w_text_ex(font,frame,info,204,330,448,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     if(s==PN_OK)s=draw_scope_pill(font,frame,204,342,116,30,!style_is_inherited(u));
     pn_w_round_stroke(frame,484,340,168,34,8,1.5f,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,"恢复全局边距",484,364,168,PN_ALIGN_CENTER,PN_UI_INK,false);}
@@ -678,7 +675,9 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 case 6:cur=(int)next.bg_margin_left;break;
                 default:cur=(int)next.bg_margin_right;break;
             }
-            int low=next.vertical && item<2?(item==0?4:40):0;
+            int low=0;
+            if(item>=4)low=item<6?PN_STYLE_BG_VERTICAL_MIN:PN_STYLE_BG_HORIZONTAL_MIN;
+            else if(next.vertical && item<2)low=item==0?4:40;
             int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
             if(val==cur)status=PN_EMPTY;
             else switch(item){
@@ -686,10 +685,10 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 case 1:next.margin_bottom=(uint16_t)val;break;
                 case 2:pn_style_set_margin_left(&next,val);break;
                 case 3:pn_style_set_margin_right(&next,val);break;
-                case 4:next.bg_margin_top=(uint16_t)val;break;
-                case 5:next.bg_margin_bottom=(uint16_t)val;break;
-                case 6:next.bg_margin_left=(uint16_t)val;break;
-                default:next.bg_margin_right=(uint16_t)val;break;
+                case 4:next.bg_margin_top=(int16_t)val;break;
+                case 5:next.bg_margin_bottom=(int16_t)val;break;
+                case 6:next.bg_margin_left=(int16_t)val;break;
+                default:next.bg_margin_right=(int16_t)val;break;
             }
             if(status==PN_OK && pn_style_validate(&next)==PN_OK)u->draft=next;else status=PN_EMPTY;
             pn_status_t drawn=pn_style_ui_present(u,present,ctx);return drawn!=PN_OK?drawn:status;

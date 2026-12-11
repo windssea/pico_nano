@@ -115,7 +115,7 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     pn_status_bar_prefs_t prefs;
     assert(pn_journal_save(&io, payload, 16) == PN_OK);
     assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 18 && prefs.margin_px == 24);
-    assert(prefs.left_offset_px == 0 && prefs.right_offset_px == 0);
+    assert(prefs.top_left_px == 0 && prefs.top_right_px == 0 && prefs.bottom_left_px == 0 && prefs.bottom_right_px == 0);
     payload[4] = 2;
     payload[8] = 1;
     assert(pn_journal_save(&io, payload, sizeof payload) == PN_OK);
@@ -130,14 +130,20 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     prefs.margin_px = 400;
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 4);
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
-    prefs.left_offset_px = PN_SBAR_SIDE_MIN;
-    prefs.right_offset_px = PN_SBAR_SIDE_MAX;
+    prefs.top_left_px = prefs.bottom_left_px = PN_SBAR_SIDE_MIN;
+    prefs.top_right_px = prefs.bottom_right_px = PN_SBAR_SIDE_MAX;
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK);
     assert(record.size == 23 && record.payload[4] == 5 && record.payload[21] == 0 && record.payload[22] == 160);
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
-    prefs.left_offset_px = 1;
+    // 仅下栏变化写 v6，明确的零值随重开保留。/ A lower-row-only change uses v6 and preserves explicit zero on reopen.
+    prefs.bottom_left_px = 0;
+    prefs.bottom_right_px = -12;
+    assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK);
+    assert(record.size == 25 && record.payload[4] == 6 && record.payload[23] == 24 && record.payload[24] == 12);
+    assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    prefs.top_left_px = 1;
     assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
-    prefs.left_offset_px = 0;
+    prefs.top_left_px = 0;
     prefs.margin_px = 402;
     assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
     prefs = pn_status_bar_prefs_default();
@@ -190,9 +196,10 @@ static void test_status_bar_side_pixels(pn_pool_t *pool, pn_frame_t *frame) {
     for(int scale=0;scale<=2;scale+=2){
         pn_w_set_system_size((uint8_t)scale);
         for(unsigned i=0;i<sizeof offsets/sizeof offsets[0];i++){
-            prefs.left_offset_px=(int16_t)offsets[i][0];
-            prefs.right_offset_px=(int16_t)offsets[i][1];
-            int left=24+prefs.left_offset_px,end=660-prefs.right_offset_px;
+            prefs.top_left_px=(int16_t)offsets[i][0];
+            prefs.top_right_px=(int16_t)offsets[i][1];
+            prefs.bottom_left_px=(int16_t)offsets[(i+1)%4][0];
+            prefs.bottom_right_px=(int16_t)offsets[(i+1)%4][1];
             for(int pos=PN_SBAR_POS_TOP;pos<=PN_SBAR_POS_DUAL;pos++){
                 prefs.position=(uint8_t)pos;
                 pn_frame_clear(frame,15);
@@ -200,12 +207,17 @@ static void test_status_bar_side_pixels(pn_pool_t *pool, pn_frame_t *frame) {
                 unsigned ink=0;
                 for(int y=0;y<PN_UI_HEIGHT;y++)for(int x=0;x<PN_UI_WIDTH;x++){
                     if(pn_frame_get(frame,x,y)==15)continue;
-                    assert(x>=left && x<end && (y<80 || y>=PN_UI_HEIGHT-80));
+                    bool bottom=y>=PN_UI_HEIGHT-80;
+                    int left=24+(bottom?prefs.bottom_left_px:prefs.top_left_px);
+                    int end=660-(bottom?prefs.bottom_right_px:prefs.top_right_px);
+                    assert(x>=left && x<end && (y<80 || bottom));
                     ink++;
                 }
                 assert(pos==PN_SBAR_POS_OFF?!ink:ink>0);
                 if(pos!=PN_SBAR_POS_OFF){
                     int ty=pos==PN_SBAR_POS_TOP?9:PN_UI_HEIGHT-8-pn_status_bar_text_height(36)-6+1;
+                    int left=24+(pos==PN_SBAR_POS_TOP?prefs.top_left_px:prefs.bottom_left_px);
+                    int end=660-(pos==PN_SBAR_POS_TOP?prefs.top_right_px:prefs.bottom_right_px);
                     assert(pn_frame_get(frame,left,ty)==PN_UI_INK && pn_frame_get(frame,end-1,ty)==PN_UI_INK);
                 }
             }
@@ -255,8 +267,8 @@ int main(void) {
     assert(set.status_bar.enabled == 0 && set.status_bar.position == PN_SBAR_POS_DUAL);
     assert(pn_settings_ui_hit(&set,78,1008)==PN_SETUI_SBAR_SIDE);
     assert(pn_settings_ui_hit(&set,610,1008)==PN_SETUI_SBAR_SIDE+3);
-    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE,present,scr)==PN_OK && set.status_bar.left_offset_px==-2);
-    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE+3,present,scr)==PN_OK && set.status_bar.right_offset_px==2);
+    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE,present,scr)==PN_OK && set.status_bar.top_left_px==-2);
+    assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE+3,present,scr)==PN_OK && set.status_bar.top_right_px==2);
     assert(!set.status_bar.enabled);
     // 默认双栏下可直接配置上下两栏的格子（顶栏第2格=书名，底栏第3格=节号）。
     // Dual bar supports configuring both top and bottom slots (top slot 1 = book, bottom slot 2 = section).
@@ -324,8 +336,8 @@ int main(void) {
         pn_reader_bar_rail_insets(&vstyle, &rl, &rr);
         assert(rl > 0 && rr > 0);
         pn_status_bar_prefs_t wide_left=dual;
-        wide_left.left_offset_px=PN_SBAR_SIDE_MIN;
-        wide_left.right_offset_px=PN_SBAR_SIDE_MAX;
+        wide_left.top_left_px = wide_left.bottom_left_px=PN_SBAR_SIDE_MIN;
+        wide_left.top_right_px = wide_left.bottom_right_px=PN_SBAR_SIDE_MAX;
         pn_status_bar_set_active(&wide_left);
         int same_l=0,same_r=0;
         pn_reader_bar_rail_insets(&vstyle,&same_l,&same_r);

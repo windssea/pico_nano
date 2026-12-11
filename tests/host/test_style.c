@@ -91,6 +91,17 @@ int main(void){char root[]="/tmp/pn-style-XXXXXX";assert(mkdtemp(root));char a[3
      assert(pn_style_save(&io,&book,&ext)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&ext,&loaded,sizeof ext));
      pn_style_t large=pn_style_default(44);large.margin_top=202;large.margin_bottom=400;large.bg_margin_top=396;large.bg_margin_bottom=2;
      assert(pn_style_save(&io,&book,&large)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&large,&loaded,sizeof large));
+     // 正负混合、两种单位、内外背景均保留字形与正文布局。/ Mixed signs, both units and both paper sources preserve typography and layout.
+     pn_style_t crop=ext;
+     crop.bg_margin_top=-200;crop.bg_margin_bottom=398;crop.bg_margin_left=-160;crop.bg_margin_right=74;
+     assert(pn_style_same_typesetting(&ext,&crop));
+     assert(pn_style_save(&io,&book,&crop)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&crop,&loaded,sizeof crop));
+     assert(pn_journal_load(&io,&v12)==PN_OK && v12.payload[103]==5 && v12.payload[100]==199);
+     crop=pn_style_default(44);crop.background=7;crop.bg_margin_top=-42;crop.bg_margin_bottom=-20;crop.bg_margin_left=32;crop.bg_margin_right=-16;
+     assert(pn_style_save(&io,&book,&crop)==PN_OK && pn_style_load(&io,&book,&loaded)==PN_OK && !memcmp(&crop,&loaded,sizeof crop));
+     assert(pn_journal_load(&io,&v11)==PN_OK && v11.payload[71]==11 && v11.payload[67]==42);
+     crop.bg_margin_bottom=-202;assert(pn_style_validate(&crop)==PN_INVALID);
+     crop.bg_margin_bottom=0;crop.bg_margin_left=-162;assert(pn_style_validate(&crop)==PN_INVALID);
      pn_style_t bad_ext=ext;bad_ext.hide_bars=2;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.margin_top=402;assert(pn_style_validate(&bad_ext)==PN_INVALID);
      bad_ext=ext;bad_ext.margin_bottom=15;assert(pn_style_validate(&bad_ext)==PN_INVALID);
