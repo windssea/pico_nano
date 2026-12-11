@@ -174,6 +174,13 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     prefs.margin_px=400;
     assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 240) == PN_SBAR_UI_SLOT_BASE);
     assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 340) == PN_SBAR_UI_BSLOT_BASE);
+    // 双栏四项独立，单栏沿用同一行位置且仅可编辑当前栏。/ Four independent controls in dual mode; only the displayed row is editable in single mode.
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,980)==PN_SBAR_UI_TOP_LEFT_DEC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,1060)==PN_SBAR_UI_BOTTOM_LEFT_DEC+3);
+    prefs.position=PN_SBAR_POS_BOTTOM;
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,980)==PN_SBAR_UI_BOTTOM_LEFT_DEC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,1060)==PN_SBAR_UI_RESET);
+    assert(!pn_status_bar_ui_apply(&prefs,&slot,&mult,PN_SBAR_UI_TOP_LEFT_DEC,&changed) && !changed);
     pn_status_bar_set_active(NULL);
 }
 
@@ -265,8 +272,8 @@ int main(void) {
     scr->capture_name = "ux_status_bar_default";
     assert(pn_settings_ui_event(&set, PN_SETUI_STATUS_BAR, present, scr) == PN_OK);
     assert(set.status_bar.enabled == 0 && set.status_bar.position == PN_SBAR_POS_DUAL);
-    assert(pn_settings_ui_hit(&set,78,1008)==PN_SETUI_SBAR_SIDE);
-    assert(pn_settings_ui_hit(&set,610,1008)==PN_SETUI_SBAR_SIDE+3);
+    assert(pn_settings_ui_hit(&set,160,980)==PN_SETUI_SBAR_SIDE);
+    assert(pn_settings_ui_hit(&set,610,980)==PN_SETUI_SBAR_SIDE+3);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE,present,scr)==PN_OK && set.status_bar.top_left_px==-2);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE+3,present,scr)==PN_OK && set.status_bar.top_right_px==2);
     assert(!set.status_bar.enabled);

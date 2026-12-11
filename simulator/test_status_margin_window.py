@@ -13,8 +13,8 @@ exe = str(Path(sys.argv[1]).resolve())
 width = 684
 progress_y = 1167
 settings = "settings,tap:100:406,tap:270:500"
-adjust = ",".join(["tap:610:865", "tap:278:984", "tap:400:984",
-                   "tap:78:1060", "tap:78:1060"] + ["tap:610:1060"] * 7)
+adjust = ",".join(["tap:610:865", "tap:350:984", "tap:430:984",
+                   "tap:160:1060", "tap:160:1060"] + ["tap:610:1060"] * 7)
 
 with TemporaryDirectory() as temporary:
     root = Path(temporary)

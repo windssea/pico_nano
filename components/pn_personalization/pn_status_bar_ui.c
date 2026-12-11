@@ -12,7 +12,12 @@
 #define SBAR_W PN_UI_WIDTH
 #define SBAR_H PN_UI_HEIGHT
 
-enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90, SIDE_Y=952, SIDE_PITCH=88, FOOTER_Y=1116, FOOTER_H=64 };
+enum {
+    PREVIEW_Y=166, PREVIEW_H=246,
+    STEPPER_X=352, STEPPER_W=300, STEPPER_BUTTON_W=90, STEPPER_H=64,
+    SIDE_LEFT_X=132, SIDE_RIGHT_X=396, SIDE_W=256, SIDE_BUTTON_W=68,
+    SIDE_Y=946, SIDE_PITCH=82, FOOTER_H=64
+};
 
 static const char *const sbar_slot_names[PN_SBAR_SLOT_COUNT]={"空","时间","章节","书名","全书百分比","节号","电量","本章百分比","本章页码"};
 static const char *const sbar_slot_samples[PN_SBAR_SLOT_COUNT]={"+","12:00","章节","书名","书42%","3/20","76%","章68%","3/8"};
@@ -88,6 +93,13 @@ static int preview_left(const pn_status_bar_prefs_t *sb,bool bottom){
 static bool side_visible(uint8_t pos,bool bottom){
     return pos==PN_SBAR_POS_DUAL || pos==(bottom?PN_SBAR_POS_BOTTOM:PN_SBAR_POS_TOP);
 }
+static int side_row_y(uint8_t pos,bool bottom){
+    return SIDE_Y+(bottom && pos==PN_SBAR_POS_DUAL?SIDE_PITCH:0);
+}
+static int footer_y(uint8_t pos){
+    if(pos==PN_SBAR_POS_OFF)return 926;
+    return side_row_y(pos,true)+STEPPER_H+24;
+}
 static bool has_side_offsets(const pn_status_bar_prefs_t *sb){
     return sb->top_left_px || sb->top_right_px || sb->bottom_left_px || sb->bottom_right_px;
 }
@@ -110,22 +122,27 @@ static pn_status_t draw_sbar_preview_row(pn_font_t *font,pn_frame_t *f,const pn_
     return s;
 }
 
-static pn_status_t draw_px_stepper(pn_font_t *font,pn_frame_t *f,int x,int y,int value,int min,int max){
-    const int w=STEPPER_RIGHT-STEPPER_X;
-    const int left=x+STEPPER_BUTTON_W,right=x+w-STEPPER_BUTTON_W;
-    pn_w_round_fill(f,x,y,w,64,14,PN_UI_PAPER);
-    pn_w_round_stroke(f,x,y,w,64,14,1.5f,9);
-    pn_w_round_fill(f,x+5,y+5,STEPPER_BUTTON_W-10,54,10,PN_UI_SURFACE);
-    pn_w_round_stroke(f,x+5,y+5,STEPPER_BUTTON_W-10,54,10,1.0f,11);
-    pn_w_round_fill(f,right+5,y+5,STEPPER_BUTTON_W-10,54,10,PN_UI_SURFACE);
-    pn_w_round_stroke(f,right+5,y+5,STEPPER_BUTTON_W-10,54,10,1.0f,11);
-    pn_w_icon(f,PN_ICON_MINUS,x+(STEPPER_BUTTON_W-24)/2,y+20,24,value>min?PN_UI_INK:PN_UI_DISABLED);
-    pn_w_icon(f,PN_ICON_PLUS,right+(STEPPER_BUTTON_W-24)/2,y+20,24,value<max?PN_UI_INK:PN_UI_DISABLED);
+static pn_status_t draw_px_stepper(pn_font_t *font,pn_frame_t *f,int x,int y,int w,int button,int value,int min,int max){
+    const int left=x+button,right=x+w-button;
+    pn_w_round_fill(f,x,y,w,STEPPER_H,14,PN_UI_PAPER);
+    pn_w_round_stroke(f,x,y,w,STEPPER_H,14,1.5f,9);
+    pn_w_round_fill(f,x+5,y+5,button-10,54,10,PN_UI_SURFACE);
+    pn_w_round_stroke(f,x+5,y+5,button-10,54,10,1.0f,11);
+    pn_w_round_fill(f,right+5,y+5,button-10,54,10,PN_UI_SURFACE);
+    pn_w_round_stroke(f,right+5,y+5,button-10,54,10,1.0f,11);
+    pn_w_icon(f,PN_ICON_MINUS,x+(button-24)/2,y+20,24,value>min?PN_UI_INK:PN_UI_DISABLED);
+    pn_w_icon(f,PN_ICON_PLUS,right+(button-24)/2,y+20,24,value<max?PN_UI_INK:PN_UI_DISABLED);
     char label[16];
     snprintf(label,sizeof label,min<0 && value>0?"+%d px":"%d px",value);
     pn_status_t s=pn_font_size(font,25);
     if(s==PN_OK)s=pn_w_text_ex(font,f,label,left+2,y+41,right-left-4,PN_ALIGN_CENTER,PN_UI_INK,true);
     return s;
+}
+
+static int stepper_hit(int x,int left,int w,int button,int decrease){
+    if(x>=left && x<left+button)return decrease;
+    if(x>=left+w-button && x<left+w)return decrease+1;
+    return -1;
 }
 
 pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_status_bar_prefs_t *sb,
@@ -202,7 +219,7 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     // 行2：按像素调整字号。/ Row 2: Adjust the font size in pixels.
     ry=572;
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"字号",32,ry+41,200,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK)s=draw_px_stepper(font,f,STEPPER_X,ry,sb->font_px,PN_SBAR_FONT_MIN,PN_SBAR_FONT_MAX);
+    if(s==PN_OK)s=draw_px_stepper(font,f,STEPPER_X,ry,STEPPER_W,STEPPER_BUTTON_W,sb->font_px,PN_SBAR_FONT_MIN,PN_SBAR_FONT_MAX);
     pn_frame_rect(f,32,ry+80,620,1,PN_UI_SELECT);
 
     // 行3：进度条 [全书 | 本章 | 关闭] / Row 3: Progress bar.
@@ -225,22 +242,30 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     // 行4：距离屏幕间距 [-  8 px  +] / Row 4: Edge spacing.
     ry=764;
     if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"距对应屏边",32,ry+41,260,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK)s=draw_px_stepper(font,f,STEPPER_X,ry,sb->margin_px,0,PN_SBAR_MARGIN_MAX);
+    if(s==PN_OK)s=draw_px_stepper(font,f,STEPPER_X,ry,STEPPER_W,STEPPER_BUTTON_W,sb->margin_px,0,PN_SBAR_MARGIN_MAX);
 
     if(s==PN_OK)s=pn_margin_step_bar(font,f,842,2,step_mult);
 
-    for(int bottom=0;bottom<2 && s==PN_OK;bottom++){
-        if(!side_visible(eff_pos,bottom))continue;
-        int y=SIDE_Y+(bottom && bar_dual?SIDE_PITCH:0);
-        s=pn_font_size(font,20);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,bottom?"下栏左边距":"上栏左边距",32,y-4,300,PN_ALIGN_CENTER,PN_UI_INK,true);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,bottom?"下栏右边距":"上栏右边距",352,y-4,300,PN_ALIGN_CENTER,PN_UI_INK,true);
-        if(s==PN_OK)s=draw_px_stepper(font,f,32,y,bottom?sb->bottom_left_px:sb->top_left_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
-        if(s==PN_OK)s=draw_px_stepper(font,f,352,y,bottom?sb->bottom_right_px:sb->top_right_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+    if(!bar_off){
+        // 共用列标题，行标题只标识对应栏。/ Shared column headings and one label per visible row.
+        if(s==PN_OK)s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"左侧",SIDE_LEFT_X,SIDE_Y-10,SIDE_W,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"右侧",SIDE_RIGHT_X,SIDE_Y-10,SIDE_W,PN_ALIGN_CENTER,PN_UI_MUTED,false);
+        if(bar_dual)pn_frame_rect(f,32,SIDE_Y+STEPPER_H+9,620,1,PN_UI_SELECT);
+        for(int bottom=0;bottom<2 && s==PN_OK;bottom++){
+            if(!side_visible(eff_pos,bottom))continue;
+            int y=side_row_y(eff_pos,bottom);
+            s=pn_font_size(font,24);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,bottom?"下栏":"上栏",32,y+41,88,PN_ALIGN_LEFT,PN_UI_INK,true);
+            if(s==PN_OK)s=draw_px_stepper(font,f,SIDE_LEFT_X,y,SIDE_W,SIDE_BUTTON_W,
+                bottom?sb->bottom_left_px:sb->top_left_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+            if(s==PN_OK)s=draw_px_stepper(font,f,SIDE_RIGHT_X,y,SIDE_W,SIDE_BUTTON_W,
+                bottom?sb->bottom_right_px:sb->top_right_px,PN_SBAR_SIDE_MIN,PN_SBAR_SIDE_MAX);
+        }
     }
 
     // 底部：按作用域显示可点击操作按钮或统一引导横条 / Footer: scope-aware action buttons or unified guidance callout.
-    ry=FOOTER_Y;
+    ry=footer_y(eff_pos);
     if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
         pn_w_round_fill(f,32,ry,344,FOOTER_H,16,PN_UI_INK);
         if(s==PN_OK){s=pn_font_size(font,26);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复全局状态栏",32,ry+41,344,PN_ALIGN_CENTER,PN_UI_PAPER,true);}
@@ -259,7 +284,7 @@ pn_status_t pn_status_bar_ui_render(pn_font_t *font,pn_frame_t *f,const pn_statu
     }
     if(s==PN_OK && notice && *notice){
         s=pn_font_size(font,21);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,1203,604,1,24,PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,notice,PN_UI_MARGIN+8,ry+88,604,1,24,PN_UI_MUTED,false);
     }
 
     // 格子内容选择浮层（支持双栏顶/底共 10 格）/ Floating slot content picker modal (10 slots in dual mode).
@@ -296,23 +321,20 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
         static const int pos_cmds[4]={PN_SBAR_UI_POS_DUAL,PN_SBAR_UI_POS_TOP,PN_SBAR_UI_POS_BOTTOM,PN_SBAR_UI_POS_OFF};
         return pos_cmds[(x-212)/110];
     }
-    bool minus=x>=STEPPER_X && x<STEPPER_X+STEPPER_BUTTON_W;
-    bool plus=x>=STEPPER_RIGHT-STEPPER_BUTTON_W && x<STEPPER_RIGHT;
-    if(y>=572 && y<636){if(minus)return PN_SBAR_UI_FONT_DEC;if(plus)return PN_SBAR_UI_FONT_INC;}
+    if(y>=572 && y<572+STEPPER_H)return stepper_hit(x,STEPPER_X,STEPPER_W,STEPPER_BUTTON_W,PN_SBAR_UI_FONT_DEC);
     if(y>=668 && y<732 && x>=292 && x<652)return PN_SBAR_UI_PROG_BASE+(x-292)/120;
-    if(y>=764 && y<828){if(minus)return PN_SBAR_UI_MARGIN_DEC;if(plus)return PN_SBAR_UI_MARGIN_INC;}
+    if(y>=764 && y<764+STEPPER_H)return stepper_hit(x,STEPPER_X,STEPPER_W,STEPPER_BUTTON_W,PN_SBAR_UI_MARGIN_DEC);
     if(y>=842 && y<900 && x>=292 && x<652)return PN_SBAR_UI_STEP_BASE+(x-292)/120;
     for(int bottom=0;bottom<2;bottom++){
         if(!side_visible(eff_pos,bottom))continue;
-        int y0=SIDE_Y+(bottom && eff_pos==PN_SBAR_POS_DUAL?SIDE_PITCH:0);
-        if(y<y0 || y>=y0+64)continue;
+        int y0=side_row_y(eff_pos,bottom);
+        if(y<y0 || y>=y0+STEPPER_H)continue;
         int base=bottom?PN_SBAR_UI_BOTTOM_LEFT_DEC:PN_SBAR_UI_TOP_LEFT_DEC;
-        if(x>=32 && x<32+STEPPER_BUTTON_W)return base;
-        if(x>=332-STEPPER_BUTTON_W && x<332)return base+1;
-        if(minus)return base+2;
-        if(plus)return base+3;
+        int action=stepper_hit(x,SIDE_LEFT_X,SIDE_W,SIDE_BUTTON_W,base);
+        return action>=0?action:stepper_hit(x,SIDE_RIGHT_X,SIDE_W,SIDE_BUTTON_W,base+2);
     }
-    if(y>=FOOTER_Y && y<FOOTER_Y+FOOTER_H){
+    int footer=footer_y(eff_pos);
+    if(y>=footer && y<footer+FOOTER_H){
         if(scope==PN_SBAR_SCOPE_BOOK_CUSTOM){
             if(x>=32 && x<376)return PN_SBAR_UI_USE_GLOBAL;
             if(x>=392 && x<652)return PN_SBAR_UI_RESET;
