@@ -2,7 +2,9 @@ idf_component_register(SRCS pn_source_blocks.c pn_bootstrap.c pn_reading_store.c
 
 # 菜单绘制按体积优化，正文排版和渲染仍使用 O2。/ Optimize menu drawing for size while leaving body layout and rendering at O2.
 if(NOT PN_DIAG_IMAGE)
-    set_source_files_properties(pn_jump_ui.c pn_reader_toolbar.c PROPERTIES COMPILE_OPTIONS "-Os")
+    set_source_files_properties(
+        pn_jump_ui.c pn_reader_toolbar.c pn_style_ui.c pn_font_ui.c pn_bookmark_ui.c
+        PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
 # 阻止单函数用掉产品任务一半以上栈；累计调用深度仍需真机水位验证。/ Reject frames exceeding half the product task stack; validate cumulative depth on-device.
