@@ -26,6 +26,12 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 1.3.9 正式构建（2026-12-11）
+
+固件源码 `8b9fd10704bae81d0795fecc3473157b96191492`。锁定 ESP-IDF v6.1 的正式板级应用为 5,659,808 字节，SHA-256 为 `8e5b56eb6c363bb94d139140f8ab4e1a66c54f8440b75dc8faf70011654ced5e`。6 MiB 槽剩余 631,648 字节，旧设备签名 OTA 上限 5,662,310 字节，余量 2,502 字节。独立 CI 应用为 5,418,528 字节（SHA-256 `296fc65413c5d8888a6e9cc3ef8571277747b4866964c4cc8b92402f0d00ba85`）。
+
+板级构建启用 NimBLE 与蓝牙翻页，默认用户偏好关闭；保留 1.3.8 的非热路径界面 `-Os` 优化与正文排版、解码及显示 `O2`。保留数据升级、完整安装、离线网页安装与签名 OTA 使用同一板级应用，沿用原 P-256 信任锚和已资格引导，旧版 v1.3.4 接收端模拟验证通过。正式镜像的 `hardware_acceptance` 与 `verifiedOnHardware` 为 false；同源码 `1.3.9-diag` 调试固件独立用于本机 COM3 验证。
+
 ## 1.3.8 正式构建（2026-12-11）
 
 固件源码 `e45c984e4fab746c63e9a981442781f82b6afedd`。锁定 ESP-IDF v6.1 的正式板级应用为 5,657,808 字节，SHA-256 为 `d36344b5ea30e964c851283e028a30bc05287fd197a3df5f15197d631800d279`。6 MiB 槽剩余 633,648 字节，旧设备签名 OTA 上限 5,662,310 字节，余量 4,502 字节。独立 CI 应用为 5,416,464 字节。
@@ -651,6 +657,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 章首的栏位和线段以 1024 单位栏宽记录。全局图选、单书图选、TXT 和 EPUB 共用同一套几何与动态章号。用安装 Pillow 的 Python 运行 `python tools/build_chapter_ornaments.py` 可从[山水线描原稿](../assets/chapter-press/ornaments.png)、[角楼檐角原稿](../assets/chapter-press/corner-eave.png)和[艺术章首确认稿](../assets/chapter-press/art-openers.png)重建图选和书页使用的两档透明墨量。常规构建直接编译制备好的花饰。模拟器回归入口为 `simulator/test_style_window.py`。另见[字排探索稿](../assets/chapter-press/type-cuts.png)与[设计提示词](../assets/chapter-press/prompt.txt)。
 
 ## 真机串口自动测试（诊断镜像）
+
+自动回归需要放置原创样书或阅读背景时，优先使用设备的局域网或热点传书。用毕删除夹具并恢复原网络与首页。仅在验证 USB 传书本身时进入 MSC 模式，设备进入该模式会断开 COM3。
 
 `python tools/dev.py firmware-diag`构建`build-diag`，在板级默认上开启`CONFIG_PN_TEST_CONSOLE`与`CONFIG_PN_PROFILE`，应用版本为`<版本>-diag`，设置页可见；产品/发布构建关闭性能计时且不编译该控制台，钩子为空。指令语法与合成时间线在`components/pn_ui/pn_test_console.c`，设备与模拟器共用；设备在输入任务的触摸采样层用合成采样替代一次读数，因此三键、阅读手势和底栏导航仍走产品原代码，但不覆盖触控芯片I2C/固件本身。截屏在显示任务两job之间读取epdiy已显示参考（后缓冲），回传board布局4bpp并逐行CRC，`known=0`表示参考未知。每个显示job完成后上报`PNT 0 display kind start end ms status`，时间为设备esp_timer毫秒。
 
