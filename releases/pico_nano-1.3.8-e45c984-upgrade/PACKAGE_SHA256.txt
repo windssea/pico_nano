@@ -1,0 +1,2 @@
+42c07432c3cdb35273aeba26b49c5420d19832ed0f6c10bbe2f08177014ab771  PicoNano-e45c984-upgrade.zip
+9f4e7c29d467e5ba332dc75dd46dfb21352cfa5423cf1e3af45f85f37856f06e  PicoNano-web-installer-e45c984.zip
