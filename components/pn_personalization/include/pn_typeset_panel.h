@@ -30,6 +30,8 @@ void pn_typeset_preview_guide(pn_frame_t *,unsigned,unsigned,int,int,int,int,uin
 int pn_margin_step_mult(uint8_t);
 /// 选择 ×1/×5/×10（索引 0..2），再点已选项恢复 ×1。/ Select multiplier by index 0..2, tapping again restores x1.
 uint8_t pn_margin_step_select(uint8_t current,unsigned choice);
+/// 在示意框内标记可见背景范围。/ Mark the visible paper area inside the diagram.
+void pn_typeset_paper_diagram(pn_frame_t *frame,const pn_style_t *style,int x,int y,int w,int h);
 /// 绘制带实际像素步长的倍率控件。/ Draw the multiplier selector and actual step in pixels.
 pn_status_t pn_margin_step_bar(pn_font_t *,pn_frame_t *,int y,int base,uint8_t multiplier);
 

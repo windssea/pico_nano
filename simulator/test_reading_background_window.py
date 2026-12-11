@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder:
     z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'+text+'</p></body></html>')
   def run(name,script):
    frames=root/(kind+'-'+name);frames.mkdir()
-   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
+   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_CLOCK='12:34',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
    assert result.returncode==0 and 'used=0 live=0' in result.stdout,(result.stdout,result.stderr)
    captures=sorted(frames.glob('frame-*.pgm'));assert 'library_return status=0' in result.stdout,result.stdout
    return captures[-2].read_bytes().split(b'255\n',1)[1],result.stdout
@@ -56,4 +56,14 @@ with tempfile.TemporaryDirectory() as folder:
   assert tall[:400*684]==bytes([255])*(400*684) and tall[816*684:]==bytes([255])*(400*684),kind
   assert min(tall[400*684:816*684])<128 and run('bg-margins-400-reopen','')[0]==tall,kind
   run('bg-margins-reset','styles,tap:500:775,tap:600:90,tap:500:1150,')
+  ink_mask,_=run('crop-ink-mask','styles,tap:500:420,tap:500:560,tap:100:220,style-apply,')
+  zero,_=run('zero','styles,tap:500:420,tap:500:560,tap:312:220,style-apply,')
+  crop_script='styles,tap:500:775,tap:590:1030,tap:68:820,tap:400:820,tap:68:930,tap:400:930,'
+  cancelled,out=run('crop-cancel',crop_script+'tap:170:1150,tap:340:1140,tap:70:90,style-cancel,')
+  assert cancelled==zero,(kind,out)
+  negative,out=run('crop-apply',crop_script+'tap:500:1150,')
+  assert 'style_ui command=2 status=0 active=0' in out and negative!=zero,kind
+  assert all(b==0 for a,b in zip(body(ink_mask),body(negative)) if a==0),kind
+  assert run('crop-warm','lock,lock,wait:200,')[0]==negative,kind
+  assert run('crop-turn','next,wait:300,previous,')[0]==negative,kind
   print(kind,'paper: IDs 4/7, preview/apply/reopen/turns, bar-less & 4-side body/bg margins; all eight legacy IDs preserve nondefault typesetting and original journal bytes')

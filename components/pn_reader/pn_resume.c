@@ -193,10 +193,10 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
     put(key + 292, style->margin_top, 2);
     put(key + 294, style->margin_bottom, 2);
     put(key + 296, (uint16_t)style->margin_right_delta, 2);
-    put(key + 298, style->bg_margin_top, 2);
-    put(key + 300, style->bg_margin_bottom, 2);
-    put(key + 302, style->bg_margin_left, 2);
-    put(key + 304, style->bg_margin_right, 2);
+    put(key + 298, (uint16_t)style->bg_margin_top, 2);
+    put(key + 300, (uint16_t)style->bg_margin_bottom, 2);
+    put(key + 302, (uint16_t)style->bg_margin_left, 2);
+    put(key + 304, (uint16_t)style->bg_margin_right, 2);
     key[306] = style->reading_line_thickness_extra;
     key[307] = style->reading_line_follow;
     key[308] = style->chapter_scale_percent;

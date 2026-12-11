@@ -45,6 +45,8 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
 /// 在屏幕底部预留的独立返回条区域（y=1160..1216）绘制「< 返回跳转前位置」，避免遮挡正文。
 /// Render the dedicated bottom "< 返回跳转前位置" strip in the reserved bottom band (y=1160..1216) without overlapping prose.
 pn_status_t pn_reader_return_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background);
+/// 返回条使用当前版式的底图。/ Draw the return strip on the current style's paper.
+pn_status_t pn_reader_return_bar_paper(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,const pn_paper_t *paper,const pn_style_t *style);
 /// 渲染阅读页自定义状态栏刷新（无副作用）。/ Refresh only the custom status bar band without disturbing body prose.
 pn_status_t pn_reader_custom_bar_refresh(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,unsigned background);
 /// 状态栏“返回跳转前位置”（始终位于底侧）与点击跳转进度条的命中区判断。/ Check whether (x,y) hits the bottom return-to-origin strip or active status bar.

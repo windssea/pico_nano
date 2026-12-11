@@ -114,7 +114,7 @@
 #define PN_SETUI_SBAR_PROG 398 ///< 398..400进度条模式（全书/本章/关闭）/ 398..400 progress bar (book/chapter/off)
 #define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减一步 / Decrease bar edge margin by one step
 #define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加一步 / Increase bar edge margin by one step
-#define PN_SETUI_SBAR_SIDE 1050 ///< 1050..1053 左减/加、右减/加 / Left decrease/increase, right decrease/increase
+#define PN_SETUI_SBAR_SIDE 1050 ///< 1050..1057 上栏再下栏，各左减/加、右减/加 / Left and right decrease/increase for upper then lower bar
 #define PN_SETUI_SBAR_RESET 403 ///< 恢复默认经典双栏 / Restore default dual-bar status layout
 #define PN_SETUI_SBAR_STEP 405 ///< 405..407 状态栏距屏倍率 / Status bar edge step multipliers
 #define PN_SETUI_SBAR_MODAL_CLOSE 404 ///< 关闭状态栏插槽选择弹窗 / Dismiss slot picker modal

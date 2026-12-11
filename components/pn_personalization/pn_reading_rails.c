@@ -99,14 +99,15 @@ pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status
     if(!font || !font->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT ||
        !info || !st || pn_status_bar_prefs_validate(cfg)!=PN_OK)return PN_INVALID;
     if(cfg->position==PN_SBAR_POS_OFF)return PN_OK;
-    int left=PN_SBAR_SIDE_BASE+cfg->left_offset_px,right=PN_SBAR_SIDE_BASE+cfg->right_offset_px;
-    pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
     int fpx=cfg->font_px,h=pn_status_bar_text_height(fpx),original=font->pixels;
     int track=cfg->progress_bar==PN_SBAR_PROG_OFF?0:6;
     bool draft=info->draft_hint && *info->draft_hint;
     pn_status_t s=pn_font_size(font,fpx);
     for(int bottom=0;bottom<=1 && s==PN_OK;bottom++){
         if(cfg->position==(bottom?PN_SBAR_POS_TOP:PN_SBAR_POS_BOTTOM))continue;
+        int left=PN_SBAR_SIDE_BASE+(bottom?cfg->bottom_left_px:cfg->top_left_px);
+        int right=PN_SBAR_SIDE_BASE+(bottom?cfg->bottom_right_px:cfg->top_right_px);
+        pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
         int track_h=!bottom && cfg->position==PN_SBAR_POS_DUAL?0:track;
         int y=bottom?PN_UI_HEIGHT-cfg->margin_px-h:cfg->margin_px+track_h;
         int baseline=y+h-(h-fpx)/2-2;

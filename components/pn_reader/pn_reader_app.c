@@ -458,7 +458,7 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,const pn_reader_recei
         if(show_return && !a->draft_render){
             unsigned long long basis=offset_basis(receipt->anchor.end,a->reader.decoder.source.size);
             pn_reader_bar_info_t info={.book_basis=(int)basis,.show_return=true};
-            pn_status_t status=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+            pn_status_t status=pn_reader_return_bar_paper(&a->ui,body(a),frame,&info,&a->paper,&a->style);
             if(status!=PN_OK)return status;
         }
         a->status=pn_w_status_snapshot();return PN_OK;
@@ -479,11 +479,12 @@ static pn_status_t paint_footer(app_t *a,pn_frame_t *frame,const pn_reader_recei
         if(a->style.vertical){
             pn_w_status_snapshot_t live=pn_w_status_snapshot();
             pn_status_t rv=pn_reading_rails_draw(a->pool,&a->ui,body(a),frame,&a->style,pn_status_bar_active(),&info,&live,&a->paper,restore_sidebar);
-            if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+            if(rv==PN_OK && (info.show_return || info.draft_hint))rv=pn_reader_return_bar_paper(&a->ui,body(a),frame,&info,&a->paper,&a->style);
             if(rv==PN_OK)a->status=live;
             return rv;
         }
-        pn_status_t status=pn_reader_custom_bar_render(&a->ui,body(a),frame,&info,a->style.background);
+        pn_status_t status=pn_reader_custom_bar_render(&a->ui,body(a),frame,&info,
+            pn_style_has_bg_margins(&a->style)?PN_READING_BACKGROUND_EXTERNAL:a->style.background);
         if(status==PN_OK)a->status=pn_w_status_snapshot();
         return status;
     }
@@ -1086,7 +1087,7 @@ pn_status_t pn_reader_app_status_refresh(pn_reader_app_t *app,pn_reader_present_
     resume_abort_retry(a);
     if(a->style.vertical || pn_status_bar_active().enabled){
         if(!a->style.vertical && pn_status_bar_active().position==PN_SBAR_POS_OFF){a->status=current;return PN_EMPTY;}
-        if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+        if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
             status=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
         pn_reader_receipt_t fake={.anchor=a->reader.visible};
         if(status==PN_OK)status=paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true);
@@ -1117,7 +1118,7 @@ pn_status_t pn_reader_app_resume(pn_reader_app_t *app,uint64_t now,pn_reader_pre
     if(!a->style.hide_bars && a->ui.impl && (current.battery!=a->status.battery || current.charging!=a->status.charging || strcmp(current.clock,a->status.clock))){
         if(a->style.vertical || pn_status_bar_active().enabled){
             pn_status_t restored=PN_OK;
-            if(!a->style.vertical && a->style.background==PN_READING_BACKGROUND_EXTERNAL)
+            if(!a->style.vertical && (a->style.background==PN_READING_BACKGROUND_EXTERNAL || pn_style_has_bg_margins(&a->style)))
                 restored=pn_reader_bar_restore_paper(&a->paper,&a->style,&a->frame);
             pn_reader_receipt_t fake={.anchor=a->reader.visible};
             if(restored==PN_OK && paint_footer(a,&a->frame,&fake,a->has_bookmark_origin,0,true)==PN_OK)a->status=current;

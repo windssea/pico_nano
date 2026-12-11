@@ -240,6 +240,38 @@ int main(int argc,char **argv){
      assert(pn_paper_draw_style(&paper,&margined,&frame)==PN_OK && !memcmp(shown,full_copy,sizeof full_copy));
      memset(shown,0,sizeof shown);assert(pn_paper_region_style(&paper,&margined,&frame,20,40)==PN_OK);
      assert(!memcmp(shown+20*342,full_copy+20*342,40*342));}
+    // 用独立坐标映射校验内置/TF四边裁切，重绘奇数边界区域时保留相邻像素。
+    // Check built-in/TF clipping against independent coordinates, preserving neighbors on odd clip edges.
+    for(unsigned builtin=0;builtin<2;builtin++){
+        pn_style_t crop=builtin?pn_style_default(44):style;
+        if(builtin)crop.background=PN_READING_BACKGROUND_BAMBOO;
+        assert(pn_paper_draw_style(&paper,&crop,&frame)==PN_OK);
+        uint8_t source_pixels[PN_WALLPAPER_BYTES];
+        memcpy(source_pixels,frame.pixels,sizeof source_pixels);
+        pn_frame_t source={source_pixels,684,1216,342};
+        const int cases[][4]={{-200,0,0,0},{0,-198,0,0},{0,0,-160,0},{0,0,0,-158},{-80,36,32,-106},{-200,-200,-160,-160}};
+        for(unsigned i=0;i<sizeof cases/sizeof cases[0];i++){
+            int t=cases[i][0],b=cases[i][1],l=cases[i][2],r=cases[i][3];
+            crop.bg_margin_top=t;crop.bg_margin_bottom=b;crop.bg_margin_left=l;crop.bg_margin_right=r;
+            crop.vertical=i%2;
+            size_t attempts=pool.attempts;
+            assert(pn_paper_draw_style(&paper,&crop,&frame)==PN_OK && pool.attempts==attempts);
+            for(int y=0;y<1216;y++)for(int x=0;x<684;x++){
+                uint8_t shade=x<l || x>=684-r || y<t || y>=1216-b?15:
+                    pn_frame_get(&source,(x-l)*684/(684-l-r),(y-t)*1216/(1216-t-b));
+                assert(pn_frame_get(&frame,x,y)==shade);
+            }
+            pn_frame_t expected=frame;
+            uint8_t row_pixels[342*32];
+            memcpy(row_pixels,frame.pixels,sizeof row_pixels);
+            pn_frame_clear(&frame,6);
+            assert(pn_paper_clip_style(&paper,&crop,&frame,13,0,615,32)==PN_OK && pool.attempts==attempts);
+            expected.pixels=row_pixels;
+            for(int y=0;y<32;y++)for(int x=0;x<684;x++)
+                assert(pn_frame_get(&frame,x,y)==(x>=13 && x<628?pn_frame_get(&expected,x,y):6));
+            assert(pn_frame_get(&frame,20,32)==6);
+        }
+    }
     assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK);
     char hidden[512];snprintf(hidden,sizeof hidden,"%s.hidden",argv[1]);assert(!rename(argv[1],hidden));size_t attempts=pool.attempts;
     memset(shown,0,sizeof shown);assert(pn_paper_draw(&paper,style.background,&frame)==PN_OK && !memcmp(shown,saved,sizeof saved));assert(pn_paper_region(&paper,style.background,&frame,0,32)==PN_OK && pool.attempts==attempts);assert(!rename(hidden,argv[1]));

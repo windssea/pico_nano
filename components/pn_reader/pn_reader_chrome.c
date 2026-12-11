@@ -33,9 +33,13 @@ pn_status_t pn_reader_status_text(pn_font_t *ui,pn_frame_t *frame){
     else snprintf(text,sizeof text,"%s   --%%",*state.clock?state.clock:"--:--");
     int original=ui->pixels;
     pn_status_t s=pn_font_size(ui,20);
-    int right=pn_status_bar_active().right_offset_px;
+    pn_status_bar_prefs_t cfg=pn_status_bar_active();
+    int right=cfg.top_right_px;
+    // 经典上栏的时钟与电量靠右，左边距约束可用文字区。/ The classic upper cluster aligns right, with the left inset bounding the text area.
+    int x=410-right,left=PN_SBAR_SIDE_BASE+cfg.top_left_px;
+    if(x<left)x=left;
     if(s==PN_OK)pn_w_battery_status(frame,620-right,6,32,18,state.battery,state.charging,PN_UI_MUTED);
-    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,410-right,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_text_ex(ui,frame,text,x,24,612-right-x,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
     pn_status_t restored=pn_font_size(ui,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned background){
@@ -47,7 +51,7 @@ pn_status_t pn_reader_footer_progress_ex(pn_font_t *ui,pn_font_t *fallback,pn_fr
     if(!ui || !ui->impl || !frame || !frame->pixels || !left || !right)return PN_INVALID;
     int original=ui->pixels;pn_status_t top=background?pn_reader_status_text(ui,frame):pn_reader_status_render(ui,frame,0);if(top!=PN_OK)return top;
     pn_status_bar_prefs_t cfg=pn_status_bar_active();
-    int lx=PN_UI_MARGIN+cfg.left_offset_px,rx=PN_UI_WIDTH-PN_UI_MARGIN-cfg.right_offset_px;
+    int lx=PN_UI_MARGIN+cfg.bottom_left_px,rx=PN_UI_WIDTH-PN_UI_MARGIN-cfg.bottom_right_px;
     int track=rx-lx;
     // 进度轨：细灰轨、黑色已读段与小圆点；没有进度时退回一条细线。/ Progress track: a thin gray rail, a black read part and a small knob; a plain hairline without progress.
     if(basis>=0 && basis<=10000){
@@ -100,6 +104,16 @@ pn_status_t pn_reader_return_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
     }
     pn_w_set_fallback(NULL);
     pn_status_t r=pn_font_size(ui,original);return s==PN_OK?r:s;
+}
+pn_status_t pn_reader_return_bar_paper(pn_font_t *ui,pn_font_t *fallback,pn_frame_t *frame,const pn_reader_bar_info_t *info,const pn_paper_t *paper,const pn_style_t *style){
+    if(!style)return PN_INVALID;
+    unsigned background=style->background;
+    if(background!=PN_READING_BACKGROUND_EXTERNAL && pn_style_has_bg_margins(style)){
+        pn_status_t status=pn_paper_region_style(paper,style,frame,PN_UI_HEIGHT-PN_RETURN_BAR_HEIGHT,PN_RETURN_BAR_HEIGHT);
+        if(status!=PN_OK)return status;
+        background=PN_READING_BACKGROUND_EXTERNAL;
+    }
+    return pn_reader_return_bar_render(ui,fallback,frame,info,background);
 }
 pn_status_t pn_reader_bar_restore_paper(const pn_paper_t *paper,const pn_style_t *style,pn_frame_t *frame){
     int top=0,bottom=0;

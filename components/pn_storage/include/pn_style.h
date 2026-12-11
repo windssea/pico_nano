@@ -15,6 +15,8 @@
 #include <string.h>
 
 #define PN_STYLE_BODY_MAX_PIXELS 128 ///< 最大正文字号，与字体引擎上限一致 / Maximum body size supported by the font engine
+#define PN_STYLE_BG_VERTICAL_MIN (-200) ///< 背景上下边距下限 / Minimum vertical paper margin
+#define PN_STYLE_BG_HORIZONTAL_MIN (-160) ///< 背景左右边距下限 / Minimum horizontal paper margin
 #define PN_STYLE_VERTICAL_MARGIN_MAX 400 ///< 正文和背景上下边距上限 / Maximum vertical text and paper margins
 #define PN_WEIGHT_MIN (-4) ///< 最细字重 / Lightest weight
 #define PN_WEIGHT_MAX 12 ///< 最粗字重 / Heaviest weight
@@ -47,10 +49,10 @@ typedef struct {
     uint16_t margin_top; ///< 正文上边距0..400偶数像素 / Even body top margin 0..400 px
     uint16_t margin_bottom; ///< 正文下边距0..400偶数像素 / Even body bottom margin 0..400 px
     int16_t margin_right_delta; ///< 正文右边距相对左边距偏移（偶数，0表示与左边距相同）/ Even right-margin delta relative to left margin (zero means symmetric)
-    uint16_t bg_margin_top; ///< 阅读背景上边距0..400偶数像素 / Even reading-background top margin 0..400 px
-    uint16_t bg_margin_bottom; ///< 阅读背景下边距0..400偶数像素 / Even reading-background bottom margin 0..400 px
-    uint16_t bg_margin_left; ///< 阅读背景左边距0..160偶数像素 / Even reading-background left margin 0..160 px
-    uint16_t bg_margin_right; ///< 阅读背景右边距0..160偶数像素 / Even reading-background right margin 0..160 px
+    int16_t bg_margin_top; ///< 阅读背景上边距（偶数像素） / Even reading-background top margin in pixels
+    int16_t bg_margin_bottom; ///< 阅读背景下边距（偶数像素） / Even reading-background bottom margin in pixels
+    int16_t bg_margin_left; ///< 阅读背景左边距（偶数像素） / Even reading-background left margin in pixels
+    int16_t bg_margin_right; ///< 阅读背景右边距（偶数像素） / Even reading-background right margin in pixels
     uint8_t reading_line_thickness_extra; ///< 阅读线额外粗细0..2（有效粗细1..3px）/ Extra guide thickness 0..2 (effective 1..3 px)
     uint8_t reading_line_follow; ///< 阅读线跟随字体：0通栏固定、1随文字起止与字底/字号自适应 / Guide font-follow: 0 full-width, 1 follow ink span and font metrics
     uint8_t chapter_scale_percent; ///< 正文章节标题相对字号：0默认（EPUB 125%/TXT同正文），或100..180（步进5）/ Chapter heading relative scale: 0 default, or 100..180 in 5% steps

@@ -42,7 +42,7 @@ const char *pn_reading_background_name(unsigned index){
     return index==PN_READING_BACKGROUND_BAMBOO?"竹影轻风":index==PN_READING_BACKGROUND_PAPER?"纯色中":"无";
 }
 static pn_status_t reading_rect(unsigned index,pn_frame_t *frame,int x,int y,int width,int height,int clip_y,int clip_height,int clip_left,int clip_right){
-    if(index>PN_READING_BACKGROUND_LEGACY_MAX || !frame || !frame->pixels || frame->width<1 || frame->width>4096 || frame->height<1 || frame->height>4096 || frame->stride<((size_t)frame->width+1)/2 || x<0 || y<0 || width<1 || height<1 || x>frame->width-width || y>frame->height-height)return PN_INVALID;
+    if(index>PN_READING_BACKGROUND_LEGACY_MAX || !frame || !frame->pixels || frame->width<1 || frame->width>4096 || frame->height<1 || frame->height>4096 || frame->stride<((size_t)frame->width+1)/2 || width<1 || height<1)return PN_INVALID;
     int first_x=clip_left>x?clip_left-x:0,last_x=clip_right<x+width?clip_right-x:width;
     if(first_x>=last_x)return PN_OK;
     index=pn_reading_background_resolve(index);
@@ -72,6 +72,7 @@ static pn_status_t reading_rect(unsigned index,pn_frame_t *frame,int x,int y,int
 }
 
 pn_status_t pn_reading_background_rect(unsigned index,pn_frame_t *frame,int x,int y,int width,int height){
+    if(!frame || x<0 || y<0 || width<1 || height<1 || x>frame->width-width || y>frame->height-height)return PN_INVALID;
     return reading_rect(index,frame,x,y,width,height,y,height,x,x+width);
 }
 pn_status_t pn_reading_background_region(unsigned index,pn_frame_t *frame,int y,int height){
@@ -85,18 +86,18 @@ pn_status_t pn_reading_background_draw(unsigned index,pn_frame_t *frame){
 }
 pn_status_t pn_reading_background_region_margins(unsigned index,pn_frame_t *frame,int y,int height,int top,int bottom,int left,int right){
     if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride!=342 || y<0 || height<1 || y>1216-height)return PN_INVALID;
-    if(top<0 || bottom<0 || left<0 || right<0 || left+right>=684 || top+bottom>=1216)return PN_INVALID;
     return pn_reading_background_clip(index,frame,0,y,684,height,top,bottom,left,right);
 }
 pn_status_t pn_reading_background_clip(unsigned index,pn_frame_t *frame,int x,int y,int w,int h,int top,int bottom,int left,int right){
     if(!frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride!=342 ||
-        x<0 || y<0 || w<1 || h<1 || w>684-x || h>1216-y || top<0 || bottom<0 || left<0 || right<0 ||
-        top+bottom>=1216 || left+right>=684)return PN_INVALID;
+        x<0 || y<0 || w<1 || h<1 || w>684-x || h>1216-y || top < -1216 || bottom < -1216 || left < -684 || right < -684 ||
+        top > 1216 || bottom > 1216 || left > 684 || right > 684 || top+bottom>=1216 || left+right>=684)return PN_INVALID;
     if(!top && !bottom && !left && !right)return reading_rect(index,frame,0,0,684,1216,y,h,x,x+w);
     pn_frame_rect(frame,x,y,w,h,15);
     if(!pn_reading_background_resolve(index))return PN_OK;
     int cy0=y>top?y:top,cy1=y+h<1216-bottom?y+h:1216-bottom;
     if(cy1<=cy0)return PN_OK;
+    // 先算完整目标矩形，再按屏内片段采样。/ Compute the whole target rectangle before sampling the visible clip.
     return reading_rect(index,frame,left,top,684-left-right,1216-top-bottom,cy0,cy1-cy0,x,x+w);
 }
 pn_status_t pn_reading_background_draw_margins(unsigned index,pn_frame_t *frame,int top,int bottom,int left,int right){

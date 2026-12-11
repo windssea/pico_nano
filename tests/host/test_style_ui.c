@@ -133,7 +133,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_STATUS_BAR,2,present,&screen)==PN_OK && ui.status_bar_page);
     /* 跟随全局态底部为提示条（不触发恢复全局按钮），修改任意项后转为本书独立并显示「恢复全局状态栏 / 本书恢复默认」。
      * While following global, footer is informational; editing any field creates a per-book override and shows Restore Global / Reset Book Default buttons. */
-    assert(pn_style_ui_hit(&ui,180,1056)==-1);
+    assert(pn_style_ui_hit(&ui,180,1050)==-1);
     assert(pn_style_ui_hit(&ui,470,865)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1,2,present,&screen)==PN_OK);
     assert(ui.sbar_step_mult==5 && !ui.status_bar_changed && pn_reader_app_status_bar_is_inherited(&app));
@@ -146,14 +146,14 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_BOOK,2,present,&screen)==PN_OK && ui.sbar_pick_slot==-1 && pn_status_bar_active().slots[1]==PN_SBAR_SLOT_BOOK);
     /* 验证全局 status_bar.{a,b} 未被本书独立设置覆盖。/ Verify global status_bar.{a,b} was untouched by the per-book override. */
     {pn_media_t sm;pn_media_init(&sm);assert(pn_media_attach(&sm,1)==PN_OK);pn_status_bar_prefs_t loaded={0};assert(pn_settings_load_status_bar(&sm,state,&loaded)==PN_OK && loaded.enabled==1 && loaded.position==PN_SBAR_POS_BOTTOM);}
-    assert(pn_style_ui_hit(&ui,78,1008)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_LEFT_DEC);
-    assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_LEFT_DEC,2,present,&screen)==PN_OK);
-    assert(pn_status_bar_active().left_offset_px==-10 && pn_status_bar_global().left_offset_px==0);
-    assert(pn_style_ui_hit(&ui,180,1056)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_USE_GLOBAL && pn_style_ui_hit(&ui,520,1056)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_RESET);
+    assert(pn_style_ui_hit(&ui,160,980)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_TOP_LEFT_DEC);
+    assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_TOP_LEFT_DEC,2,present,&screen)==PN_OK);
+    assert(pn_status_bar_active().top_left_px==-10 && pn_status_bar_global().top_left_px==0);
+    assert(pn_style_ui_hit(&ui,180,1050)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_USE_GLOBAL && pn_style_ui_hit(&ui,520,1050)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_RESET);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_RESET,2,present,&screen)==PN_OK && !pn_status_bar_active().enabled && !pn_reader_app_status_bar_is_inherited(&app));
-    assert(pn_status_bar_active().left_offset_px==0);
+    assert(pn_status_bar_active().top_left_px==0);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_USE_GLOBAL,2,present,&screen)==PN_OK && pn_reader_app_status_bar_is_inherited(&app) && !pn_status_bar_has_book_override() && pn_status_bar_active().position==PN_SBAR_POS_BOTTOM);
-    assert(pn_style_ui_hit(&ui,180,1056)==-1);
+    assert(pn_style_ui_hit(&ui,180,1050)==-1);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_BACK,2,present,&screen)==PN_OK && !ui.status_bar_page && ui.tab==1);
     assert(pn_style_ui_event(&ui,PN_SUI_TOGGLE_BARS,2,present,&screen)==PN_OK && ui.draft.hide_bars==1);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);

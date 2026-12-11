@@ -679,9 +679,7 @@ static pn_status_t draw_global_margins(su_t *u){
     const int px=44,py=138,pw=132,ph=222;
     pn_w_round_fill(f,px,py,pw,ph,8,PN_UI_PAPER);pn_w_round_stroke(f,px,py,pw,ph,8,2.0f,PN_UI_INK);
     if(st->background){
-        int bx=px+st->bg_margin_left*pw/684,by=py+st->bg_margin_top*ph/1216;
-        int bw=(684-(int)st->bg_margin_left-(int)st->bg_margin_right)*pw/684,bh=(1216-(int)st->bg_margin_top-(int)st->bg_margin_bottom)*ph/1216;
-        if(bw>2 && bh>2){pn_frame_rect(f,bx,by,bw,bh,13);pn_w_outline(f,bx,by,bw,bh,1,8);}
+        pn_typeset_paper_diagram(f,st,px,py,pw,ph);
     }
     int tx=px+pn_style_margin_left(st)*pw/684,ty=py+pn_style_body_top(st)*ph/1216;
     int tw=pn_style_body_width(st)*pw/684,th=pn_style_body_height(st)*ph/1216;
@@ -847,16 +845,9 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     pn_font_t *prior_fallback=pn_w_reading_fallback(pn_font_asset_font(&u->sample_fallback));
     int orig_px=font->pixels,orig_w=pn_font_weight_level(font),orig_c=pn_font_clarity_level(font);
     pn_status_t s=PN_OK;
-    if(st->vertical && !st->background){s=pn_paper_region_style(&u->sample_paper,st,f,0,clip_y_max<H?clip_y_max:H);}
-    else if(full_preview && st->background==PN_READING_BACKGROUND_EXTERNAL){
+    if((st->vertical && !st->background) || (st->background && (full_preview || st->background!=PN_READING_BACKGROUND_EXTERNAL))){
         int height=clip_y_max<H?clip_y_max:H;
         if(height>0)s=pn_paper_region_style(&u->sample_paper,st,f,0,height);
-    }else if(st->background && st->background!=PN_READING_BACKGROUND_EXTERNAL){
-        int bx=(int)st->bg_margin_left,by=(int)st->bg_margin_top;
-        int bw=W-(int)st->bg_margin_left-(int)st->bg_margin_right;
-        int bh=H-(int)st->bg_margin_top-(int)st->bg_margin_bottom;
-        if(by+bh>clip_y_max)bh=clip_y_max-by;
-        if(bw>0 && bh>0 && bx>=0 && by>=0)s=pn_reading_background_rect(st->background,f,bx,by,bw,bh);
     }
     int left=pn_style_margin_left(st),bw=pn_style_body_width(st);
     int top=pn_style_body_top(st),bottom=top+pn_style_body_height(st);
@@ -993,10 +984,13 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
                 pn_w_status_snapshot_t live={.clock="12:00",.battery=76};
                 s=pn_sbar_horizontal(font,f,sb,&sample,&live);
             }else{
-                int left=PN_UI_MARGIN+sb->left_offset_px,right=W-PN_UI_MARGIN-sb->right_offset_px;
-                pn_w_battery_status(f,right-32,6,32,18,76,false,PN_UI_MUTED);
+                int left=PN_UI_MARGIN+sb->bottom_left_px,right=W-PN_UI_MARGIN-sb->bottom_right_px;
+                int top_right=W-PN_UI_MARGIN-sb->top_right_px;
+                int top_x=top_right-242,top_left=PN_UI_MARGIN+sb->top_left_px;
+                if(top_x<top_left)top_x=top_left;
+                pn_w_battery_status(f,top_right-32,6,32,18,76,false,PN_UI_MUTED);
                 s=pn_font_size(font,20);
-                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",right-242,24,202,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+                if(s==PN_OK)s=pn_w_text_ex(font,f,"12:00   76%",top_x,24,top_right-40-top_x,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
                 int track=right-left,fill=track*42/100;
                 pn_w_round_fill(f,left,1138,track,4,2,10);
                 pn_w_round_fill(f,left,1138,fill,4,2,PN_UI_INK);
@@ -1340,7 +1334,8 @@ static const int sbar_commands[PN_SBAR_UI_LAST+1]={
     [PN_SBAR_UI_MODAL_CLOSE]=PN_SETUI_SBAR_MODAL_CLOSE,
     [PN_SBAR_UI_USE_GLOBAL]=-1,
     [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2,
-    [PN_SBAR_UI_LEFT_DEC]=PN_SETUI_SBAR_SIDE,PN_SETUI_SBAR_SIDE+1,PN_SETUI_SBAR_SIDE+2,PN_SETUI_SBAR_SIDE+3
+    [PN_SBAR_UI_TOP_LEFT_DEC]=PN_SETUI_SBAR_SIDE,PN_SETUI_SBAR_SIDE+1,PN_SETUI_SBAR_SIDE+2,PN_SETUI_SBAR_SIDE+3,
+    PN_SETUI_SBAR_SIDE+4,PN_SETUI_SBAR_SIDE+5,PN_SETUI_SBAR_SIDE+6,PN_SETUI_SBAR_SIDE+7
 };
 
 #include "pn_settings_visual.inc"
@@ -2260,17 +2255,19 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
                 case 6:cur=(int)next.bg_margin_left;break;
                 default:cur=(int)next.bg_margin_right;break;
             }
-            int low=next.vertical && item<2?(item==0?4:40):0;
+            int low=0;
+            if(item>=4)low=item<6?PN_STYLE_BG_VERTICAL_MIN:PN_STYLE_BG_HORIZONTAL_MIN;
+            else if(next.vertical && item<2)low=item==0?4:40;
             int val=cur+delta;if(val<low)val=low;if(val>hi)val=hi;
             switch(item){
                 case 0:next.margin_top=(uint16_t)val;break;
                 case 1:next.margin_bottom=(uint16_t)val;break;
                 case 2:pn_style_set_margin_left(&next,val);break;
                 case 3:pn_style_set_margin_right(&next,val);break;
-                case 4:next.bg_margin_top=(uint16_t)val;break;
-                case 5:next.bg_margin_bottom=(uint16_t)val;break;
-                case 6:next.bg_margin_left=(uint16_t)val;break;
-                default:next.bg_margin_right=(uint16_t)val;break;
+                case 4:next.bg_margin_top=(int16_t)val;break;
+                case 5:next.bg_margin_bottom=(int16_t)val;break;
+                case 6:next.bg_margin_left=(int16_t)val;break;
+                default:next.bg_margin_right=(int16_t)val;break;
             }
         }else handled=false;
         if(handled){if(pn_style_validate(&next)==PN_OK)status=commit_global_style(u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
