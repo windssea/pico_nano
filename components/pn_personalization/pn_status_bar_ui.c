@@ -12,7 +12,7 @@
 #define SBAR_W PN_UI_WIDTH
 #define SBAR_H PN_UI_HEIGHT
 
-enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90, SIDE_Y=956, SIDE_PITCH=80, FOOTER_Y=1116, FOOTER_H=64 };
+enum { PREVIEW_Y=166, PREVIEW_H=246, STEPPER_X=352, STEPPER_RIGHT=652, STEPPER_BUTTON_W=90, SIDE_Y=952, SIDE_PITCH=88, FOOTER_Y=1116, FOOTER_H=64 };
 
 static const char *const sbar_slot_names[PN_SBAR_SLOT_COUNT]={"空","时间","章节","书名","全书百分比","节号","电量","本章百分比","本章页码"};
 static const char *const sbar_slot_samples[PN_SBAR_SLOT_COUNT]={"+","12:00","章节","书名","书42%","3/20","76%","章68%","3/8"};

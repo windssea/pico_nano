@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as folder:
     z.writestr('a.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'+text+'</p></body></html>')
   def run(name,script):
    frames=root/(kind+'-'+name);frames.mkdir()
-   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
+   result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_CLOCK='12:34',PN_SIM_LIBRARY_SCRIPT='library,enter,'+script+'window-close',PN_SIM_FRAME_DIR=str(frames)),capture_output=True,text=True,timeout=120)
    assert result.returncode==0 and 'used=0 live=0' in result.stdout,(result.stdout,result.stderr)
    captures=sorted(frames.glob('frame-*.pgm'));assert 'library_return status=0' in result.stdout,result.stdout
    return captures[-2].read_bytes().split(b'255\n',1)[1],result.stdout
@@ -58,8 +58,8 @@ with tempfile.TemporaryDirectory() as folder:
   run('bg-margins-reset','styles,tap:500:775,tap:600:90,tap:500:1150,')
   zero,_=run('zero','styles,tap:500:775,tap:600:90,tap:500:1150,')
   crop_script='styles,tap:500:775,tap:590:1030,tap:68:820,tap:400:820,tap:68:930,tap:400:930,'
-  cancelled,_=run('crop-cancel',crop_script+'style-preview,style-form,style-cancel,')
-  assert cancelled==zero,kind
+  cancelled,out=run('crop-cancel',crop_script+'tap:170:1150,tap:340:1140,tap:70:90,style-cancel,')
+  assert cancelled==zero,(kind,out)
   negative,out=run('crop-apply',crop_script+'tap:500:1150,')
   assert 'style_ui command=2 status=0 active=0' in out and negative!=zero,kind
   assert all(b==0 for a,b in zip(zero,negative) if a==0),kind
