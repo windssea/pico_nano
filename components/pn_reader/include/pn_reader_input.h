@@ -49,6 +49,9 @@ bool pn_reader_input_feed(pn_reader_input_t *input,unsigned count,int x,int y,bo
 /// 带毫秒时间戳的输入投喂：在正文区静止按压满 PN_READER_LONG_PRESS_MS 时立即触发 PN_APP_LOOKUP，并屏蔽随后抬起翻页。
 /// Timestamped input feed: fires PN_APP_LOOKUP after holding still in the body for PN_READER_LONG_PRESS_MS and suppresses the subsequent release turn.
 bool pn_reader_input_feed_timed(pn_reader_input_t *input,unsigned count,int x,int y,bool valid,uint64_t now_ms,pn_reader_action_t *action);
+/// 带硬件抬手终点标志的时间戳投喂：首次空采样携带 UP 终点坐标时先更新终点再确认释放，避免快滑丢位移且不被重复 UP 重置释放计数。
+/// Timestamped feed with hardware release-endpoint flag: applies the first UP endpoint before release settling so quick swipes retain displacement without resetting release on repeated UP reports.
+bool pn_reader_input_feed_timed_ex(pn_reader_input_t *input,unsigned count,int x,int y,bool valid,bool ending,uint64_t now_ms,pn_reader_action_t *action);
 /// 切页/睡眠/字体重载时取消，不允许同一手指释放误提交。
 /// Cancel on page/sleep/font reload, preventing the same finger's release from committing.
 void pn_reader_input_cancel(pn_reader_input_t *input);

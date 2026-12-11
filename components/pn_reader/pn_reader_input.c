@@ -7,6 +7,7 @@
  * Frozen: multitouch/read errors cancel; leaving a button prevents activation; two empty samples confirm release.
  */
 #include "pn_reader_input.h"
+#include "pn_key.h"
 #include <stdlib.h>
 /* 默认按当前激活状态栏留白确定正文区；竖排排除左右侧栏带并仅在返回条生效时排除底部。工具栏由调用方的专用命中处理。
  * Body region respects active status bar insets; vertical layout excludes side rails and only reserves the bottom when the return strip is active. */
@@ -18,7 +19,13 @@ static void body_bounds(const pn_reader_input_config_t *cfg,int *x0,int *x1,int 
     *y0=top_in;
     *y1=1216-bot_in;
 }
+/* 显示底沿与屏下三键之间的过渡带仅用于自定义底部上滑，不触发正文轻点或长按。
+ * The transition band between display bottom and touch keys only feeds custom bottom-up swipes, never body taps or long-press. */
+static bool in_bottom_chin(const pn_reader_input_config_t *cfg,int x,int y){
+    return cfg->use_gestures && x>=0 && x<684 && y>=1216 && y<PN_KEY_AREA_TOP;
+}
 static int region(const pn_reader_input_config_t *cfg,int x,int y,bool allow_edges){
+    if(in_bottom_chin(cfg,x,y))return 5;
     if(x<0 || x>=684 || y<0 || y>=1216)return -1;
     if(cfg->full_screen || allow_edges)return 4;
     int x0,x1,y0,y1;body_bounds(cfg,&x0,&x1,&y0,&y1);
@@ -57,10 +64,11 @@ static bool swipe_action(const pn_gesture_prefs_t *g,int x,int y,int dx,int dy,b
         uint8_t act=x<342?g->slots[PN_GSLOT_BOT_LEFT_UP]:g->slots[PN_GSLOT_BOT_RIGHT_UP];
         if(swipe_binding(root,act,out))return true;
     }
-    // 左上/右上边缘内滑 / Left & right upper edge inward swipes.
-    if(horiz && y<420){
-        if(dx>0 && x<84 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_IN],out))return true;
-        if(dx<0 && x>=600 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
+    // 左/右边缘内滑：覆盖全内容高度（一级页避开 y>=1104 底栏），边带 112px 与顶边一致，方向与左右垂直滑严格互斥。
+    // Left & right edge inward swipes: full content height (excluding y>=1104 bottom nav on root views), 112 px band matching top edge, orthogonal to vertical edge swipes.
+    if(horiz && (!root || y<1104)){
+        if(dx>0 && x<112 && swipe_binding(root,g->slots[PN_GSLOT_LEFT_EDGE_IN],out))return true;
+        if(dx<0 && x>=572 && swipe_binding(root,g->slots[PN_GSLOT_RIGHT_EDGE_IN],out))return true;
     }
     // 左/右边缘垂直滑 / Left & right edge vertical swipes.
     if(vert && y>=260 && y<1040){
@@ -83,25 +91,35 @@ bool pn_root_swipe_feed(pn_root_swipe_t *s,const pn_gesture_prefs_t *g,unsigned 
     *action=PN_APP_OPEN;
     if(!view && !s->down && !s->blocked)return false;
     if(!valid || count>1 || (s->down && s->view!=view))s->blocked=true;
-    if(!s->blocked && !s->claimed && view && (count || ending) && x>=0 && x<684 && y>=0 && y<1216){
-        if(!s->down && count){s->down=true;s->view=view;s->x=x;s->y=y;}
-        else if(s->down && swipe_action(g,s->x,s->y,x-s->x,y-s->y,true,action))s->claimed=true;
+    if(!s->blocked && !s->claimed && view && (count || ending) && x>=0 && x<684 && y>=0 && y<PN_KEY_AREA_TOP){
+        int cy=y>=1216?1215:y;
+        if(!s->down && count){s->down=true;s->view=view;s->x=x;s->y=cy;}
+        else if(s->down && swipe_action(g,s->x,s->y,x-s->x,cy-s->y,true,action))s->claimed=true;
     }
     bool consumed=s->claimed;
     if(valid && !count)*s=(pn_root_swipe_t){0};
     return consumed;
 }
 void pn_reader_input_cancel(pn_reader_input_t *i){if(i){i->cancelled=true;i->blocked=true;i->long_fired=false;i->last_tap=false;i->empty_samples=0;}}
-static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,bool timed,uint64_t now_ms,pn_reader_action_t *out){
+static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,bool ending,bool timed,uint64_t now_ms,pn_reader_action_t *out){
     if(!i || !out)return false;
     i->last_tap=false;
     if(!valid || count>1){pn_reader_input_cancel(i);return false;}
     if(!count){
+        if(ending && i->down && !i->cancelled && !i->blocked && !i->long_fired && !i->empty_samples){
+            int hit=region(&i->config,x,y,i->config.use_gestures);
+            if(hit!=4 && hit!=5)i->cancelled=true;
+            else{i->last_x=x;i->last_y=hit==5?1215:y;}
+        }
         if(i->empty_samples<2)i->empty_samples++;
         if(i->empty_samples<2)return false;
         bool submit=i->down && !i->cancelled && !i->blocked && !i->long_fired;pn_reader_action_t action=PN_APP_OPEN;bool tap=false;
         if(submit){
-            if(i->region==4){int dx=i->last_x-i->start_x,dy=i->last_y-i->start_y;
+            if(i->region==5){
+                int dx=i->last_x-i->start_x,dy=i->last_y-i->start_y;
+                bool vert=abs(dy)>=64 && 2*abs(dy)>=3*abs(dx);
+                if(!(i->config.use_gestures && vert && dy<0 && swipe_action(&i->config.gestures,i->start_x,i->start_y,dx,dy,false,&action)))submit=false;
+            }else if(i->region==4){int dx=i->last_x-i->start_x,dy=i->last_y-i->start_y;
                 if(i->config.use_gestures && swipe_action(&i->config.gestures,i->start_x,i->start_y,dx,dy,false,&action)){
                     // 自定义屏幕手势已命中 / Custom screen gesture matched.
                 }else if(abs(dx)<=24 && abs(dy)<=24){
@@ -175,9 +193,10 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
     i->empty_samples=0;if(i->blocked)return false;
     bool allow_edges=i->config.use_gestures;
     int hit=region(&i->config,x,y,allow_edges);
-    if(!i->down){i->down=true;i->cancelled=hit<0;i->region=hit;i->start_x=x;i->start_y=y;i->down_ms=now_ms;i->long_fired=false;}
-    else if(hit!=4)i->cancelled=true;
-    i->last_x=x;i->last_y=y;
+    int cy=hit==5?1215:y;
+    if(!i->down){i->down=true;i->cancelled=hit<0;i->region=hit;i->start_x=x;i->start_y=cy;i->down_ms=now_ms;i->long_fired=false;}
+    else if(hit!=4 && hit!=5)i->cancelled=true;
+    i->last_x=x;i->last_y=cy;
     if(timed && i->down && !i->cancelled && !i->long_fired && i->region==4){
         uint8_t lp_mode=i->config.use_gestures?i->config.gestures.long_press_mode:PN_LP_DICT;
         if(lp_mode!=PN_LP_OFF){
@@ -192,8 +211,11 @@ static bool feed_impl(pn_reader_input_t *i,unsigned count,int x,int y,bool valid
     return false;
 }
 bool pn_reader_input_feed(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,pn_reader_action_t *out){
-    return feed_impl(i,count,x,y,valid,false,0,out);
+    return feed_impl(i,count,x,y,valid,false,false,0,out);
 }
 bool pn_reader_input_feed_timed(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,uint64_t now_ms,pn_reader_action_t *out){
-    return feed_impl(i,count,x,y,valid,true,now_ms,out);
+    return feed_impl(i,count,x,y,valid,false,true,now_ms,out);
+}
+bool pn_reader_input_feed_timed_ex(pn_reader_input_t *i,unsigned count,int x,int y,bool valid,bool ending,uint64_t now_ms,pn_reader_action_t *out){
+    return feed_impl(i,count,x,y,valid,ending,true,now_ms,out);
 }

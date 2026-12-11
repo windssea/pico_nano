@@ -153,8 +153,8 @@ typedef enum {
     PN_GSLOT_SWIPE_UP=0, ///< 屏幕内上滑 / Center swipe up
     PN_GSLOT_SWIPE_DOWN, ///< 屏幕内下滑 / Center swipe down
     PN_GSLOT_TOP_DOWN, ///< 顶部下拉 / Top edge swipe down
-    PN_GSLOT_LEFT_EDGE_IN, ///< 左上边缘右滑 / Left upper edge swipe inward
-    PN_GSLOT_RIGHT_EDGE_IN, ///< 右上边缘左滑 / Right upper edge swipe inward
+    PN_GSLOT_LEFT_EDGE_IN, ///< 左边缘右滑 / Left edge swipe inward
+    PN_GSLOT_RIGHT_EDGE_IN, ///< 右边缘左滑 / Right edge swipe inward
     PN_GSLOT_LEFT_EDGE_VERT, ///< 左边缘上下滑 / Left edge vertical drag
     PN_GSLOT_RIGHT_EDGE_VERT, ///< 右边缘上下滑 / Right edge vertical drag
     PN_GSLOT_BOT_LEFT_UP, ///< 左下边缘上滑 / Bottom-left edge swipe up

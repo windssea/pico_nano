@@ -174,7 +174,7 @@ static void input_task(void *ctx){
             reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.vertical_layout=(rails&1u)!=0,.left_bar=(uint16_t)((rails>>1)&0x3ffu),.right_bar=(uint16_t)((rails>>11)&0x3ffu),.use_gestures=true,.gestures=gcopy};
             pn_reader_action_t action=PN_APP_OPEN;
             if(body && !jump.view){
-                if(pn_reader_input_feed_timed(&reader,touch.count,touch.x,touch.y,valid,now,&action)){
+                if(pn_reader_input_feed_timed_ex(&reader,touch.count,touch.x,touch.y,valid,ending,now,&action)){
                     pn_device_input_event_t e={.kind=PN_DASYNC_ACTION,.at=now,.x=reader.start_x,.y=reader.start_y,.tap=reader.last_tap,.action=action};
                     bool urgent=(action!=PN_APP_NEXT && action!=PN_APP_PREVIOUS && action!=PN_APP_TAP);
                     send(p,&e,true,urgent);

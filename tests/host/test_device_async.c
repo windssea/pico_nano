@@ -171,6 +171,23 @@ int main(void){
  }
  assert(up_samples==2 && command==PN_SHELF_NEXT && !gesture.down);atomic_store(&count,0);atomic_store(&touch_ending,false);vTaskDelay(30);
  pn_device_async_view(&p,15,true,0);vTaskDelay(30);while(pn_device_async_take(&p,&e)!=PN_EMPTY){}
+ // 阅读正文快速左边缘内滑：硬件占槽 UP 携带终点坐标，输入线程必须保留位移并只触发一次绑定动作。
+ // Reading-body quick left-edge inward swipe: slotted hardware UP carries the endpoint; the input task preserves displacement and fires the bound action once.
+ {
+     pn_gesture_prefs_t eg=pn_gesture_prefs_default();
+     eg.slots[PN_GSLOT_LEFT_EDGE_IN]=PN_GACT_BOOKMARK;
+     pn_device_async_gestures(&p,&eg);
+     atomic_store(&x,20);atomic_store(&y,700);atomic_store(&count,1);vTaskDelay(35);
+     atomic_store(&x,160);atomic_store(&touch_ending,true);vTaskDelay(45);
+     atomic_store(&count,0);atomic_store(&touch_ending,false);vTaskDelay(30);
+     unsigned hits=0;
+     while(pn_device_async_take(&p,&e)!=PN_EMPTY){
+         if(e.kind==PN_DASYNC_ACTION){assert(e.action==PN_APP_BOOKMARK);hits++;}
+     }
+     assert(hits==1);
+     pn_gesture_prefs_t def_g=pn_gesture_prefs_default();
+     pn_device_async_gestures(&p,&def_g);
+ }
  // 关闭三键翻页仍保留中键工具，左右键不发阅读动作。/ Disabling key turns retains middle-key tools and suppresses left/right reader keys.
  {pn_gesture_prefs_t off_k=pn_gesture_prefs_default();off_k.key_map=PN_KEY_MAP_OFF;pn_device_async_gestures(&p,&off_k);}
  pn_device_async_view(&p,15,true,0);atomic_store(&x,240);atomic_store(&y,1300);atomic_store(&count,1);vTaskDelay(35);atomic_store(&count,0);bool middle=false;end=ms()+1000;
