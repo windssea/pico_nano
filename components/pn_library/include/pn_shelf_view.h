@@ -63,12 +63,16 @@ pn_status_t pn_shelf_render_mode(const pn_catalog_page_t *page,pn_font_t *font,p
 typedef struct {
     int x,y,last_x,last_y,hit; ///< 起点、终点和初始书籍 / Origin, endpoint and original book
     uint64_t began; ///< 单调按下时间 / Monotonic press time
+    uint32_t identity; ///< 当前首页书脊模式、页索引与快照身份 / Active Home-spines mode, page index and snapshot identity
     unsigned empty; ///< 释放确认样本数 / Release confirmation sample count
-    bool down,blocked,claimed,moved,swipe; ///< 接触所有权与取消状态 / Contact ownership and cancellation state
+    bool down,blocked,claimed,moved,swipe,home_spines; ///< 接触所有权、取消与首页书脊区边界状态 / Contact ownership, cancellation and Home-spines zone state
 } pn_shelf_gesture_t;
-/// active仅普通书架内容，swipe在首页关闭；book仅0..PAGE_MAX-1。返回是否消费，command仅触发时改写。
-/// Active only for ordinary shelf content; disable swipe on home. Book is 0..PAGE_MAX-1. Return consumption; change command only on activation.
+/// active仅普通书架内容，swipe在首页非书脊关闭；book仅0..PAGE_MAX-1。返回是否消费，command仅触发时改写。
+/// Active only for ordinary shelf content; disable swipe on non-spine Home. Book is 0..PAGE_MAX-1. Return consumption; change command only on activation.
 bool pn_shelf_gesture_feed(pn_shelf_gesture_t *,bool active,bool swipe,unsigned count,int x,int y,bool valid,int book,uint64_t now,int *command);
+/// 扩展内容手势：home_spines限定首页书脊内容区（y=[814,1085)）起手与越界取消，identity随模式、页索引或书目快照变化而取消。
+/// Extended content gesture: home_spines restricts Home-spines origin and bounds to y=[814,1085) and cancels when mode, page index or snapshot identity changes.
+bool pn_shelf_gesture_feed_ex(pn_shelf_gesture_t *,bool active,bool swipe,bool home_spines,uint32_t identity,unsigned count,int x,int y,bool valid,int book,uint64_t now,int *command);
 /// 书架的可选外观与入口；全零（battery_percent=-1）等价于旧行为。
 /// Optional shelf appearance and entries; all-zero with battery_percent=-1 matches the legacy behaviour.
 typedef struct {
@@ -101,6 +105,8 @@ typedef struct {
     bool search; ///< 兼容保留，书架不提供搜索入口 / Retained for compatibility; no shelf search entry
     bool query; ///< 当前为搜索结果，标题改为“搜索结果”、入口改为“清除” / Showing search results: heading says results and the entry says Clear
 } pn_shelf_options_t;
+/// 计算当前书架页与首页模式的稳定快照身份（不受异步封面或时钟重绘影响）。/ Compute a stable snapshot identity for the active shelf page and Home mode (invariant across async covers or clock repaints).
+uint32_t pn_shelf_gesture_identity(const pn_catalog_page_t *page,const pn_shelf_options_t *options);
 /// 同源的可见容量与样式缩略预览，纯绘制。/ Shared visible capacity and miniature style preview; drawing only.
 /// 在分页后选择每层最近读过的书，无记录时使用本次种子，重绘复用结果。/ Pick each tier's latest read or a seeded choice; repaints reuse the page snapshot.
 void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,uint32_t seed);

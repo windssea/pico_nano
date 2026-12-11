@@ -4867,13 +4867,17 @@ static void root_navigation_cancel(pn_tap_press_t *press,const pn_device_input_e
 }
 /// 真机UP先补最后坐标，再确认释放；普通空报告不得伪造终点。/ Apply the hardware UP endpoint before release confirmation; ordinary empty reports never invent an endpoint.
 static bool shelf_content_touch(pn_shelf_gesture_t *gesture,unsigned count,int x,int y,bool valid,bool ending,uint64_t at){
-    bool active=shelf_mode && !folder_picker && !entertainment && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
+    bool active=shelf_mode && !folder_picker && !entertainment && !stats_mode && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
+    bool home_spines=active && home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES && shelf_page->count>0;
+    bool swipe=active && (!home_mode || (home_spines && (shelf_page->more || shelf_page->index>0)));
+    pn_shelf_options_t opt={.home=home_mode,.home_recent_style=home_prefs.recent_style,.home_rhythm=home_prefs.rhythm};
+    uint32_t identity=active?pn_shelf_gesture_identity(shelf_page,&opt):0;
     int hit=active?active_hit(x,y):-1,command=-1;bool consumed=false;
     bool folder=hit==PN_SHELF_FOLDER && shelf_folder_index && shelf_folder_index<=shelf_folder_count && !shelf_folders[shelf_folder_index-1].is_external;
     int target=folder || (hit>=0 && hit<PN_CATALOG_PAGE_MAX)?hit:-1;
     if(valid && !count && ending && gesture->down && !gesture->empty)
-        consumed=pn_shelf_gesture_feed(gesture,active,!home_mode,1,x,y,true,target,at,&command);
-    consumed=pn_shelf_gesture_feed(gesture,active,!home_mode,count,x,y,valid,target,at,&command) || consumed;
+        consumed=pn_shelf_gesture_feed_ex(gesture,active,swipe,home_spines,identity,1,x,y,true,target,at,&command);
+    consumed=pn_shelf_gesture_feed_ex(gesture,active,swipe,home_spines,identity,count,x,y,valid,target,at,&command) || consumed;
     if(command>=0 && (command!=PN_SHELF_NEXT || shelf_page->more) && (command!=PN_SHELF_PREVIOUS || shelf_page->index>0))apply_selection(command);
     return consumed;
 }

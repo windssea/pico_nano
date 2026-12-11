@@ -1960,20 +1960,24 @@ static int library_worker(void *ctx){
         if(navigation_consumed)shelf_gesture=(pn_shelf_gesture_t){0};
         if(navigation_consumed && !navigation_selected){feedback_restore(s);s->feedback_tap=(pn_tap_t){0};s->pointer_down=false;tap=(pn_tap_t){0};pn_reader_input_cancel(&input);continue;}
         {bool active=!s->folder_picker && !s->entertainment && !reading(s) && !s->locked && !s->hub && !s->files_open && !s->index && !s->search_open && !s->actions_mode && !s->stats_open && s->excerpts_ui.mode==PN_EXUI_CLOSED && !s->settings.impl && !s->wallpaper.impl && !s->font_manage.impl;
+         bool home_spines=active && s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES && s->page && s->page->count>0;
+         bool swipe=active && (!s->home || (home_spines && (s->page->more || s->page->index>0)));
+         pn_shelf_options_t opt={.home=s->home,.home_recent_style=s->home_prefs.recent_style,.home_rhythm=s->home_prefs.rhythm};
+         uint32_t identity=active?pn_shelf_gesture_identity(s->page,&opt):0;
          int command=-1;bool consumed=false;
          bool pointer=got && ((event.type==SDL_MOUSEMOTION && (event.motion.state&SDL_BUTTON_LMASK)) || ((event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) && event.button.button==SDL_BUTTON_LEFT));
          if(!navigation_selected && pointer){bool motion=event.type==SDL_MOUSEMOTION,up=event.type==SDL_MOUSEBUTTONUP;int x=motion?event.motion.x:event.button.x,y=motion?event.motion.y:event.button.y,book=active?shelf_hit(s,x,y):-1;
              bool folder=book==PN_SHELF_FOLDER && s->shelf_folder_index && s->shelf_folder_index<=s->shelf_folder_count && !s->shelf_folders[s->shelf_folder_index-1].is_external;
              int target=folder || (book>=0 && book<(int)s->page->count)?book:-1;
-             consumed=pn_shelf_gesture_feed(&shelf_gesture,active,!s->home,1,x,y,true,target,now,&command);
-             if(up){consumed=pn_shelf_gesture_feed(&shelf_gesture,active,!s->home,0,x,y,true,-1,now,&command) || consumed;consumed=pn_shelf_gesture_feed(&shelf_gesture,active,!s->home,0,x,y,true,-1,now,&command) || consumed;}}
-         else if(!got && shelf_gesture.down && (atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK))consumed=pn_shelf_gesture_feed(&shelf_gesture,active,!s->home,1,shelf_gesture.last_x,shelf_gesture.last_y,true,shelf_gesture.hit,now,&command);
+             consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,1,x,y,true,target,now,&command);
+             if(up){consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,0,x,y,true,-1,now,&command) || consumed;consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,0,x,y,true,-1,now,&command) || consumed;}}
+         else if(!got && shelf_gesture.down && (atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK))consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,1,shelf_gesture.last_x,shelf_gesture.last_y,true,shelf_gesture.hit,now,&command);
          else if(got && event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)shelf_gesture=(pn_shelf_gesture_t){.blocked=(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)!=0};
          if(command==PN_SHELF_DELETE_FOLDER && s->shelf_folder_index && s->shelf_folder_index<=s->shelf_folder_count && !s->shelf_folders[s->shelf_folder_index-1].is_external){
              status=open_file_manager(s,s->shelf_folders[s->shelf_folder_index-1].path);
              printf("shelf folder confirmation status=%d\n",(int)status);
          }else if(command>=PN_SHELF_MORE && command<PN_SHELF_MORE+PN_CATALOG_PAGE_MAX){open_actions(s,command-PN_SHELF_MORE);printf("shelf long press book=%d\n",command-PN_SHELF_MORE);}
-         else if((command==PN_SHELF_NEXT && s->page->more) || (command==PN_SHELF_PREVIOUS && s->page->index>0)){status=page(s,command==PN_SHELF_PREVIOUS,false);printf("shelf swipe command=%d index=%zu status=%d\n",command,s->page->index,(int)status);}
+         else if((command==PN_SHELF_NEXT && s->page->more) || (command==PN_SHELF_PREVIOUS && s->page->index>0)){s->shelf_focus_visible=false;status=page(s,command==PN_SHELF_PREVIOUS,false);printf("shelf swipe command=%d index=%zu status=%d\n",command,s->page->index,(int)status);}
          if(consumed){feedback_restore(s);s->feedback_tap=(pn_tap_t){0};tap=(pn_tap_t){0};pn_reader_input_cancel(&input);s->pointer_down=pointer && event.type!=SDL_MOUSEBUTTONUP;continue;}}
         if(got && s->follow_enabled && (s->font_manage.impl || s->toc.active) && (((event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) && event.button.button==SDL_BUTTON_LEFT) || (event.type==SDL_MOUSEMOTION && (event.motion.state&SDL_BUTTON_LMASK)) || (event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST))){
             unsigned count=event.type==SDL_MOUSEBUTTONUP || event.type==SDL_WINDOWEVENT?0u:1u;int px=event.type==SDL_MOUSEMOTION?event.motion.x:event.button.x,py=event.type==SDL_MOUSEMOTION?event.motion.y:event.button.y;

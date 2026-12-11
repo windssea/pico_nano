@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert any(b'Actual Publication\0' in b and b'Actual Author\0' in b for b in records)
     assert book.read_bytes()==original
     # 冷缓存封面完成后的图书封面确为灰阶带；副标题元数据有像素输出。/ The completed cold-cache cover has the decoded bands and visible subtitle pixels.
-    assert any(f[290*684+100]<100 and 120<f[340*684+100]<230 for f in frames)
+    assert any(f[250*684+100]<100 and 120<f[300*684+100]<230 for f in frames)
     out,warm=run('wait:800,tap:300:340,back,window-close','warm')
     assert out.startswith('navigation root=home count=1') and 'library_open name=01-file-name.epub' in out,out
     assert 'covers ready=' not in out,out
@@ -93,12 +93,12 @@ with tempfile.TemporaryDirectory() as directory:
     out,_=run('library,tap:345:350,back,home,window-close','second-book')
     assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out
     settings='tap:598:1150,tap:100:550'
-    for label,x,hit,y,book,command in (('spines',370,210,866,'01-file-name.epub',1045),
-                                       ('covers',480,132,780,'02-another.txt',1046),
-                                       ('minimal',590,300,780,'01-file-name.epub',1047)):
+    for label,x,hit,y,book,command in (('spines',370,210,950,'01-file-name.epub',1045),
+                                       ('covers',480,132,910,'02-another.txt',1046),
+                                       ('minimal',590,300,850,'01-file-name.epub',1047)):
         out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:{y},back,window-close',label)
         assert f'library_open name={book}' in out and f'settings command={command} status=0' in out,out
-    out,_=run('wait:1700,tap:500:626,back,tap:300:780,back,window-close','styles-persist')
+    out,_=run('wait:1700,tap:500:626,back,tap:300:850,back,window-close','styles-persist')
     assert 'stats_view open status=0' in out and 'library_open name=02-another.txt' in out,out
 
     # 由真实开书、翻页和退出生成全部历史；分页时顶部仍续读最新书。/ Fill history by reading and returning; the top card still resumes the newest book on older pages.
@@ -111,14 +111,16 @@ with tempfile.TemporaryDirectory() as directory:
     out,empty=run(f'{settings},tap:370:1088,tap:575:280,back,back,window-close','spines-empty')
     assert 'settings command=1045 status=0' in out and 'settings command=902 status=0' in out,out
     assert 'navigation root=home count=0' in out and 'library_open name=' not in out,out
-    assert empty[-1][966*684+342]==255
+    assert empty[-1][1050*684+342]==255
     assert empty[0][78*684:136*684]!=empty[-1][78*684:136*684]
 
     taps=[f'tap:{120+222*(i%3)}:{350+262*(i//3)}' for i in range(9)]
-    out,one=run(f'library,{taps[0]},next,back,home,tap:100:866,back,window-close','spines-one')
+    out,one=run(f'library,{taps[0]},next,back,home,tap:100:950,back,window-close','spines-one')
     positions=re.findall(r'library_position offset=(\d+)',out)
     assert out.count(f'library_open name={names[0]}')==2 and positions[0]=='0' and int(positions[1])>0,out
-    assert one[-1][966*684+342]<255 and one[-1][866*684+100]<255
+    assert one[-1][1050*684+342]<255 and one[-1][950*684+100]<255
+    # 单页书脊标题右侧不显示页码。/ Single-page Home spines hide the top-right page indicator.
+    assert all(one[-1][y*684+x]==255 for y in range(774,802) for x in range(580,654))
 
     script=['library']
     for i in range(1,20):
@@ -127,12 +129,18 @@ with tempfile.TemporaryDirectory() as directory:
     out,_=run(','.join([*script,'home','window-close']),'spines-fill')
     assert re.findall(r'^library_open name=(.*)$',out,re.M)==names[1:],out
     assert 'recent_page start=0 count=8' in out,out
-    out,_=run('tap:460:1050,tap:460:1050,tap:460:1050,tap:220:1050,tap:460:1050,tap:320:866,back,window-close','spines-last-page')
+    # 书脊支持左右滑动翻页、端页不循环、短拖防误开书，标题右侧显示多页页码。
+    # Home spines support horizontal swipe paging, non-wrapping end pages, short-drag tap cancellation and top-right page count.
+    swipe_next='press:560:950,move:200:950,release:200:950'
+    swipe_prev='press:160:950,move:520:950,release:520:950'
+    short_drag='press:210:950,move:250:950,release:250:950'
+    out,multi=run(f'{swipe_prev},{short_drag},{swipe_next},{swipe_next},{swipe_next},{swipe_prev},{swipe_next},tap:320:950,back,window-close','spines-last-page')
     assert re.findall(r'^recent_page start=(\d+) count=(\d+)$',out,re.M)==[('0','8'),('8','8'),('16','4'),('8','8'),('16','4'),('0','8')],out
     assert f'library_open name={names[0]}' in out and f'library_position offset={positions[1]}' in out,out
-    out,_=run('tap:460:1050,tap:300:340,back,tap:210:866,back,window-close','spines-continue')
+    assert any(multi[0][y*684+x]<255 for y in range(774,802) for x in range(580,654))
+    out,_=run(f'{swipe_next},tap:300:340,back,tap:210:950,back,window-close','spines-continue')
     assert re.findall(r'^library_open name=(.*)$',out,re.M)==[names[0],names[-1]],out
     assert all(int(offset)>0 for offset in re.findall(r'library_position offset=(\d+)',out)),out
     out,_=run('key-left,key-confirm,key-home,back,window-close','spines-key-focus')
     assert 'recent_page start=8 count=8' in out and f'library_open name={names[12]}' in out,out
-    print('reading home: continue, banner, styles, rhythm, 112% single/overflow spines and saved positions passed')
+    print('reading home: continue, banner, styles, rhythm, 112% single/overflow swipe spines and saved positions passed')
