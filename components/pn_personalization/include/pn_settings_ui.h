@@ -112,8 +112,10 @@
 #define PN_SETUI_SBAR_FONT_DEC 396 ///< 状态栏字号减1px / Decrease bar font size by 1 px
 #define PN_SETUI_SBAR_FONT_INC 397 ///< 状态栏字号加1px / Increase bar font size by 1 px
 #define PN_SETUI_SBAR_PROG 398 ///< 398..400进度条模式（全书/本章/关闭）/ 398..400 progress bar (book/chapter/off)
-#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 状态栏距屏间距减一步 / Decrease bar edge margin by one step
-#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 状态栏距屏间距加一步 / Increase bar edge margin by one step
+#define PN_SETUI_SBAR_MARGIN_DEC 401 ///< 上栏屏边距减一步 / Decrease upper edge spacing by one step
+#define PN_SETUI_SBAR_MARGIN_INC 402 ///< 上栏屏边距加一步 / Increase upper edge spacing by one step
+#define PN_SETUI_SBAR_BOTTOM_MARGIN_DEC 1058 ///< 下栏屏边距减 / Decrease lower edge spacing
+#define PN_SETUI_SBAR_BOTTOM_MARGIN_INC 1059 ///< 下栏屏边距加 / Increase lower edge spacing
 #define PN_SETUI_SBAR_SIDE 1050 ///< 1050..1057 上栏再下栏，各左减/加、右减/加 / Left and right decrease/increase for upper then lower bar
 #define PN_SETUI_SBAR_RESET 403 ///< 恢复默认经典双栏 / Restore default dual-bar status layout
 #define PN_SETUI_SBAR_STEP 405 ///< 405..407 状态栏距屏倍率 / Status bar edge step multipliers
@@ -156,7 +158,7 @@
 #define PN_SETUI_MOTTO_EXCERPT_ITEM 453 ///< 453..458 选择本页第 0..5 条摘录设为左上角文案 / 453..458 apply excerpt 0..5 as top-left motto
 #define PN_SETUI_SBAR_POS_DUAL 460 ///< 选择自定义上下双栏模式 / Select customizable dual top+bottom status bars
 #define PN_SETUI_SBAR_BSLOT 461 ///< 461..465 点击双栏模式底栏的5个插槽 / 461..465 tap one of 5 bottom-bar slots in dual mode
-#define PN_SETUI_GSTYLE_MSTEP 466 ///< 466..468 全局边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 466..468 global margin step multiplier (x1/x5/x10)
+#define PN_SETUI_GSTYLE_MSTEP 466 ///< 466..468 全局边距步进倍率（×1=2px / ×5=10px / ×10=20px）/ 466..468 global margin step multiplier (x1/x5/x10)
 #define PN_SETUI_CHAR 128 ///< 加可打印ASCII（32–126）输入一个字符 / Plus printable ASCII (32–126) types one character
 #define PN_SETUI_NET_TAB 1000 ///< 1000..1001 切换「网络与蓝牙」双页签（0 WiFi 网络 / 1 蓝牙翻页器）/ Switch Network & Bluetooth 2 tabs (0 WiFi / 1 BLE)
 #define PN_SETUI_BLE_TOGGLE 1002 ///< 切换「启用蓝牙翻页器」总开关 / Toggle master BLE page-turner switch
@@ -324,6 +326,8 @@ pn_status_t pn_settings_save_status_bar(pn_media_t *state_media,const char *stat
 /// Load/save gesture, tap-zone, key-map & highlight preferences (absent returns default).
 pn_status_t pn_settings_load_gestures(pn_media_t *state_media,const char *state_dir,pn_gesture_prefs_t *prefs);
 pn_status_t pn_settings_save_gestures(pn_media_t *state_media,const char *state_dir,const pn_gesture_prefs_t *prefs);
+/// 保存晃动翻页开关，保存成功后替换手势快照。/ Toggle shake-to-turn in storage, then replace the gesture snapshot on success.
+pn_status_t pn_settings_toggle_shake(pn_media_t *state_media,const char *state_dir,pn_gesture_prefs_t *prefs);
 /// 可选注入壁纸介质与目录，用于兼容历史回退路径（不持长期租约）。/ Optionally provide wallpaper media and directory for legacy fallback (no long-lived leases).
 /// 绑定已安装字体目录。/ Bind the installed font directory.
 void pn_settings_ui_set_font_catalog(pn_settings_ui_t *,pn_media_t *,const char *);

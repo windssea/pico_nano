@@ -21,8 +21,8 @@
 #define PN_SBAR_UI_FONT_DEC 22 ///< 字号减 1px / Decrease font size by 1 px
 #define PN_SBAR_UI_FONT_INC 23 ///< 字号加 1px / Increase font size by 1 px
 #define PN_SBAR_UI_PROG_BASE 24 ///< 24..26：进度条（全书/本章/关闭）/ 24..26: progress bar (book/chapter/off)
-#define PN_SBAR_UI_MARGIN_DEC 27 ///< 距离屏幕间距减一个步长 / Decrease edge spacing by one step
-#define PN_SBAR_UI_MARGIN_INC 28 ///< 距离屏幕间距加一个步长 / Increase edge spacing by one step
+#define PN_SBAR_UI_MARGIN_DEC 27 ///< 上栏屏边距减一个步长 / Decrease upper edge spacing by one step
+#define PN_SBAR_UI_MARGIN_INC 28 ///< 上栏屏边距加一个步长 / Increase upper edge spacing by one step
 #define PN_SBAR_UI_RESET 29 ///< 恢复默认经典双栏 / Restore default classic dual bars
 #define PN_SBAR_UI_MODAL_CLOSE 30 ///< 关闭插槽内容选择弹窗 / Dismiss slot content picker modal
 #define PN_SBAR_UI_USE_GLOBAL 31 ///< 清除本书独立状态栏并恢复跟随全局设置 / Clear per-book status bar override and follow global
@@ -30,7 +30,9 @@
 #define PN_SBAR_UI_STEP_BASE 32 ///< 32..34：间距步进 ×1 / ×5 / ×10 / Edge spacing multipliers
 #define PN_SBAR_UI_TOP_LEFT_DEC (PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_COUNT) ///< 上栏左偏移减 / Decrease upper left inset offset
 #define PN_SBAR_UI_BOTTOM_LEFT_DEC (PN_SBAR_UI_TOP_LEFT_DEC+4) ///< 下栏左偏移减 / Decrease lower left inset offset
-#define PN_SBAR_UI_LAST (PN_SBAR_UI_BOTTOM_LEFT_DEC+3) ///< 最后一项为下栏右偏移加 / Last action increases lower right inset offset
+#define PN_SBAR_UI_BOTTOM_MARGIN_DEC (PN_SBAR_UI_BOTTOM_LEFT_DEC+4) ///< 下栏屏边距减 / Decrease lower edge spacing
+#define PN_SBAR_UI_BOTTOM_MARGIN_INC (PN_SBAR_UI_BOTTOM_MARGIN_DEC+1) ///< 下栏屏边距加 / Increase lower edge spacing
+#define PN_SBAR_UI_LAST PN_SBAR_UI_BOTTOM_MARGIN_INC ///< 最后一项状态栏操作 / Last status bar action
 
 /// 状态栏设置页作用域 / Scope mode for the shared visual status-bar settings UI
 typedef enum {

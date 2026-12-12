@@ -55,7 +55,7 @@
 #define PN_SUI_CHAPTER_ADJ 128 ///< 128..143：8项阅读线与章节/页脚减加 / 128..143: dec/inc for 8 guide/chapter/footer controls
 #define PN_SUI_GUIDE_STYLE 144 ///< 144..147：半屏阅读线样式（关闭/虚线/点线/实线）/ 144..147: live half-sheet style (off/dash/dot/solid)
 #define PN_SUI_GUIDE_ADJ 150 ///< 150..161：半屏阅读线微调（粗细/深浅/长度/间隔/偏移/跟随）/ 150..161: live half-sheet steppers (thick/shade/dash/gap/offset/follow)
-#define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=4px / ×5=20px / ×10=40px）/ 162..164: margin step multiplier (x1 / x5 / x10)
+#define PN_SUI_MARGIN_STEP 162 ///< 162..164：边距步进倍率（×1=2px / ×5=10px / ×10=20px）/ 162..164: margin step multiplier (x1 / x5 / x10)
 #define PN_SUI_SBAR_ACTION 400 ///< 可视化状态栏编辑动作 / Status-bar editor action offset
 #define PN_SUI_STYLE_FONT 226 ///< 选择标题或引号字体 / Pick a title or quote font
 #define PN_SUI_DESIGNS 289 ///< 打开章节样式图览 / Open chapter design gallery
@@ -73,7 +73,7 @@ typedef struct {
     bool backgrounds; ///< 正显示背景选择页，仅修改草稿 / Background picker is showing, modifying the draft only
     bool margins; ///< 正显示正文与背景四周边距页，仅修改草稿 / Body and background margins page is showing, modifying the draft only
     bool margins_from_bg; ///< 从阅读背景页进入边距页，返回时回阅读背景 / Entered margins from the background picker, so Back returns there
-    uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Margin step multiplier (1=4px, 5=20px, 10=40px)
+    uint8_t margin_step_mult; ///< 边距步进倍率（0/1=×1即2px，5=×5即10px，10=×10即20px）/ Margin step multiplier (1=2px, 5=10px, 10=20px)
     uint8_t chapter_gallery_page; ///< 标题图选的当前页 / Current page of chapter designs
     bool chapter_gallery; ///< 章节样式图览 / Chapter design gallery
     bool chapter_page; ///< 正显示“阅读线与章节”详调页，仅修改草稿 / Reading-guide and chapter sub-page is showing, modifying the draft only

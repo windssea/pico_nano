@@ -114,20 +114,20 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
         PN_SBAR_SLOT_TIME,0,0,0,PN_SBAR_SLOT_BATTERY,PN_SBAR_SLOT_BOOK,0,0,0,PN_SBAR_SLOT_PROGRESS};
     pn_status_bar_prefs_t prefs;
     assert(pn_journal_save(&io, payload, 16) == PN_OK);
-    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 18 && prefs.margin_px == 24);
+    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 18 && prefs.margin_px == 24 && prefs.bottom_margin_px == 24);
     assert(prefs.top_left_px == 0 && prefs.top_right_px == 0 && prefs.bottom_left_px == 0 && prefs.bottom_right_px == 0);
     payload[4] = 2;
     payload[8] = 1;
     assert(pn_journal_save(&io, payload, sizeof payload) == PN_OK);
-    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 22 && prefs.bottom_slots[0] == PN_SBAR_SLOT_BOOK);
+    assert(pn_status_bar_prefs_load(&io, &prefs) == PN_OK && prefs.font_px == 22 && prefs.bottom_margin_px == 24 && prefs.bottom_slots[0] == PN_SBAR_SLOT_BOOK);
     prefs.font_px = 27;
-    prefs.margin_px = 200;
+    prefs.margin_px = prefs.bottom_margin_px = 200;
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK);
     pn_status_bar_prefs_t reloaded;
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
     pn_record_t record;
     assert(pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 3);
-    prefs.margin_px = 400;
+    prefs.margin_px = prefs.bottom_margin_px = 400;
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK && record.payload[4] == 4);
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
     prefs.top_left_px = prefs.bottom_left_px = PN_SBAR_SIDE_MIN;
@@ -141,6 +141,15 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK);
     assert(record.size == 25 && record.payload[4] == 6 && record.payload[23] == 24 && record.payload[24] == 12);
     assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    prefs.bottom_margin_px = 8;
+    assert(pn_status_bar_prefs_save(&io, &prefs) == PN_OK && pn_journal_load(&io, &record) == PN_OK);
+    assert(record.size == 26 && record.payload[4] == 7 && record.payload[10] == 200 && record.payload[25] == 4);
+    assert(pn_status_bar_prefs_load(&io, &reloaded) == PN_OK && !memcmp(&prefs, &reloaded, sizeof prefs));
+    prefs.bottom_margin_px = 1;
+    assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
+    prefs.bottom_margin_px = 402;
+    assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
+    prefs.bottom_margin_px = 8;
     prefs.top_left_px = 1;
     assert(pn_status_bar_prefs_validate(&prefs) == PN_INVALID);
     prefs.top_left_px = 0;
@@ -153,7 +162,7 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
 
     prefs.enabled = 1;
     prefs.font_px = PN_SBAR_FONT_MAX;
-    prefs.margin_px = PN_SBAR_MARGIN_MAX;
+    prefs.margin_px = prefs.bottom_margin_px = PN_SBAR_MARGIN_MAX;
     int slot = -1;
     bool changed = true;
     uint8_t mult=1;
@@ -171,16 +180,32 @@ static void test_status_bar_versions(const char *root, pn_media_t *media) {
     assert(pn_status_bar_ui_apply(&prefs,&slot,&mult,PN_SBAR_UI_MARGIN_DEC,&changed) && changed && prefs.margin_px==380);
     prefs.margin_px=2;
     assert(pn_status_bar_ui_apply(&prefs,&slot,&mult,PN_SBAR_UI_MARGIN_DEC,&changed) && changed && !prefs.margin_px);
-    prefs.margin_px=400;
+    prefs.margin_px=prefs.bottom_margin_px=400;
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,350,810)==PN_SBAR_UI_MARGIN_INC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,810)==PN_SBAR_UI_BOTTOM_MARGIN_INC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,388,810)==-1);
     assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 240) == PN_SBAR_UI_SLOT_BASE);
-    assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 340) == PN_SBAR_UI_BSLOT_BASE);
+    assert(pn_status_bar_ui_hit(&prefs, -1, PN_SBAR_SCOPE_GLOBAL, 80, 300) == PN_SBAR_UI_BSLOT_BASE);
     // 双栏四项独立，单栏沿用同一行位置且仅可编辑当前栏。/ Four independent controls in dual mode; only the displayed row is editable in single mode.
-    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,980)==PN_SBAR_UI_TOP_LEFT_DEC);
-    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,1060)==PN_SBAR_UI_BOTTOM_LEFT_DEC+3);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,880)==PN_SBAR_UI_TOP_LEFT_DEC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,950)==PN_SBAR_UI_BOTTOM_LEFT_DEC+3);
     prefs.position=PN_SBAR_POS_BOTTOM;
-    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,980)==PN_SBAR_UI_BOTTOM_LEFT_DEC);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,810)==PN_SBAR_UI_BOTTOM_MARGIN_INC);
+    assert(pn_status_bar_ui_apply(&prefs,&slot,&mult,PN_SBAR_UI_BOTTOM_MARGIN_DEC,&changed) && changed);
+    assert(prefs.margin_px==400 && prefs.bottom_margin_px==380);
+    pn_status_bar_set_active(&prefs);
+    pn_status_bar_insets(false,&top_bar,&bottom_bar);
+    assert(top_bar==0 && bottom_bar==380+pn_status_bar_text_height(prefs.font_px)+10);
+    prefs.position=PN_SBAR_POS_DUAL;pn_status_bar_set_active(&prefs);
+    pn_status_bar_insets(false,&top_bar,&bottom_bar);
+    assert(top_bar==400+pn_status_bar_text_height(prefs.font_px)+4 && bottom_bar==380+pn_status_bar_text_height(prefs.font_px)+10);
+    prefs.position=PN_SBAR_POS_BOTTOM;
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,165,880)==PN_SBAR_UI_BOTTOM_LEFT_DEC);
     assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,1060)==PN_SBAR_UI_RESET);
     assert(!pn_status_bar_ui_apply(&prefs,&slot,&mult,PN_SBAR_UI_TOP_LEFT_DEC,&changed) && !changed);
+    prefs.position=PN_SBAR_POS_OFF;
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,590,710)==-1);
+    assert(pn_status_bar_ui_hit(&prefs,-1,PN_SBAR_SCOPE_GLOBAL,610,830)==PN_SBAR_UI_RESET);
     pn_status_bar_set_active(NULL);
 }
 
@@ -192,6 +217,8 @@ static void test_status_bar_side_pixels(pn_pool_t *pool, pn_frame_t *frame) {
     pn_status_bar_prefs_t prefs = pn_status_bar_prefs_default();
     prefs.enabled = 1;
     prefs.font_px = 36;
+    prefs.margin_px = 20;
+    prefs.bottom_margin_px = 12;
     prefs.slots[0] = PN_SBAR_SLOT_BOOK;
     prefs.slots[2] = PN_SBAR_SLOT_CHAPTER;
     prefs.slots[3] = PN_SBAR_SLOT_CHAPTER_PAGES;
@@ -217,12 +244,12 @@ static void test_status_bar_side_pixels(pn_pool_t *pool, pn_frame_t *frame) {
                     bool bottom=y>=PN_UI_HEIGHT-80;
                     int left=24+(bottom?prefs.bottom_left_px:prefs.top_left_px);
                     int end=660-(bottom?prefs.bottom_right_px:prefs.top_right_px);
-                    assert(x>=left && x<end && (y<80 || bottom));
+                    assert(x>=left && x<end && (bottom?y<PN_UI_HEIGHT-12:y>=20 && y<80));
                     ink++;
                 }
                 assert(pos==PN_SBAR_POS_OFF?!ink:ink>0);
                 if(pos!=PN_SBAR_POS_OFF){
-                    int ty=pos==PN_SBAR_POS_TOP?9:PN_UI_HEIGHT-8-pn_status_bar_text_height(36)-6+1;
+                    int ty=pos==PN_SBAR_POS_TOP?21:PN_UI_HEIGHT-12-pn_status_bar_text_height(36)-6+1;
                     int left=24+(pos==PN_SBAR_POS_TOP?prefs.top_left_px:prefs.bottom_left_px);
                     int end=660-(pos==PN_SBAR_POS_TOP?prefs.top_right_px:prefs.bottom_right_px);
                     assert(pn_frame_get(frame,left,ty)==PN_UI_INK && pn_frame_get(frame,end-1,ty)==PN_UI_INK);
@@ -272,8 +299,8 @@ int main(void) {
     scr->capture_name = "ux_status_bar_default";
     assert(pn_settings_ui_event(&set, PN_SETUI_STATUS_BAR, present, scr) == PN_OK);
     assert(set.status_bar.enabled == 0 && set.status_bar.position == PN_SBAR_POS_DUAL);
-    assert(pn_settings_ui_hit(&set,160,980)==PN_SETUI_SBAR_SIDE);
-    assert(pn_settings_ui_hit(&set,610,980)==PN_SETUI_SBAR_SIDE+3);
+    assert(pn_settings_ui_hit(&set,160,880)==PN_SETUI_SBAR_SIDE);
+    assert(pn_settings_ui_hit(&set,350,950)==PN_SETUI_SBAR_SIDE+3);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE,present,scr)==PN_OK && set.status_bar.top_left_px==-2);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_SIDE+3,present,scr)==PN_OK && set.status_bar.top_right_px==2);
     assert(!set.status_bar.enabled);
@@ -300,10 +327,10 @@ int main(void) {
     assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_PROG + PN_SBAR_PROG_BOOK, present, scr) == PN_OK);
     assert(pn_settings_ui_hit(&set, 610, 604) == PN_SETUI_SBAR_FONT_INC);
     assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_FONT_INC, present, scr) == PN_OK);
-    assert(pn_settings_ui_hit(&set, 610, 796) == PN_SETUI_SBAR_MARGIN_INC);
+    assert(pn_settings_ui_hit(&set, 610, 810) == PN_SETUI_SBAR_MARGIN_INC);
     for (int i = 0; i < 9; i++) assert(pn_settings_ui_event(&set, PN_SETUI_SBAR_MARGIN_INC, present, scr) == PN_OK);
     assert(set.status_bar.enabled == 1 && set.status_bar.position == PN_SBAR_POS_TOP && set.status_bar.margin_px == 26 && set.status_bar.font_px == 23);
-    assert(pn_settings_ui_hit(&set,590,865)==PN_SETUI_SBAR_STEP+2);
+    assert(pn_settings_ui_hit(&set,590,710)==PN_SETUI_SBAR_STEP+2);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_STEP+2,present,scr)==PN_OK);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_MARGIN_INC,present,scr)==PN_OK && set.status_bar.margin_px==46);
     assert(pn_settings_ui_event(&set,PN_SETUI_SBAR_MARGIN_DEC,present,scr)==PN_OK && set.status_bar.margin_px==26);
@@ -830,18 +857,22 @@ int main(void) {
         assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MARGINS, present, scr) == PN_OK);
         assert(pn_settings_ui_hit(&fset, 470, 1020) == PN_SETUI_GSTYLE_MSTEP + 1);
         assert(pn_settings_ui_hit(&fset, 590, 1020) == PN_SETUI_GSTYLE_MSTEP + 2);
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MSTEP + 1, present, scr) == PN_OK); // ×5 = 20px
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 0 -> 20
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MSTEP + 1, present, scr) == PN_OK); // ×5 = 10px
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 0 -> 10
         pn_style_t gs = {0};
-        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 20);
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MSTEP + 2, present, scr) == PN_OK); // ×10 = 40px
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 20 -> 60
-        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 60);
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 4, present, scr) == PN_OK); // left: 32 - 40 -> clamp 0
-        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_left(&gs) == 0);
+        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 10);
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MSTEP + 2, present, scr) == PN_OK); // ×10 = 20px
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 10 -> 30
+        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 30);
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 4, present, scr) == PN_OK); // left: 32 - 20 -> 12
+        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_left(&gs) == 12);
         assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MSTEP + 2, present, scr) == PN_OK); // 再次点 ×10 切回 ×1
-        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 60 -> 64
-        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 64);
+        assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 1, present, scr) == PN_OK); // top: 30 -> 32
+        assert(pn_settings_ui_global_style(&fset, &gs) && pn_style_margin_top(&gs) == 32);
+        for(int i=0;i<4;i++)
+            assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MADJ + 8 + 2*i, present, scr) == PN_OK);
+        assert(pn_style_global_load(&state_media,state,&gs)==PN_OK && gs.bg_margin_top==-2 && gs.bg_margin_bottom==-2 &&
+               gs.bg_margin_left==-2 && gs.bg_margin_right==-2 && pn_style_validate(&gs)==PN_OK);
         assert(pn_settings_ui_event(&fset, PN_SETUI_GSTYLE_MARGINS_RESET, present, scr) == PN_OK);
         pn_settings_ui_close(&fset);
         pn_menu_cache_close(&probe.cache);
@@ -857,17 +888,21 @@ int main(void) {
         assert(pn_style_ui_event(&msui, PN_SUI_MARGINS, 82, present, scr) == PN_OK && msui.margins);
         assert(pn_style_ui_hit(&msui, 470, 1030) == PN_SUI_MARGIN_STEP + 1);
         assert(pn_style_ui_hit(&msui, 590, 1030) == PN_SUI_MARGIN_STEP + 2);
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_STEP + 1, 83, present, scr) == PN_OK); // ×5 = 20px
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 84, present, scr) == PN_OK); // top: 0 -> 20
-        assert(pn_style_margin_top(&msui.draft) == 20);
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_STEP + 2, 85, present, scr) == PN_OK); // ×10 = 40px
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 86, present, scr) == PN_OK); // top: 20 -> 60
-        assert(pn_style_margin_top(&msui.draft) == 60);
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 4, 87, present, scr) == PN_OK); // left: 32 - 40 -> clamp 0
-        assert(pn_style_margin_left(&msui.draft) == 0);
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_STEP + 1, 83, present, scr) == PN_OK); // ×5 = 10px
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 84, present, scr) == PN_OK); // top: 0 -> 10
+        assert(pn_style_margin_top(&msui.draft) == 10);
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_STEP + 2, 85, present, scr) == PN_OK); // ×10 = 20px
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 86, present, scr) == PN_OK); // top: 10 -> 30
+        assert(pn_style_margin_top(&msui.draft) == 30);
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 4, 87, present, scr) == PN_OK); // left: 32 - 20 -> 12
+        assert(pn_style_margin_left(&msui.draft) == 12);
         assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_STEP + 2, 88, present, scr) == PN_OK); // 再次点 ×10 切回 ×1
-        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 89, present, scr) == PN_OK); // top: 60 -> 64
-        assert(pn_style_margin_top(&msui.draft) == 64);
+        assert(pn_style_ui_event(&msui, PN_SUI_MARGIN_ADJ + 1, 89, present, scr) == PN_OK); // top: 30 -> 32
+        assert(pn_style_margin_top(&msui.draft) == 32);
+        for(int i=0;i<4;i++)
+            assert(pn_style_ui_event(&msui,PN_SUI_MARGIN_ADJ+8+2*i,89,present,scr)==PN_OK);
+        assert(msui.draft.bg_margin_top==-2 && msui.draft.bg_margin_bottom==-2 && msui.draft.bg_margin_left==-2 &&
+               msui.draft.bg_margin_right==-2 && pn_style_validate(&msui.draft)==PN_OK);
         pn_style_ui_close(&msui);
         assert(pn_reader_app_close(&mapp, 90) == PN_OK);
     }

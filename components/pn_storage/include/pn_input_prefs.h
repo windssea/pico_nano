@@ -92,7 +92,8 @@ typedef struct {
     uint8_t position; ///< pn_sbar_pos_t: 0上方、1下方、2关闭、3双栏 / Top, bottom, off, or dual
     uint8_t font_px; ///< 状态栏字号，单位像素 / Status bar font size in pixels
     uint8_t progress_bar; ///< pn_sbar_prog_t: 0全书、1本章、2关闭 / Book, chapter, or off
-    uint16_t margin_px; ///< 距离屏幕边沿间距 0..400px（偶数，默认8）/ Edge spacing 0..400 even px (default 8)
+    uint16_t margin_px; ///< 上栏距屏边 0..400px（偶数，默认8）/ Upper edge spacing 0..400 even px (default 8)
+    uint16_t bottom_margin_px; ///< 下栏距屏边 0..400px（偶数，默认8）/ Lower edge spacing 0..400 even px (default 8)
     uint8_t slots[PN_SBAR_SLOTS]; ///< 顶栏（或单栏）5格插槽内容（pn_sbar_slot_t）/ Top (or single) bar 5 slots
     uint8_t bottom_slots[PN_SBAR_SLOTS]; ///< 双栏模式下底栏5格插槽内容（pn_sbar_slot_t）/ Bottom bar 5 slots in dual mode
     int16_t top_left_px; ///< 横排上栏左留白偏移 / Upper horizontal bar left inset offset
@@ -100,6 +101,11 @@ typedef struct {
     int16_t bottom_left_px; ///< 横排下栏左留白偏移 / Lower horizontal bar left inset offset
     int16_t bottom_right_px; ///< 横排下栏右留白偏移 / Lower horizontal bar right inset offset
 } pn_status_bar_prefs_t;
+
+/// 获取对应栏的屏边距。/ Get the screen-edge spacing for the selected bar.
+static inline int pn_status_bar_edge_margin(const pn_status_bar_prefs_t *prefs,bool bottom){
+    return bottom?prefs->bottom_margin_px:prefs->margin_px;
+}
 
 /// 自定义状态栏文字行高，保留原小、中字号的行高。/ Custom status bar text height, preserving the old small and medium heights.
 static inline int pn_status_bar_text_height(int font_px){return font_px+(font_px<22?12:14);}
@@ -237,7 +243,7 @@ typedef struct {
     uint8_t key2_short_action; ///< 中键短按动作：0返回首页（默认）、1阅读菜单、2立即全刷、3添加书签、4自动翻页 / KEY2 short action: 0 home (default), 1 menu, 2 refresh, 3 bookmark, 4 auto-turn
     uint8_t swipe_turn; ///< pn_swipe_turn_t：0左右滑动（默认）、1上下滑动、2关闭滑动 / Swipe page-turn mode (0 LR, 1 TB, 2 off)
     uint8_t shake_turn; ///< 体感晃动翻页开关：0关闭（默认）、1开启 / Shake-to-turn toggle: 0 off (default), 1 on
-    uint8_t shake_sensitivity; ///< pn_shake_sens_t：0低、1中（默认）、2高 / Shake sensitivity: 0 low, 1 medium (default), 2 high
+    uint8_t shake_sensitivity; ///< pn_shake_sens_t：0低、1中（默认）、2高、3极高 / Shake sensitivity: 0 low, 1 medium (default), 2 high, 3 very high
     uint8_t root_ripple; ///< 一级页面柔和切换，默认直接 / Gentle root-tab transition, direct by default
     uint8_t middle_hold_wake; ///< 锁屏长按中键唤醒，默认关闭 / Hold the middle key to wake, off by default
     uint8_t double_tap_wake; ///< 锁屏双击唤醒，默认关闭 / Double-tap to wake while locked, off by default

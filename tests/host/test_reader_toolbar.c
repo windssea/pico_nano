@@ -66,10 +66,50 @@ int main(void){
      assert(pn_reader_toolbar_top_render(&font,&frame,&top)==PN_OK);
      memcpy(pixels,copy,PN_HW_FRAME_BYTES);
      top.ble_status="";
-     assert(pn_reader_toolbar_hit_ex(600,880,0,true)==PN_TOOL_BLE_TOGGLE);
-     assert(pn_reader_toolbar_hit_ex(600,880,0,false)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_hit_ex(600,880,0,true,false)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(600,880,0,false,false)==PN_TOOL_CLOSE);
      assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
      assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+     for(int scale=0;scale<=2;scale+=2){
+         pn_w_set_system_size((uint8_t)scale);font.interface_text=true;
+         top.shake_status="";
+         assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
+         assert(!memcmp(pixels,copy,PN_HW_FRAME_BYTES));
+     }
+     pn_w_set_system_size(0);
+     assert(pn_reader_toolbar_hit_ex(24,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(25,836,0,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(335,915,0,true,true)==PN_TOOL_BLE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(336,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(347,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,836,0,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(658,915,0,true,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(659,884,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,916,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,835,0,true,true)==-1);
+     assert(pn_reader_toolbar_hit_ex(348,799,0,true,true)==PN_TOOL_CLOSE);
+     assert(pn_reader_toolbar_hit_ex(25,836,0,false,true)==PN_TOOL_SHAKE_TOGGLE);
+     assert(pn_reader_toolbar_hit_ex(658,915,0,false,true)==PN_TOOL_SHAKE_TOGGLE);
+     pn_gesture_prefs_t gestures=pn_gesture_prefs_default();
+     assert(!*pn_reader_toolbar_shake_status(&gestures));
+     gestures.shake_turn=1;gestures.shake_sensitivity=PN_SHAKE_SENS_HIGH;
+     top.shake_status=pn_reader_toolbar_shake_status(&gestures);
+     assert(!strcmp(top.shake_status,"灵敏度高"));
+     gestures.shake_sensitivity=PN_SHAKE_SENS_VERY_HIGH;
+     top.shake_status=pn_reader_toolbar_shake_status(&gestures);
+     assert(!strcmp(top.shake_status,"灵敏度极高"));
+     for(int scale=0;scale<=2;scale+=2){
+         pn_w_set_system_size((uint8_t)scale);
+         pn_frame_clear(&frame,15);
+         assert(pn_reader_toolbar_render_ex(&font,&frame,0,"",top.shake_status)==PN_OK);
+         assert(pn_frame_get(&frame,271,876)==PN_UI_PAPER);
+         assert(pn_frame_get(&frame,594,876)==PN_UI_INK);
+         assert(pn_frame_get(&frame,622,876)==PN_UI_PAPER);
+         assert(pn_frame_get(&frame,341,876)==PN_UI_PAPER);
+     }
+     pn_w_set_system_size(0);memcpy(pixels,copy,PN_HW_FRAME_BYTES);
+     top.ble_status=NULL;
+     assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_OK);
      top.ble_status="已连接 · Free 2";
      fail=true;
      assert(pn_reader_toolbar_present_ex(&pool,&font,&frame,1,NULL,&top,show,&top)==PN_IO);

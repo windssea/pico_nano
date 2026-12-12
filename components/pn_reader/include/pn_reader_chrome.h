@@ -16,7 +16,8 @@
 #define PN_READER_FOOTER_Y 1144 ///< 页脚上沿y / Footer top y
 #define PN_READER_FOOTER_BAND_Y 1152 ///< 覆盖完整正文的32像素对齐刷新边界 / 32-pixel-aligned refresh boundary covering the complete text area
 #define PN_TOOLBAR_Y 896 ///< 工具栏上沿y，高度320 / Toolbar top y, height 320
-#define PN_TOOLBAR_BLE_Y 816 ///< 带蓝牙开关时的工具栏上沿 / Toolbar top when the Bluetooth switch is available
+#define PN_TOOLBAR_QUICK_Y 800 ///< 有快捷开关时的工具栏上沿 / Toolbar top when a quick switch is available
+#define PN_TOOLBAR_BLE_Y PN_TOOLBAR_QUICK_Y ///< 旧蓝牙工具栏上沿名称 / Legacy name for the toolbar top with Bluetooth
 #define PN_TOOLBAR_TOP_H 112 ///< 阅读工具栏顶部信息条高度 / Height of the toolbar top info bar
 /// 目录、进度与书签跳转共用的纯绘制等待回调；ctx/metadata不使用。/ Paint-only busy callback shared by TOC, progress and bookmark jumps; ctx/metadata are unused.
 pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame);
@@ -33,7 +34,8 @@ typedef enum {
     PN_TOOL_DICT, ///< 顶栏查词按钮（打开离线词典）/ Top-bar dictionary lookup button
     PN_TOOL_GUIDE, ///< 阅读线半屏实时微调 / Live half-sheet reading-line editor
     PN_TOOL_AUTO_TURN, ///< 自动翻页开关与调速 / Auto page-turn toggle and speed
-    PN_TOOL_BLE_TOGGLE ///< 蓝牙翻页器快捷开关 / Bluetooth page-turner shortcut
+    PN_TOOL_BLE_TOGGLE, ///< 蓝牙翻页器快捷开关 / Bluetooth page-turner shortcut
+    PN_TOOL_SHAKE_TOGGLE ///< 晃动翻页快捷开关 / Shake-to-turn shortcut
 } pn_reader_tool_t;
 #include "pn_reading_rails.h"
 
@@ -61,7 +63,8 @@ typedef struct {
     int basis; ///< 阅读进度0..10000，负值未知 / Progress 0..10000, negative when unknown
     bool bookmarked; ///< 当前页已标记书签 / Whether the current page is bookmarked
     bool quick_bookmark; ///< 是否显示右侧一键书签按钮 / Show one-tap bookmark button on the right
-    const char *ble_status; ///< NULL 时隐藏，空串表示关闭 / NULL hides the row, empty means turned off
+    const char *ble_status; ///< NULL 时隐藏蓝牙卡片，空串表示关闭 / NULL hides the Bluetooth card, empty means off
+    const char *shake_status; ///< NULL 时隐藏晃动卡片，空串表示关闭 / NULL hides the shake card, empty means off
 } pn_toolbar_top_t;
 /// 画页脚：y=1144细线，左侧文字（章节/书名）与右侧文字（百分比）；fallback可为NULL，UI字体缺字时用它补。
 /// Draw the footer: a thin rule at y=1144, left text (section/title) and right text (percentage); fallback may be NULL and fills glyphs the UI font lacks.
@@ -75,13 +78,17 @@ pn_status_t pn_reader_status_render(pn_font_t *ui,pn_frame_t *frame,unsigned bac
 /// 在frame底部画工具栏（白底覆盖原页面）；unavailable按位标记不可用入口（bit0对应PN_TOOL_TOC，依此类推）。
 /// Draw the toolbar over the bottom of the frame (a white sheet over the page); unavailable marks entries bitwise (bit 0 is PN_TOOL_TOC and so on).
 pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status);
+/// 绘制最多两个同排快捷开关的工具栏。/ Draw the toolbar with up to two quick switches on one row.
+pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status,const char *shake_status);
+/// 从手势偏好读取晃动开关文案与灵敏度。/ Read the shake switch label and sensitivity from gesture preferences.
+const char *pn_reader_toolbar_shake_status(const pn_gesture_prefs_t *prefs);
 /// 在frame顶部画工具栏信息条（实时状态带、书名、进度百分比与可选一键书签）。/ Draw the toolbar top info bar (status band, title, progress percentage and optional quick bookmark).
 pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const pn_toolbar_top_t *top);
 /// 命中返回PN_TOOL_*；工具栏以上区域返回PN_TOOL_CLOSE；不可用入口返回-1。
 /// Hit test returning PN_TOOL_*; the area above the toolbar returns PN_TOOL_CLOSE; unavailable entries return -1.
 int pn_reader_toolbar_hit(int x,int y,unsigned unavailable);
-/// 蓝牙开关可用时使用扩展面板命中区。/ Use the expanded hit area when the Bluetooth switch is available.
-int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available);
+/// 使用与可见快捷开关一致的面板命中区。/ Hit-test the sheet with the same visible quick switches.
+int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available,bool shake_available);
 /// 静态书籍开场，缺元数据时使用文件名；无动画或假进度。/ Static book opening with filename fallback, without animation or false progress.
 pn_status_t pn_reader_loading_render(pn_font_t *ui,pn_frame_t *frame,const char *title);
 /// 旧调用兼容，phase不再改变开书画面。/ Legacy compatibility; phase no longer changes the opening screen.

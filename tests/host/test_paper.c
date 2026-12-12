@@ -142,6 +142,12 @@ int main(int argc,char **argv){
     pn_text_source_t key_source=pn_font_builtin_source();pn_font_chain_t key_chain={.pool=&pool};
     pn_book_id_t book={{1}},identity={{2}},dual_key,single_key,horizontal_key;
     assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&dual_key)==PN_OK);
+    dual.bottom_margin_px=20;pn_status_bar_set_active(&dual);
+    pn_reading_rails_t split=pn_reading_rails(&vertical,dual);
+    assert(split.left_x==pn_style_margin_left(&vertical)+20);
+    assert(split.right_x+split.right_w==684-pn_style_margin_right(&vertical)-8);
+    assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&single_key)==PN_OK);
+    assert(memcmp(&dual_key,&single_key,sizeof dual_key));
     dual.position=PN_SBAR_POS_TOP;pn_status_bar_set_active(&dual);
     assert(pn_page_index_key_known(&book,&vertical,&key_source,&key_chain,1,&identity,&single_key)==PN_OK);
     assert(memcmp(&dual_key,&single_key,sizeof dual_key));
@@ -150,7 +156,7 @@ int main(int argc,char **argv){
     assert(memcmp(&single_key,&horizontal_key,sizeof single_key));
     pn_status_bar_set_active(&prior_bar);
     for(int position=0;position<=PN_SBAR_POS_DUAL;position++){
-        dual.position=position;dual.margin_px=400;
+        dual.position=position;dual.margin_px=400;dual.bottom_margin_px=398;
         pn_reading_rails_t r=pn_reading_rails(&vertical,dual);
         assert((r.left_w>0)==(position==PN_SBAR_POS_BOTTOM || position==PN_SBAR_POS_DUAL));
         assert((r.right_w>0)==(position==PN_SBAR_POS_TOP || position==PN_SBAR_POS_DUAL));

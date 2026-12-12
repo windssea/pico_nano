@@ -1291,6 +1291,7 @@ static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmark
     if(!reading(s) || !s->page_px)return PN_EMPTY;
     pn_frame_t frame;if(!pn_frame_bind(&frame,s->page_px,342u*1216u,684,1216))return PN_INVALID;
     pn_font_t ui={0};pn_text_source_t builtin=pn_font_builtin_source();pn_status_t status=pn_font_open(&ui,s->pool,&builtin,34);
+    ui.interface_text=true;
     pn_w_font_scope_t scope={0};if(status==PN_OK)status=pn_w_font_scope_begin(&scope,s->pool,NULL);
     if(status==PN_OK){
         char title_buf[128]={0};const char *src=s->last_read_known?s->last_read.name:"";
@@ -1302,7 +1303,8 @@ static pn_status_t toolbar_show_ex(library_t *s,const char *notice,bool bookmark
         char ble_label[64];
         pn_bt_toolbar_label(&s->ble.sm,ble_label,sizeof ble_label);
         pn_toolbar_top_t top={.title=title_buf,.basis=has_pct?(int)basis:-1,.bookmarked=bookmarked,
-                              .quick_bookmark=true,.ble_status=s->ble.dev_count?ble_label:NULL};
+                              .quick_bookmark=true,.ble_status=s->ble.dev_count?ble_label:NULL,
+                              .shake_status=pn_reader_toolbar_shake_status(&s->gestures)};
         s->toolbar=true;
         status=pn_reader_toolbar_present_ex(s->pool,&ui,&frame,toolbar_unavailable(s),notice,&top,present,s);
         if(status!=PN_OK)s->toolbar=false;
@@ -1470,7 +1472,7 @@ static int management_hit(void *ctx,int x,int y){
     if(s->hub){pn_transfer_hub_info_t info=hub_info(s);return pn_transfer_hub_hit(&info,x,y);}
     if(s->search_open)return pn_search_ui_hit(x,y);
     if(s->index){char letter=pn_shelf_index_hit(x,y);return letter?(unsigned char)letter:-1;}
-    if(s->toolbar)return pn_reader_toolbar_hit_ex(x,y,toolbar_unavailable(s),s->ble.dev_count!=0);
+    if(s->toolbar)return pn_reader_toolbar_hit_ex(x,y,toolbar_unavailable(s),s->ble.dev_count!=0,true);
     return -1;
 }
 /// 只把一级页真实底栏交给按下路由，内容区、子页与模态保留原点击语义。/ Route only real root navigation on press; content, subpages and modals retain their click semantics.
@@ -2815,7 +2817,7 @@ static int library_worker(void *ctx){
             int tool=-1;
             if(event.type==SDL_QUIT){s->toolbar=false;if(reading(s)){status=return_to_shelf(s,now);if(status!=PN_OK){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 保存失败，按退出键重试");}}if(!reading(s))running=false;continue;}
             if(event.type==SDL_KEYDOWN && !event.key.repeat && event.key.keysym.sym==SDLK_ESCAPE)tool=PN_TOOL_CLOSE;
-            else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)tool=pn_reader_toolbar_hit_ex(event.button.x,event.button.y,toolbar_unavailable(s),s->ble.dev_count!=0);
+            else if(event.type==SDL_MOUSEBUTTONUP && event.button.button==SDL_BUTTON_LEFT)tool=pn_reader_toolbar_hit_ex(event.button.x,event.button.y,toolbar_unavailable(s),s->ble.dev_count!=0,true);
             if(tool==PN_TOOL_CLOSE)status=toolbar_close(s,false);
             else if(tool==PN_TOOL_QUICK_BOOKMARK){
                 uint64_t bid=0;pn_status_t bs=s->epub.impl?pn_epub_app_bookmark_add(&s->epub,"书签",&bid):pn_reader_app_bookmark_add(&s->reader,"书签",&bid);
@@ -2831,6 +2833,10 @@ static int library_worker(void *ctx){
             else if(tool==PN_TOOL_GUIDE){s->toolbar=false;status=s->epub.impl?pn_style_ui_open_guide_epub(&s->styles,&s->epub,now,present,s):pn_style_ui_open_guide(&s->styles,&s->reader,now,present,s);printf("guide_sheet open status=%d\n",(int)status);}
             else if(tool==PN_TOOL_AUTO_TURN){status=toolbar_close(s,false);pn_auto_turn_start(&s->auto_turn,s->gestures.auto_turn_sec,now);printf("auto_turn started interval=%u\n",(unsigned)s->gestures.auto_turn_sec);}
             else if(tool==PN_TOOL_BLE_TOGGLE){(void)pn_sim_ble_handle_settings_req(&s->ble,NULL,PN_SETUI_BLE_TOGGLE,now);status=toolbar_show(s);}
+            else if(tool==PN_TOOL_SHAKE_TOGGLE){
+                pn_status_t saved=pn_settings_toggle_shake(&s->state_media,s->state_dir,&s->gestures);
+                status=toolbar_show_ex(s,saved==PN_OK?NULL:"晃动翻页保存失败，请重试",false);
+            }
             else if(tool==PN_TOOL_SHELF){s->toolbar=false;status=return_to_shelf(s,now);}
             cancel_pointer(&input,&tap,(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)==0);
             continue;

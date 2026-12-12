@@ -217,6 +217,11 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
             uint8_t high = (uint8_t)(sb.margin_px >> 8);
             sbh = pn_crc32_update(sbh, &high, sizeof high);
         }
+        // 旧的等距配置保留续读键。/ Preserve existing resume keys for equal edge spacing.
+        if (sb.bottom_margin_px != sb.margin_px) {
+            const uint8_t split_margin[] = {0, (uint8_t)(sb.bottom_margin_px / 2)};
+            sbh = pn_crc32_update(sbh, split_margin, sizeof split_margin);
+        }
         if (!sbh)
             sbh = 1u;
         put(key + 316, sbh, 4);

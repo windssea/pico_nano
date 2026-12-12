@@ -66,6 +66,8 @@ int main(void) {
            pn_media_acquire(&trust, PN_MEDIA_WRITE, &writer) == PN_OK);
     pn_book_id_t book = {{1}}, key = {{2}};
     pn_style_t style = {0};
+    pn_status_bar_prefs_t bars=pn_status_bar_prefs_default();
+    bars.enabled=1;pn_status_bar_set_active(&bars);
     pn_resume_t r = {0};
     pn_resume_space_ports(space, space, NULL);
     uint8_t *pixels = pn_alloc_tagged(&pool, PN_MEM_FRAME, 684u * 1216u / 2u),
@@ -87,6 +89,15 @@ int main(void) {
         assert(pn_resume_load(&r, 0, &page, &o, &got, verify, NULL) == PN_OK && !memcmp(pixels, output, 684u * 1216u / 2u) &&
                got.text.end == 200);
     }
+    // 只改下栏屏边距且沿用分页摘要时，旧像素也失效。/ Changing only lower edge spacing invalidates saved pixels even with the same layout digest.
+    pn_resume_close(&r);
+    bars.bottom_margin_px=20;pn_status_bar_set_active(&bars);
+    assert(pn_resume_bind(&r,&pool,&media,&guard,&trust,&writer,tf,state,&book,&key,&style)==PN_OK);
+    assert(pn_resume_load(&r,0,&page,&o,&got,verify,NULL)==PN_EMPTY);
+    pn_resume_close(&r);
+    bars.bottom_margin_px=8;pn_status_bar_set_active(&bars);
+    assert(pn_resume_bind(&r,&pool,&media,&guard,&trust,&writer,tf,state,&book,&key,&style)==PN_OK);
+    assert(pn_resume_load(&r,0,&page,&o,&got,verify,NULL)==PN_OK);
     // 即使调用方布局摘要相同，图片开关也隔离已提交像素；恢复默认仍命中原包。/ Even with the same caller layout digest, image policy isolates committed pixels; restoring the default still hits the original packet.
     pn_style_t hidden=style;hidden.hide_images=1;pn_resume_close(&r);
     assert(pn_resume_bind(&r,&pool,&media,&guard,&trust,&writer,tf,state,&book,&key,&hidden)==PN_OK && pn_resume_load(&r,0,&page,&o,&got,verify,NULL)==PN_EMPTY);pn_resume_close(&r);

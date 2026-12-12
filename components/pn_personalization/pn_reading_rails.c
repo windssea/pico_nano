@@ -109,7 +109,8 @@ pn_status_t pn_sbar_horizontal(pn_font_t *font,pn_frame_t *frame,const pn_status
         int right=PN_SBAR_SIDE_BASE+(bottom?cfg->bottom_right_px:cfg->top_right_px);
         pn_frame_t band={frame->pixels+left/2,frame->width-left-right,frame->height,frame->stride};
         int track_h=!bottom && cfg->position==PN_SBAR_POS_DUAL?0:track;
-        int y=bottom?PN_UI_HEIGHT-cfg->margin_px-h:cfg->margin_px+track_h;
+        int margin=pn_status_bar_edge_margin(cfg,bottom);
+        int y=bottom?PN_UI_HEIGHT-margin-h:margin+track_h;
         int baseline=y+h-(h-fpx)/2-2;
         const uint8_t *slots=bottom && cfg->position==PN_SBAR_POS_DUAL?cfg->bottom_slots:cfg->slots;
         if(track_h && !draft){
@@ -141,12 +142,24 @@ pn_reading_rails_t pn_reading_rails(const pn_style_t *s,pn_status_bar_prefs_t cf
     bool left=cfg.position!=PN_SBAR_POS_TOP,right=cfg.position!=PN_SBAR_POS_BOTTOM;
     int text=pn_status_bar_text_height(cfg.font_px),track=cfg.progress_bar==PN_SBAR_PROG_OFF?0:6;
     r.left_w=left?text+track:0;r.right_w=right?text+(left?0:track):0;
-    int available=pn_style_body_width(s)-r.left_w-r.right_w-128;
-    int gap=available/(left+right)-5;
-    if(gap>cfg.margin_px)gap=cfg.margin_px;
-    if(gap<0)gap=0;
-    r.left=left?(gap+r.left_w+5)&~1:0;r.right=right?(gap+r.right_w+5)&~1:0;
-    r.left_x=pn_style_margin_left(s)+gap;r.right_x=684-pn_style_margin_right(s)-gap-r.right_w;
+    int left_base=left?(r.left_w+5)&~1:0,right_base=right?(r.right_w+5)&~1:0;
+    int available=pn_style_body_width(s)-left_base-right_base-128;
+    int left_gap=left?cfg.bottom_margin_px:0,right_gap=right?cfg.margin_px:0;
+    // 等距配置沿用原限幅和取整，保持旧档的侧栏位置。/ Apply the legacy cap and rounding to equal margins to preserve older rail positions.
+    if(left_gap==right_gap || !left || !right){
+        int gap=(pn_style_body_width(s)-r.left_w-r.right_w-128)/(left+right)-5;
+        if(left_gap>gap)left_gap=gap;
+        if(right_gap>gap)right_gap=gap;
+    }else if(left_gap+right_gap>available){
+        // 空间不足时按比例缩小请求间距。/ Scale the requested gaps proportionally when space is tight.
+        int total=left_gap+right_gap;
+        left_gap=(left_gap*available/total)&~1;
+        right_gap=(right_gap*available/total)&~1;
+    }
+    r.left=left?(left_gap+r.left_w+5)&~1:0;
+    r.right=right?(right_gap+r.right_w+5)&~1:0;
+    r.left_x=pn_style_margin_left(s)+left_gap;
+    r.right_x=PN_UI_WIDTH-pn_style_margin_right(s)-right_gap-r.right_w;
     return r;
 }
 static pn_status_t upright_label(pn_font_t *font,pn_frame_t *f,const char *text,int x,int y,int width,int length,pn_align_t align){

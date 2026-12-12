@@ -20,8 +20,13 @@
 #define COLUMN_PITCH 162
 #define ROW_Y0 936
 #define ROW_PITCH 116
-#define BLE_ROW_Y 852
-#define BLE_ROW_H 64
+#define QUICK_ROW_Y 836
+#define QUICK_ROW_H 80
+#define QUICK_ROW_X 25
+#define QUICK_ROW_W 634
+#define QUICK_CARD_GAP 12
+#define QUICK_CARD_W ((QUICK_ROW_W-QUICK_CARD_GAP)/2)
+#define QUICK_RIGHT_X (QUICK_ROW_X+QUICK_CARD_W+QUICK_CARD_GAP)
 static const char *const labels[TOOL_COUNT]={"目录","书签/摘录","跳转","排版","阅读线","自动翻页","刷新","返回"};
 static const pn_icon_t icons[TOOL_COUNT]={PN_ICON_TOC,PN_ICON_BOOKMARK,PN_ICON_PROGRESS,PN_ICON_TYPESET,PN_ICON_LIST,PN_ICON_ARROW,PN_ICON_REFRESH,PN_ICON_BACK};
 static const pn_reader_tool_t tool_ids[TOOL_COUNT]={PN_TOOL_TOC,PN_TOOL_BOOKMARKS,PN_TOOL_JUMP,PN_TOOL_TYPESET,PN_TOOL_GUIDE,PN_TOOL_AUTO_TURN,PN_TOOL_REFRESH,PN_TOOL_SHELF};
@@ -140,7 +145,7 @@ pn_status_t pn_reader_custom_bar_render(pn_font_t *ui,pn_font_t *fallback,pn_fra
             s=pn_reading_background_region(background,frame,0,cfg.margin_px+text_h+top_track+2);
         }
         if(s==PN_OK && cfg.position!=PN_SBAR_POS_TOP){
-            int bottom_h=cfg.margin_px+text_h+prog_h;
+            int bottom_h=cfg.bottom_margin_px+text_h+prog_h;
             s=pn_reading_background_region(background,frame,PN_UI_HEIGHT-bottom_h,bottom_h);
         }
     }
@@ -251,24 +256,49 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
     }
     pn_status_t restored=pn_font_size(ui,original);return s==PN_OK?restored:s;
 }
+const char *pn_reader_toolbar_shake_status(const pn_gesture_prefs_t *prefs){
+    static const char *const labels[PN_SHAKE_SENS_COUNT]={"灵敏度低","灵敏度中","灵敏度高","灵敏度极高"};
+    if(!prefs->shake_turn)return "";
+    unsigned sensitivity=prefs->shake_sensitivity;
+    return labels[sensitivity<PN_SHAKE_SENS_COUNT?sensitivity:PN_SHAKE_SENS_MED];
+}
+static pn_status_t quick_switch(pn_font_t *ui,pn_frame_t *frame,int x,int w,const char *title,const char *label){
+    bool compact=w==QUICK_CARD_W;
+    pn_w_round_fill(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,PN_UI_SURFACE);
+    pn_w_round_stroke(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,1.5f,10);
+    pn_w_toggle(frame,x+w-83,QUICK_ROW_Y+22,*label!=0);
+    int text_x=x+18,text_w=w-108;
+    pn_status_t s=pn_font_size(ui,23);
+    if(s==PN_OK)s=pn_w_text_ex(ui,frame,title,text_x,QUICK_ROW_Y+(compact?33:48),compact?text_w:143,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK && compact){
+        // 双卡保留连接状态，设备名由全宽卡和设置页展示。/ Keep connection status in the split row; show peer names on the full-width card and settings page.
+        static const char peer_prefix[]="已连接 · ",turner_prefix[]="翻页器";
+        if(strncmp(label,peer_prefix,sizeof peer_prefix-1)==0)label="已连接";
+        else if(strncmp(label,turner_prefix,sizeof turner_prefix-1)==0)label+=sizeof turner_prefix-1;
+        s=pn_font_size(ui,17);
+    }
+    if(s==PN_OK)s=pn_w_text_ex(ui,frame,*label?label:"已关闭",compact?text_x:x+165,QUICK_ROW_Y+(compact?61:48),
+        compact?text_w:w-267,compact?PN_ALIGN_LEFT:PN_ALIGN_RIGHT,PN_UI_MUTED,!compact);
+    return s;
+}
 pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status){
+    return pn_reader_toolbar_render_ex(ui,frame,unavailable,ble_status,NULL);
+}
+pn_status_t pn_reader_toolbar_render_ex(pn_font_t *ui,pn_frame_t *frame,unsigned unavailable,const char *ble_status,const char *shake_status){
     if(!ui || !ui->impl || !frame || !frame->pixels || frame->width!=PN_UI_WIDTH || frame->height!=PN_UI_HEIGHT)return PN_INVALID;
     int original=ui->pixels;
     // 底部面板：柔和圆角顶边、细描边与抓手；每个入口采用柔和浅雾底块，减少墨水屏残影与厚重边框感。
     // Bottom sheet: soft rounded top edge, hairline and grab handle; soft fog tiles reduce ghosting and visual heaviness.
-    int top=ble_status?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y;
+    int top=(ble_status || shake_status)?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y;
     pn_w_round_fill(frame,-2,top-4,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+44,PN_UI_CHIP_RADIUS,PN_UI_SELECT);
     pn_w_round_fill(frame,0,top,PN_UI_WIDTH,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,PN_UI_PAPER);
     pn_w_round_stroke(frame,-2,top,PN_UI_WIDTH+4,PN_UI_HEIGHT-top+40,PN_UI_CHIP_RADIUS,1.5f,9);
     pn_w_round_fill(frame,(PN_UI_WIDTH-56)/2,top+14,56,5,3,10);
-    pn_status_t status=pn_font_size(ui,23);
-    if(status==PN_OK && ble_status){
-        pn_w_round_fill(frame,25,BLE_ROW_Y,634,BLE_ROW_H,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,25,BLE_ROW_Y,634,BLE_ROW_H,14,1.5f,10);
-        pn_w_toggle(frame,576,BLE_ROW_Y+14,*ble_status!=0);
-        status=pn_w_text_ex(ui,frame,"蓝牙翻页器",43,BLE_ROW_Y+40,143,PN_ALIGN_LEFT,PN_UI_INK,true);
-        if(status==PN_OK)status=pn_w_text_ex(ui,frame,*ble_status?ble_status:"已关闭",190,BLE_ROW_Y+40,367,PN_ALIGN_RIGHT,PN_UI_MUTED,true);
-    }
+    bool split=ble_status && shake_status;
+    int w=split?QUICK_CARD_W:QUICK_ROW_W;
+    pn_status_t status=ble_status?quick_switch(ui,frame,QUICK_ROW_X,w,split?"蓝牙翻页":"蓝牙翻页器",ble_status):PN_OK;
+    if(status==PN_OK && shake_status)status=quick_switch(ui,frame,split?QUICK_RIGHT_X:QUICK_ROW_X,w,"晃动翻页",shake_status);
+    if(status==PN_OK)status=pn_font_size(ui,23);
     for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
         int x=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,y=ROW_Y0+(int)(i/4)*ROW_PITCH;bool off=(unavailable&(1u<<tool_bits[i]))!=0;
         pn_w_round_fill(frame,x,y,BUTTON_W,BUTTON_H,14,off?PN_UI_PAPER:PN_UI_SURFACE);
@@ -279,12 +309,18 @@ pn_status_t pn_reader_toolbar_render(pn_font_t *ui,pn_frame_t *frame,unsigned un
     if(status==PN_OK){status=pn_font_size(ui,22);if(status==PN_OK)status=pn_w_text_ex(ui,frame,"点击正文空白处或按中键关闭",PN_UI_MARGIN,PN_UI_HEIGHT-16,PN_UI_WIDTH-2*PN_UI_MARGIN,PN_ALIGN_CENTER,5,false);}
     pn_status_t restored=pn_font_size(ui,original);return status==PN_OK?restored:status;
 }
-int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available){
+int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available,bool shake_available){
     if(x<0 || x>=PN_UI_WIDTH || y<0 || y>=PN_UI_HEIGHT)return -1;
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=532 && x<664)return PN_TOOL_QUICK_BOOKMARK;
     if(y>=40 && y<PN_TOOLBAR_TOP_H && x>=424 && x<532)return PN_TOOL_DICT;
-    if(y<(ble_available?PN_TOOLBAR_BLE_Y:PN_TOOLBAR_Y))return PN_TOOL_CLOSE;
-    if(ble_available && y>=BLE_ROW_Y && y<BLE_ROW_Y+BLE_ROW_H && x>=25 && x<659)return PN_TOOL_BLE_TOGGLE;
+    bool shortcuts=ble_available || shake_available;
+    if(y<(shortcuts?PN_TOOLBAR_QUICK_Y:PN_TOOLBAR_Y))return PN_TOOL_CLOSE;
+    if(shortcuts && y>=QUICK_ROW_Y && y<QUICK_ROW_Y+QUICK_ROW_H && x>=QUICK_ROW_X && x<QUICK_ROW_X+QUICK_ROW_W){
+        if(!shake_available)return PN_TOOL_BLE_TOGGLE;
+        if(!ble_available || x>=QUICK_RIGHT_X)return PN_TOOL_SHAKE_TOGGLE;
+        if(x<QUICK_ROW_X+QUICK_CARD_W)return PN_TOOL_BLE_TOGGLE;
+        return -1;
+    }
     for(unsigned i=0;i<TOOL_COUNT;i++){
         int bx=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,by=ROW_Y0+(int)(i/4)*ROW_PITCH;
         if(x>=bx && x<bx+BUTTON_W && y>=by && y<by+BUTTON_H)return (unavailable&(1u<<tool_bits[i]))?-1:(int)tool_ids[i];
@@ -292,7 +328,7 @@ int pn_reader_toolbar_hit_ex(int x,int y,unsigned unavailable,bool ble_available
     return -1;
 }
 int pn_reader_toolbar_hit(int x,int y,unsigned unavailable){
-    return pn_reader_toolbar_hit_ex(x,y,unavailable,false);
+    return pn_reader_toolbar_hit_ex(x,y,unavailable,false,false);
 }
 bool pn_reader_loading_needed(bool text_format,uint64_t source_bytes){return !text_format || source_bytes>65536u;}
 pn_status_t pn_reader_jump_loading_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_t *frame){

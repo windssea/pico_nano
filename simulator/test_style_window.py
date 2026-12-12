@@ -109,6 +109,7 @@ with tempfile.TemporaryDirectory() as directory:
         art=capture('chapter','styles,tap:500:420,tap:180:690,tap:180:665,tap:540:1120,tap:160:690,style-apply,')
         assert art[38*684:300*684]!=plain[38*684:300*684]
         assert capture('chapter-reopen','')[38*684:1080*684]==art[38*684:1080*684]
+
         # 选择反白跨栏，以冷开实际页校验正负字形。/ Select the knockout composition and compare its live lettering after a cold open.
         columns=capture('columns','styles,tap:500:420,tap:180:690,tap:180:665,tap:160:480,style-apply,')
         assert columns[38*684:300*684]!=art[38*684:300*684]
@@ -126,3 +127,33 @@ with tempfile.TemporaryDirectory() as directory:
         assert arrow_ink.count(255)>45 and arrow_ink.count(17)>len(arrow_ink)//2
         assert capture('graphic-band-reopen','')[38*684:1080*684]==banner[38*684:1080*684]
 print('reading guides: TXT/EPUB dashed/dotted/off pixels, unchanged footer, cancel, durable mode and offset passed')
+
+# 从真实面板点击三档，检查落盘的净位移与背景边距符号。
+# Tap all three multipliers in both panels, then check the stored displacement and background sign.
+with tempfile.TemporaryDirectory() as directory:
+    root = pathlib.Path(directory)
+    books = root / 'books'
+    books.mkdir()
+    (books / 'sample.txt').write_text('边距测试示例。\n' * 160, encoding='utf-8')
+    for scope, script in (
+        ('book', 'enter,styles,tap:500:775,tap:275:555,tap:470:1030,tap:275:555,tap:590:1030,tap:275:555,tap:88:826,tap:590:1030,tap:88:826,tap:480:1156'),
+        ('global', 'settings,tap:100:230,tap:500:775,tap:275:520,tap:470:1020,tap:275:520,tap:590:1020,tap:275:520,tap:88:800,tap:590:1020,tap:88:800'),
+    ):
+        state = root / scope
+        state.mkdir()
+        result = subprocess.run(
+            [sys.argv[1], '--library', str(books), '--state-dir', str(state)],
+            env=dict(os.environ, SDL_VIDEODRIVER='dummy', PN_SIM_LIBRARY_SCRIPT=f'library,{script},window-close'),
+            capture_output=True, text=True, timeout=45,
+        )
+        assert result.returncode == 0 and 'used=0 live=0' in result.stdout, (result.stdout, result.stderr)
+        stem = '*.style' if scope == 'book' else 'global_style'
+        records = [p.read_bytes() for p in state.glob(stem + '.[ab]')]
+        assert records, (scope, result.stdout)
+        record = max(records, key=lambda data: int.from_bytes(data[8:16], 'little'))
+        at = record.index(b'PNTS')
+        assert record[at+64] == 2 + 10 + 20 and record[at+67:at+72] == bytes((22, 0, 0, 0, 1)), (
+            scope, record[at+64:at+72], result.stdout,
+        )
+
+print('Margins: both panels persist 2, 10 and 20 px steps and signed paper margins')

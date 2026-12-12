@@ -12,9 +12,9 @@ from make_sim_library import epub as make_epub
 exe = str(Path(sys.argv[1]).resolve())
 width = 684
 progress_y = 1167
-settings = "settings,tap:100:406,tap:270:500"
-adjust = ",".join(["tap:610:865", "tap:350:984", "tap:430:984",
-                   "tap:160:1060", "tap:160:1060"] + ["tap:610:1060"] * 7)
+settings = "settings,tap:100:406,tap:247:480"
+adjust = ",".join(["tap:610:710", "tap:350:880", "tap:160:950",
+                   "tap:420:880", "tap:420:880"] + ["tap:610:950"] * 7)
 
 with TemporaryDirectory() as temporary:
     root = Path(temporary)
@@ -58,6 +58,16 @@ with TemporaryDirectory() as temporary:
         restored, output = run("restored", "library,enter,wait:500,lock,lock,wait:500")
         assert "lock_preview wake status=0" in output, output
         assert restored[-1] == adjusted[-1], ext
+
+        # 只改下栏屏边距：进度轨上移 2px，上栏像素保持，重启后结果一致。
+        # Move just the lower bar by 2px while preserving upper pixels and restart consistency.
+        split, output = run("split", settings + ",tap:610:810,back,back,library,enter,wait:500")
+        assert "settings command=1059 status=0" in output, output
+        assert split[-1][:70 * width] == adjusted[-1][:70 * width], ext
+        assert split[-1][(progress_y - 2) * width:(progress_y - 1) * width] == new_track, ext
+        split_restored, _ = run("split-restored", "library,enter,wait:500")
+        assert split_restored[-1] == split[-1], ext
+        run("reset-edge", settings + ",tap:420:810,back,back,library,enter,wait:500")
 
         later, output = run("turn-and-refresh", "library,enter,wait:500,tap:670:1195,back,next,wait:500,previous,wait:500",
                             clock="08:59")

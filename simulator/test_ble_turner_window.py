@@ -101,8 +101,8 @@ with tempfile.TemporaryDirectory() as folder:
             'notify 21 10 20 30 40 50 60 70 80 90 A0 B0 C0 D0 E0 F0 02',
         ],
         ','.join([
-            'library', 'enter', 'tools', 'tap:600:880', 'ble-step',
-            'tap:600:880', 'back', 'ble-step', 'back',
+            'library', 'enter', 'tools', 'tap:200:880', 'ble-step',
+            'tap:200:880', 'back', 'ble-step', 'back',
             'settings', 'tap:100:870', 'tap:496:169',
             'tap:550:858', 'tap:480:692',
             'back', 'back', 'window-close',

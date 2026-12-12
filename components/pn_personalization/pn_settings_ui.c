@@ -69,7 +69,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     pn_style_t global_style; ///< 全局默认排版配置 / Global default typesetting configuration
     bool global_style_known; ///< 全局排版存储可读 / Global style storage readable
     uint8_t global_style_tab; ///< 全局排版当前分页（0基础排版，1样式与显示）/ Active global typesetting tab (0 basic, 1 style & display)
-    uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即4px，5=×5即20px，10=×10即40px）/ Global margin step multiplier (1/5/10)
+    uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即2px，5=×5即10px，10=×10即20px）/ Global margin step multiplier (1=2px, 5=10px, 10=20px)
     char motto_draft[PN_HOME_HEADER_MAX]; ///< 编辑中的主页左上角文案 / Draft custom Home top-left text
     pn_media_t *wallpaper_media; ///< 可选壁纸介质，不持长期租约 / Optional wallpaper media without long-lived leases
     char wallpaper_dir[PN_JOURNAL_PATH_MAX]; ///< 壁纸目录路径 / Wallpaper directory path
@@ -242,10 +242,13 @@ static pn_status_t draw_main(pn_settings_ui_t *ui,su_t *u){
     }else{
         static const char *const prog_s[3]={"全书进度条","本章进度条","无进度条"};
         const char *pos_lbl=ui->status_bar.position==PN_SBAR_POS_DUAL?"自定义双栏":ui->status_bar.position==PN_SBAR_POS_BOTTOM?"自定义底栏":"自定义顶栏";
-        snprintf(sbar_sub,sizeof sbar_sub,"%s · %s · 间距 %u px",
+        if(ui->status_bar.position==PN_SBAR_POS_DUAL && ui->status_bar.margin_px!=ui->status_bar.bottom_margin_px)
+            snprintf(sbar_sub,sizeof sbar_sub,"双栏 · 上 %u px / 下 %u px",
+                (unsigned)ui->status_bar.margin_px,(unsigned)ui->status_bar.bottom_margin_px);
+        else snprintf(sbar_sub,sizeof sbar_sub,"%s · %s · 间距 %d px",
             pos_lbl,
             prog_s[ui->status_bar.progress_bar<3?ui->status_bar.progress_bar:0],
-            (unsigned)ui->status_bar.margin_px);
+            pn_status_bar_edge_margin(&ui->status_bar,ui->status_bar.position==PN_SBAR_POS_BOTTOM));
     }
     if(s==PN_OK)s=draw_main_row(font,f,"阅读状态栏",sbar_sub,PN_ICON_LIST,READ_CARD_Y+2*MAIN_ROW_H,true);
 
@@ -696,7 +699,7 @@ static pn_status_t draw_global_margins(su_t *u){
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景下",st->bg_margin_bottom,352,732);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景左",st->bg_margin_left,32,850);
     if(s==PN_OK)s=draw_global_margin_cell(font,f,"背景右",st->bg_margin_right,352,850);
-    if(s==PN_OK)s=pn_margin_step_bar(font,f,992,4,u->margin_step_mult);
+    if(s==PN_OK)s=pn_margin_step_bar(font,f,992,2,u->margin_step_mult);
     if(s==PN_OK){s=pn_font_size(font,28);if(s==PN_OK)s=pn_w_button(font,f,"整页预览",32,1086,620,80,PN_W_SELECTED);}
     if(s==PN_OK && *u->message)s=note(u,u->message,1194);
     return s;
@@ -857,9 +860,9 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
         bool has_bottom=!st->hide_bars && (!sb->enabled || sb->position==PN_SBAR_POS_DUAL || sb->position==PN_SBAR_POS_BOTTOM);
         if(has_bottom && !sb->enabled)pill_y=1064;
-        else if(has_bottom && sb->margin_px<78){
+        else if(has_bottom && sb->bottom_margin_px<78){
             int progress_h=sb->progress_bar==PN_SBAR_PROG_OFF?0:6;
-            pill_y=H-sb->margin_px-pn_status_bar_text_height(sb->font_px)-progress_h-64;
+            pill_y=H-sb->bottom_margin_px-pn_status_bar_text_height(sb->font_px)-progress_h-64;
             if(pill_y>1064)pill_y=1064;
         }
         if(bottom>pill_y-16)bottom=pill_y-16;
@@ -1335,7 +1338,9 @@ static const int sbar_commands[PN_SBAR_UI_LAST+1]={
     [PN_SBAR_UI_USE_GLOBAL]=-1,
     [PN_SBAR_UI_STEP_BASE]=PN_SETUI_SBAR_STEP,PN_SETUI_SBAR_STEP+1,PN_SETUI_SBAR_STEP+2,
     [PN_SBAR_UI_TOP_LEFT_DEC]=PN_SETUI_SBAR_SIDE,PN_SETUI_SBAR_SIDE+1,PN_SETUI_SBAR_SIDE+2,PN_SETUI_SBAR_SIDE+3,
-    PN_SETUI_SBAR_SIDE+4,PN_SETUI_SBAR_SIDE+5,PN_SETUI_SBAR_SIDE+6,PN_SETUI_SBAR_SIDE+7
+    PN_SETUI_SBAR_SIDE+4,PN_SETUI_SBAR_SIDE+5,PN_SETUI_SBAR_SIDE+6,PN_SETUI_SBAR_SIDE+7,
+    [PN_SBAR_UI_BOTTOM_MARGIN_DEC]=PN_SETUI_SBAR_BOTTOM_MARGIN_DEC,
+    [PN_SBAR_UI_BOTTOM_MARGIN_INC]=PN_SETUI_SBAR_BOTTOM_MARGIN_INC
 };
 
 #include "pn_settings_visual.inc"
@@ -1350,7 +1355,7 @@ static uint64_t settings_root_key(const pn_settings_ui_t *ui,const su_t *u){
     h=set_hash(h,ui->gestures.double_tap_wake);h=set_hash(h,ui->gestures.middle_hold_wake);
     h=set_hash(h,ui->gestures.root_ripple);
     h=set_hash(h,ui->status_bar.enabled);h=set_hash(h,ui->status_bar.position);
-    h=set_hash(h,ui->status_bar.font_px);h=set_hash(h,ui->status_bar.progress_bar);h=set_hash(h,ui->status_bar.margin_px);
+    h=set_hash(h,ui->status_bar.font_px);h=set_hash(h,ui->status_bar.progress_bar);h=set_hash(h,ui->status_bar.margin_px);h=set_hash(h,ui->status_bar.bottom_margin_px);
     h=set_hash(h,u->global_style.vertical);h=set_hash(h,u->global_style.pixels);h=set_hash(h,u->global_style.line_percent);
     h=set_hash(h,u->global_style.margin);h=set_hash(h,u->global_style.hide_bars);
     h=set_hash(h,u->state!=NULL);
@@ -1781,6 +1786,14 @@ pn_status_t pn_settings_save_gestures(pn_media_t *state,const char *dir,const pn
     s=pn_gesture_prefs_files(&files,state,&lease,dir,&io);if(s==PN_OK)s=pn_gesture_prefs_save(&io,prefs);
     (void)pn_media_release(state,&lease);
     return s;
+}
+pn_status_t pn_settings_toggle_shake(pn_media_t *state,const char *dir,pn_gesture_prefs_t *prefs){
+    if(!prefs)return PN_INVALID;
+    pn_gesture_prefs_t next=*prefs;
+    next.shake_turn=!next.shake_turn;
+    pn_status_t status=pn_settings_save_gestures(state,dir,&next);
+    if(status==PN_OK)*prefs=next;
+    return status;
 }
 static pn_status_t commit_status_bar(pn_settings_ui_t *ui,su_t *u,const pn_status_bar_prefs_t *next){
     pn_status_t s=PN_UNSUPPORTED;
@@ -2243,7 +2256,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             next.bg_margin_top=0;next.bg_margin_bottom=0;next.bg_margin_left=0;next.bg_margin_right=0;
         }else if(command>=PN_SETUI_GSTYLE_MADJ && command<PN_SETUI_GSTYLE_MADJ+16){
             unsigned item=(unsigned)(command-PN_SETUI_GSTYLE_MADJ)/2;bool up=((command-PN_SETUI_GSTYLE_MADJ)&1)!=0;
-            int step=4*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
+            int step=2*pn_margin_step_mult(u->margin_step_mult),delta=up?step:-step;
             int cur=0,hi=(item==0 || item==1 || item==4 || item==5)?PN_STYLE_VERTICAL_MARGIN_MAX:160;
             switch(item){
                 case 0:cur=pn_style_margin_top(&next);break;

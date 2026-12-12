@@ -134,10 +134,10 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     /* 跟随全局态底部为提示条（不触发恢复全局按钮），修改任意项后转为本书独立并显示「恢复全局状态栏 / 本书恢复默认」。
      * While following global, footer is informational; editing any field creates a per-book override and shows Restore Global / Reset Book Default buttons. */
     assert(pn_style_ui_hit(&ui,180,1050)==-1);
-    assert(pn_style_ui_hit(&ui,470,865)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1);
+    assert(pn_style_ui_hit(&ui,480,710)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_STEP_BASE+1,2,present,&screen)==PN_OK);
     assert(ui.sbar_step_mult==5 && !ui.status_bar_changed && pn_reader_app_status_bar_is_inherited(&app));
-    assert(pn_style_ui_hit(&ui,360,500)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_POS_TOP);
+    assert(pn_style_ui_hit(&ui,360,480)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_POS_TOP);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_POS_TOP,2,present,&screen)==PN_OK && ui.status_bar_changed && !ui.draft.hide_bars);
     assert(!pn_reader_app_status_bar_is_inherited(&app) && pn_status_bar_has_book_override());
     assert(pn_status_bar_active().enabled==1 && pn_status_bar_active().position==PN_SBAR_POS_TOP);
@@ -146,7 +146,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_PICK_BASE+PN_SBAR_SLOT_BOOK,2,present,&screen)==PN_OK && ui.sbar_pick_slot==-1 && pn_status_bar_active().slots[1]==PN_SBAR_SLOT_BOOK);
     /* 验证全局 status_bar.{a,b} 未被本书独立设置覆盖。/ Verify global status_bar.{a,b} was untouched by the per-book override. */
     {pn_media_t sm;pn_media_init(&sm);assert(pn_media_attach(&sm,1)==PN_OK);pn_status_bar_prefs_t loaded={0};assert(pn_settings_load_status_bar(&sm,state,&loaded)==PN_OK && loaded.enabled==1 && loaded.position==PN_SBAR_POS_BOTTOM);}
-    assert(pn_style_ui_hit(&ui,160,980)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_TOP_LEFT_DEC);
+    assert(pn_style_ui_hit(&ui,160,882)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_TOP_LEFT_DEC);
     assert(pn_style_ui_event(&ui,PN_SUI_SBAR_ACTION+PN_SBAR_UI_TOP_LEFT_DEC,2,present,&screen)==PN_OK);
     assert(pn_status_bar_active().top_left_px==-10 && pn_status_bar_global().top_left_px==0);
     assert(pn_style_ui_hit(&ui,180,1050)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_USE_GLOBAL && pn_style_ui_hit(&ui,520,1050)==PN_SUI_SBAR_ACTION+PN_SBAR_UI_RESET);
@@ -209,14 +209,14 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_MARGINS_BACK && pn_style_ui_hit(&ui,600,90)==PN_SUI_MARGINS_RESET && pn_style_ui_hit(&ui,300,440)==PN_SUI_TOGGLE_BARS);
     /* 放大后的 108x108 边距详调命中区覆盖卡片全高，便于手指点击。/ Enlarged 108x108 margin stepper hit targets cover the full stepper row height. */
     assert(pn_style_ui_hit(&ui,130,500)==PN_SUI_MARGIN_ADJ && pn_style_ui_hit(&ui,230,590)==PN_SUI_MARGIN_ADJ+1 && pn_style_ui_hit(&ui,450,890)==PN_SUI_MARGIN_ADJ+14 && pn_style_ui_hit(&ui,550,980)==PN_SUI_MARGIN_ADJ+15);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+1,2,present,&screen)==PN_OK && ui.draft.margin_top==4);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+3,2,present,&screen)==PN_OK && ui.draft.margin_bottom==4);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+5,2,present,&screen)==PN_OK && pn_style_margin_left(&ui.draft)==36 && pn_style_margin_right(&ui.draft)==32);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+7,2,present,&screen)==PN_OK && pn_style_margin_right(&ui.draft)==36);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+9,2,present,&screen)==PN_OK && ui.draft.bg_margin_top==4);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+11,2,present,&screen)==PN_OK && ui.draft.bg_margin_bottom==4);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+13,2,present,&screen)==PN_OK && ui.draft.bg_margin_left==4);
-    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+15,2,present,&screen)==PN_OK && ui.draft.bg_margin_right==4);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+1,2,present,&screen)==PN_OK && ui.draft.margin_top==2);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+3,2,present,&screen)==PN_OK && ui.draft.margin_bottom==2);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+5,2,present,&screen)==PN_OK && pn_style_margin_left(&ui.draft)==34 && pn_style_margin_right(&ui.draft)==32);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+7,2,present,&screen)==PN_OK && pn_style_margin_right(&ui.draft)==34);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+9,2,present,&screen)==PN_OK && ui.draft.bg_margin_top==2);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+11,2,present,&screen)==PN_OK && ui.draft.bg_margin_bottom==2);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+13,2,present,&screen)==PN_OK && ui.draft.bg_margin_left==2);
+    assert(pn_style_ui_event(&ui,PN_SUI_MARGIN_ADJ+15,2,present,&screen)==PN_OK && ui.draft.bg_margin_right==2);
     assert(pn_style_ui_event(&ui,PN_SUI_MARGINS_RESET,2,present,&screen)==PN_OK && !ui.draft.hide_bars && !ui.draft.margin_top && !ui.draft.bg_margin_left && pn_style_margin_left(&ui.draft)==32 && pn_style_margin_right(&ui.draft)==32);
     assert(pn_style_ui_event(&ui,PN_SUI_MARGINS_BACK,2,present,&screen)==PN_OK && !ui.margins && !ui.backgrounds);
     assert(pn_style_ui_event(&ui,PN_SUI_BACKGROUND,2,present,&screen)==PN_OK && ui.backgrounds && pn_style_ui_hit(&ui,340,1140)==PN_SUI_MARGINS);

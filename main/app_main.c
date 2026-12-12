@@ -2918,12 +2918,15 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
     status_page=true;shelf_mode=false;index_mode=false;search_mode=false;hub_mode=false;actions_mode=false;stats_mode=false;pn_excerpts_ui_close(&excerpts_ui);
 }
 static void begin_settings(void){begin_settings_at(0,0);}
+static void sync_gesture_prefs(const pn_gesture_prefs_t *prefs){
+    gesture_prefs=*prefs;gesture_prefs_loaded=true;pn_device_async_gestures(&async_port,&gesture_prefs);
+}
 static void sync_settings_prefs(void){
     input_flags=settings_ui.flags;input_flags_loaded=true;sync_mgmt_refresh_limit(input_flags);
     vertical_turn=settings_ui.vertical_turn;vertical_turn_loaded=true;
     auto_lock_minutes=settings_ui.auto_lock_minutes;auto_lock_loaded=true;
     status_bar_prefs=settings_ui.status_bar;status_bar_loaded=true;pn_status_bar_set_active(&status_bar_prefs);
-    gesture_prefs=settings_ui.gestures;gesture_prefs_loaded=true;pn_device_async_gestures(&async_port,&gesture_prefs);
+    sync_gesture_prefs(&settings_ui.gestures);
     index_wait=settings_ui.index_wait;index_wait_loaded=true;
     shelf_prefs=settings_ui.shelf;shelf_prefs_loaded=true;
     home_prefs=settings_ui.home;home_prefs_loaded=true;pn_w_set_brand(home_prefs.header);pn_w_set_system_size(home_prefs.ui_size);pn_w_set_system_depth(home_prefs.ui_depth);
@@ -4006,6 +4009,7 @@ static void toolbar_show_notice(const char *override_notice){
         pn_toolbar_top_t top;char title_buf[128];toolbar_top_info(&top,title_buf);
         const char *bt_msg=pn_device_ble_toolbar_status();
         top.ble_status=pn_device_ble_is_compiled()?bt_msg:NULL;
+        top.shake_status=pn_reader_toolbar_shake_status(&gesture_prefs);
         const char *msg=override_notice?override_notice:progress_save_failed?"保存失败，当前页保留，稍后重试":reader_notice;
         toolbar_open=true;
         status=pn_reader_toolbar_present_ex(&pool,&font,&frame,tool_unavailable(),msg,&top,present,NULL);
@@ -4515,7 +4519,7 @@ static int active_hit(int x,int y){
     else if(lp_menu.active)hit=pn_lp_menu_hit(&lp_menu,x,y);
     else if(actions_mode)hit=pn_book_actions_hit(&actions,x,y);
     else if(shelf_mode && shelf_page){pn_shelf_options_t options=shelf_options();hit=pn_shelf_hit_ex(shelf_page,x,y,&options);}
-    else if(toolbar_open)hit=pn_reader_toolbar_hit_ex(x,y,tool_unavailable(),pn_device_ble_is_compiled());
+    else if(toolbar_open)hit=pn_reader_toolbar_hit_ex(x,y,tool_unavailable(),pn_device_ble_is_compiled(),true);
     else if(reader_active() && !status_page){
         bool can_ret=epub.impl?pn_epub_app_bookmark_can_return(&epub):pn_reader_app_bookmark_can_return(&reader);
         pn_style_t st={0};
@@ -4750,6 +4754,12 @@ static void apply_selection_inner(int selection){
             bool handled=pn_device_ble_handle_settings_req(data_ready?&data_media:NULL,data_ready?"/data/progress":NULL,
                                                           NULL,PN_SETUI_BLE_TOGGLE,now_ms());
             toolbar_show_notice(handled?NULL:"蓝牙暂不可用，请重试");
+        }
+        else if(selection==PN_TOOL_SHAKE_TOGGLE){
+            pn_gesture_prefs_t next=gesture_prefs;
+            pn_status_t saved=data_ready && gesture_prefs_loaded?pn_settings_toggle_shake(&data_media,"/data/progress",&next):PN_UNSUPPORTED;
+            if(saved==PN_OK)sync_gesture_prefs(&next);
+            toolbar_show_notice(saved==PN_OK?NULL:"晃动翻页保存失败，请重试");
         }
         else if(selection==PN_TOOL_SHELF){toolbar_open=false;if(leave_reader()){selected_path[0]=0;show_shelf_profile("",false,PN_REFRESH_EXIT_GC16);}}
     }

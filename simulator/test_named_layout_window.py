@@ -56,12 +56,13 @@ with TemporaryDirectory() as temp:
     for empty_slot in range(3, 16):
         assert not list(state.glob(f"layout-{empty_slot}.*")), empty_slot
     # 改一个底栏槽，再保存当前书的实际正文和备用字体。/ Capture a custom bottom slot and the two effective font files.
-    run(f"settings,tap:100:406,tap:337:380,tap:320:902,back,back,enter,styles,tap:420:350,tap:250:540,{picker},{save}",
+    run(f"settings,tap:100:406,tap:337:353,tap:320:902,tap:610:810,back,back,enter,styles,tap:420:350,tap:250:540,{picker},{save}",
         "--font", str(primary), "--fallback-font", str(fallback))
     record = latest("layout-1.0.fonts", b"PNFP")
     assert str(primary).encode() in record and str(fallback).encode() in record, record
     slot_bar = latest("layout-1.0.sbar", b"PNSB")
     assert slot_bar != latest("layout-2.0.sbar", b"PNSB")
+    assert slot_bar[0] == 7 and slot_bar[6] == 4 and slot_bar[21] == 5, slot_bar
     # 键盘改名仅改名称，不覆盖正文参数。/ Rename via keyboard without recapturing the layout.
     run(f"{settings},{picker},tap:120:1110,tap:100:620,tap:155:1140,tap:82:950,tap:510:620")
     assert latest("layout-1", b"PNLP")[2:] == b"a\0"
