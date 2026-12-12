@@ -30,6 +30,7 @@
 #define PN_SETUI_CHAPTER_PERCENT 906 ///< 本章百分比 / Chapter percentage
 #define PN_SETUI_CHAPTER_PAGES 907 ///< 本章页码 / Chapter pages
 #define PN_SETUI_BANNER_DEPTH 908 ///< 908..911 首页横幅颜色深浅（浅/标准/深/原图）/ 908..911 Home banner shade (light/standard/dark/raw)
+#define PN_SETUI_BANNER_HIDE_TEXT 912 ///< 切换隐藏首页横幅文字 / Toggle Home banner text visibility
 #define PN_SETUI_SYSTEM_SIZE 900 ///< 900..902 系统字号 / System text size presets
 #define PN_SETUI_APPEARANCE 18 ///< 打开书架外观 / Open shelf appearance
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
@@ -89,7 +90,7 @@
 #define PN_SETUI_BANNER_DEFAULT 89 ///< 恢复默认山水背景 / Restore default Home mountain banner
 #define PN_SETUI_BANNER_PREV 90 ///< 背景图列表上一页 / Previous banner image page
 #define PN_SETUI_BANNER_NEXT 91 ///< 背景图列表下一页 / Next banner image page
-#define PN_SETUI_BANNER_ITEM 92 ///< 92..97对应本页6张可选背景图 / 92..97 for 6 banner image choices on current page
+#define PN_SETUI_BANNER_ITEM 92 ///< 92..96对应本页5张可选背景图 / 92..96 for 5 banner image choices on current page
 #define PN_SETUI_GSTYLE_IMAGES 98 ///< 全局书内图片开关 / Toggle global hide book images
 #define PN_SETUI_GSTYLE_MARGINS 99 ///< 打开全局边距详调子页 / Open global 4-side margins sub-page
 #define PN_SETUI_GSTYLE_MARGINS_RESET 100 ///< 重置全局四周边距 / Reset global 4-side margins

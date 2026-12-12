@@ -405,6 +405,46 @@ int main(int argc,char **argv){
      pn_free(bpx);pn_free(bout);}
     /* 首页横幅深浅档位（0标准/1浅/2深/3原图）与界面字号/深浅独立持久化并验证非法值拒绝。
      * Home banner shade presets (0 standard/1 light/2 dark/3 raw) persist alongside ui_size/ui_depth and reject invalid values. */
+    {
+        pn_media_lease_t lease;
+        pn_journal_files_t files;
+        pn_journal_io_t io;
+        assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&lease)==PN_OK);
+        assert(pn_home_prefs_files(&files,&media,&lease,root,&io)==PN_OK);
+        enum { legacy_size=8+PN_HOME_HEADER_MAX+PN_HOME_BANNER_MAX };
+        static const uint8_t legacy_flags[]={0,2,0x12,0x1e,0x1e};
+        for(unsigned version=1;version<=5;version++){
+            // 直接构造旧版负载，验证升级读取及关闭时写回原字节。/ Seed old payloads and verify migration and byte-for-byte writes with the switch off.
+            uint8_t payload[legacy_size+1]={'P','N','H','M',(uint8_t)version,1,5,legacy_flags[version-1]};
+            payload[8]='A';
+            memcpy(payload+8+PN_HOME_HEADER_MAX,"a.png",5);
+            payload[legacy_size]=5;
+            size_t length=legacy_size+(version==5);
+            assert(pn_journal_save(&io,payload,length)==PN_OK);
+            pn_home_prefs_t old={.banner_hide_text=true};
+            assert(pn_home_prefs_load(&io,&old)==PN_OK && !old.banner_hide_text);
+            assert(!strcmp(old.header,"A") && !strcmp(old.banner,"a.png"));
+            assert(old.ui_size==(version>=2?2:0) && old.ui_depth==(version>=3?1:0));
+            assert(old.banner_depth==(version>=4?PN_HOME_BANNER_DEPTH_RAW:PN_HOME_BANNER_DEPTH_STANDARD));
+            assert(old.recent_style==(version==5?PN_HOME_RECENT_SPINES:PN_HOME_RECENT_LIST));
+            assert(old.rhythm==(version==5?PN_HOME_RHYTHM_MONTH:PN_HOME_RHYTHM_WEEK));
+            pn_record_t record;
+            assert(pn_home_prefs_save(&io,&old)==PN_OK && pn_journal_load(&io,&record)==PN_OK);
+            assert(record.size==length && !memcmp(record.payload,payload,length));
+            old.banner_hide_text=true;
+            assert(pn_home_prefs_save(&io,&old)==PN_OK && pn_journal_load(&io,&record)==PN_OK);
+            assert(record.size==legacy_size+1 && record.payload[4]==6 && (record.payload[7]&0x40u));
+            pn_home_prefs_t current={0};
+            assert(pn_home_prefs_load(&io,&current)==PN_OK && current.banner_hide_text);
+            assert(!strcmp(current.header,old.header) && !strcmp(current.banner,old.banner));
+            assert(current.ui_size==old.ui_size && current.ui_depth==old.ui_depth && current.banner_depth==old.banner_depth);
+            assert(current.recent_style==old.recent_style && current.rhythm==old.rhythm);
+            current.banner_hide_text=false;
+            assert(pn_home_prefs_save(&io,&current)==PN_OK && pn_journal_load(&io,&record)==PN_OK);
+            assert(record.size==length && !memcmp(record.payload,payload,length));
+        }
+        assert(pn_media_release(&media,&lease)==PN_OK);
+    }
     {pn_home_prefs_t hp=pn_home_prefs_default(),reread={0};
      hp.ui_size=2;hp.ui_depth=1;hp.banner_depth=PN_HOME_BANNER_DEPTH_RAW;strcpy(hp.header,"测试横幅");
      assert(pn_home_prefs_save_dir(&media,root,&hp)==PN_OK && pn_home_prefs_load_dir(&media,root,&reread)==PN_OK);
@@ -432,7 +472,7 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_HOME_BANNER,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEFAULT,present,NULL)==PN_OK);
     {
         static const int hb_cmds[]={
-            PN_SETUI_BACK,PN_SETUI_BANNER_DEFAULT,
+            PN_SETUI_BACK,PN_SETUI_BANNER_DEFAULT,PN_SETUI_BANNER_HIDE_TEXT,
             PN_SETUI_BANNER_DEPTH,PN_SETUI_BANNER_DEPTH+1,PN_SETUI_BANNER_DEPTH+2,PN_SETUI_BANNER_DEPTH+3
         };
         scan_settings_hitboxes(&ui,hb_cmds,sizeof hb_cmds/sizeof hb_cmds[0]);
@@ -440,16 +480,23 @@ int main(int argc,char **argv){
         assert(pn_settings_ui_hit(&ui,372,390)==PN_SETUI_BANNER_DEPTH+1);
         assert(pn_settings_ui_hit(&ui,484,390)==PN_SETUI_BANNER_DEPTH+2);
         assert(pn_settings_ui_hit(&ui,596,390)==PN_SETUI_BANNER_DEPTH+3);
+        int hide=pn_settings_ui_hit(&ui,602,482);
+        assert(hide==PN_SETUI_BANNER_HIDE_TEXT && !ui.home.banner_hide_text);
+        assert(pn_settings_ui_event(&ui,hide,present,NULL)==PN_OK && ui.home.banner_hide_text);
+        pn_home_prefs_t saved=pn_home_prefs_default();
+        assert(pn_home_prefs_load_dir(&media,root,&saved)==PN_OK && saved.banner_hide_text);
         static const uint8_t want_depth[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
         uint8_t mountain_px[4]={0};
         for(int i=0;i<4;i++){
             assert(pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEPTH+i,present,NULL)==PN_OK && ui.home.banner_depth==want_depth[i]);
-            pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.banner_depth==want_depth[i]);
+            pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.banner_depth==want_depth[i] && hp.banner_hide_text);
             /* 预览卡近山区域 (px+516=548, py+120=260) 应随四档逐级加深。/ Preview card near-mountain pixel deepens across all four presets. */
             mountain_px[i]=last_banner_px;
         }
         assert(mountain_px[0]>mountain_px[1] && mountain_px[1]>mountain_px[2] && mountain_px[2]>mountain_px[3]);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BANNER_DEPTH+1,present,NULL)==PN_OK && ui.home.banner_depth==PN_HOME_BANNER_DEPTH_STANDARD);
+        assert(pn_settings_ui_event(&ui,hide,present,NULL)==PN_OK && !ui.home.banner_hide_text);
+        assert(pn_home_prefs_load_dir(&media,root,&saved)==PN_OK && !saved.banner_hide_text);
     }
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
     assert(pn_settings_ui_hit(&ui,100,1150)==PN_SETUI_HOME && pn_settings_ui_hit(&ui,260,1150)==PN_SETUI_SHELF && pn_settings_ui_hit(&ui,430,1150)==PN_SETUI_TRANSFER && pn_settings_ui_hit(&ui,600,1150)==-1);

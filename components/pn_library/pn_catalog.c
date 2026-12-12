@@ -256,6 +256,10 @@ pn_status_t pn_catalog_font_page(pn_media_t *m,const pn_media_lease_t *l,const c
 pn_status_t pn_catalog_font_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,1,0,NULL,0);}
 pn_status_t pn_catalog_image_page(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,false,2,0,NULL,0);}
 pn_status_t pn_catalog_image_page_before(pn_media_t *m,const pn_media_lease_t *l,const char *d,const char *a,pn_catalog_page_t *p){return scan(m,l,d,a,p,true,2,0,NULL,0);}
+pn_status_t pn_catalog_image_page_n(pn_media_t *m,const pn_media_lease_t *l,const char *d,
+    const char *cursor,bool previous,size_t limit,pn_catalog_page_t *p){
+    return scan(m,l,d,cursor,p,previous,2,0,NULL,limit);
+}
 pn_status_t pn_catalog_image_page_from_item(pn_media_t *m,const pn_media_lease_t *l,const char *d,
     const pn_catalog_item_t *cursor,bool previous,pn_catalog_page_t *p){
     return scan_cursor(m,l,d,cursor?cursor->name:"",p,previous,2,0,NULL,0,cursor?cursor->path:"");

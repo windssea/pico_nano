@@ -29,9 +29,10 @@ typedef struct {
     uint8_t ui_depth; ///< 0 标准、1 淡、2 深 / Standard, light or dark UI ink
     uint8_t ui_size; ///< 0 标准、1 小、2 大 / Standard, small, or large interface text
     uint8_t banner_depth; ///< 首页横幅颜色深浅：0标准、1浅、2深、3原图 / Home banner shade: 0 standard, 1 light, 2 dark, 3 raw
+    bool banner_hide_text; ///< 隐藏首页横幅全部叠加文字，默认关闭 / Hide all Home banner text overlays, off by default
     uint8_t recent_style; ///< 最近阅读样式，默认列表 / Recent reading style, defaults to list
     uint8_t rhythm; ///< 阅读节奏样式，默认周统计 / Reading rhythm style, defaults to weekly
-    char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于wallpapers目录），空串使用默认山水 / Custom Home top banner filename in wallpapers dir; empty uses default mountains
+    char banner[PN_HOME_BANNER_MAX]; ///< 正在阅读上方自定义背景图文件名（位于banners目录），空串使用默认山水 / Custom Home top banner filename in banners dir; empty uses default mountains
 } pn_home_prefs_t;
 /// 按首页横幅深浅档位对单个 4bpp 灰阶像素实时混白（整条横幅统一处理）。
 /// Wash one 4bpp Home banner pixel toward white according to the shade preset (uniform across the banner).

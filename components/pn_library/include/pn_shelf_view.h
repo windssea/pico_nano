@@ -80,6 +80,7 @@ typedef struct {
     char home_date[40]; ///< owner准备的当地日期，空串表示未校时 / Owner-prepared local date; empty when unsynchronized
     const char *home_header; ///< 主页左上角自定义文案，NULL或空串显示PicoNano / Custom Home top-left text; NULL/empty shows PicoNano
     const pn_frame_t *home_banner; ///< 正在阅读上方自定义背景帧（684×146原始灰阶），NULL使用默认山水 / Custom Home top banner frame (684x146 raw grayscale); NULL uses default mountains
+    bool home_banner_hide_text; ///< 隐藏首页横幅标题、副标题和日期 / Hide the Home banner title, subtitle and date
     uint8_t home_banner_depth; ///< 首页横幅颜色深浅（PN_HOME_BANNER_DEPTH_*，0为标准）/ Home banner shade (PN_HOME_BANNER_DEPTH_*, 0 standard)
     uint8_t home_recent_style,home_rhythm; ///< 首页最近阅读与节奏样式 / Home recent and rhythm styles
     pn_reading_summary_t reading; ///< 已加载的统计快照；known只对应继续卡同一本书 / Loaded statistics; known applies only to the Continue book

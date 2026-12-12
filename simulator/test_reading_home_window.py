@@ -69,6 +69,8 @@ with tempfile.TemporaryDirectory() as directory:
         def chunk(tag,data):return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
         return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',684,146,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
     (banners/'dark-strip.png').write_bytes(solid_banner_png(68))
+    for i in range(1,6):
+        (banners/f'part-{i}.png').write_bytes(solid_banner_png(170))
     def run_banner(script,frame_name):
         capture=root/frame_name;capture.mkdir()
         result=subprocess.run([sys.argv[1],'--library',str(books),'--state-dir',str(state),'--cover-cache',str(cache),'--wallpaper-dir',str(wallpapers)],env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT=script,PN_SIM_FRAME_DIR=str(capture)),capture_output=True,text=True,timeout=120)
@@ -76,7 +78,7 @@ with tempfile.TemporaryDirectory() as directory:
         return result.stdout,[p.read_bytes().split(b'\n',3)[3] for p in sorted(capture.glob('*.pgm'))]
 
     # 选中横幅并切到「浅」返回首页，验证整条浅化且左右一致。/ Pick banner and choose Light; Home renders uniformly washed.
-    out,light_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:200:520,tap:260:390,back,back,back,window-close','banner-light')
+    out,light_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:200:630,tap:260:390,back,back,back,window-close','banner-light')
     assert 'settings command=908 status=0' in out,out
     home_light=light_frames[-1]
     assert home_light[60*684+20]==home_light[60*684+342]==home_light[60*684+660]
@@ -89,6 +91,33 @@ with tempfile.TemporaryDirectory() as directory:
     assert home_raw[60*684+342]<home_light[60*684+342]-80,(home_raw[60*684+342],home_light[60*684+342])
     out,persist_frames=run_banner('window-close','banner-persist')
     assert persist_frames[0][60*684+342]==home_raw[60*684+342]
+    banner_settings='tap:598:1150,tap:100:550,tap:200:1000'
+    out,hidden=run_banner(f'{banner_settings},tap:602:482,back,back,back,window-close','banner-hide')
+    assert 'settings command=912 status=0' in out,out
+    shown_preview,hidden_preview=hidden[3:5]
+    # 自定义图预览与首页隐藏全部叠字，列表和横幅外页面保持原样。
+    # The custom preview and Home hide all overlays and retain the list and the page outside the banner.
+    gray=home_raw[60*684+342]
+    assert shown_preview[154*684:260*684]!=hidden_preview[154*684:260*684]
+    assert all(hidden_preview[y*684+56:y*684+628]==bytes([gray])*572 for y in range(154,260))
+    assert shown_preview[550*684:]==hidden_preview[550*684:]
+    home_hidden=hidden[-1]
+    assert home_hidden[50*684:190*684]==bytes([gray])*(684*140)
+    assert home_hidden[:50*684]==home_raw[:50*684] and home_hidden[190*684:]==home_raw[190*684:]
+    out,hidden_restart=run_banner('window-close','banner-hide-restart')
+    assert hidden_restart[0][50*684:196*684]==home_hidden[50*684:196*684]
+
+    # 112% 下点击第五行之后仍能进入第六张所在的末页，并可返回第一页。
+    # At 112%, the sixth image has a reachable final page after the fifth row, with working reverse paging.
+    out,large=run_banner(f'{banner_settings},back,tap:550:285,tap:200:1000,tap:200:1030,tap:500:1130,tap:200:630,tap:150:1130,tap:602:482,back,back,back,window-close','banner-large-pages')
+    actions=re.findall(r'settings command=(\d+) status=0',out)
+    assert actions[-7:]==['91','92','90','912','1','1','1'],out
+    assert '902' in actions and '96' in actions,out
+    assert large[-1][60*684+342]>gray and large[-1][50*684:196*684]!=bytes([large[-1][60*684+342]])*(684*146)
+    out,shown_restart=run_banner('window-close','banner-show-restart')
+    assert shown_restart[0][50*684:196*684]==large[-1][50*684:196*684]
+    out,_=run_banner(f'{banner_settings},back,tap:260:285,back,back,window-close','banner-reset-size')
+    assert 'settings command=900 status=0' in out,out
     # 最近记录随开书换位，点击须对应当前可见的前一册。/ Opening reorders recents; each tap must open the currently displayed book.
     out,_=run('library,tap:345:350,back,home,window-close','second-book')
     assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out

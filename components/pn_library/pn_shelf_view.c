@@ -443,10 +443,12 @@ static pn_status_t home_recent(const pn_catalog_page_t *,pn_font_t *,pn_frame_t 
 static pn_status_t home_spine_row(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,const pn_shelf_covers_t *,const pn_shelf_options_t *,int);
 static pn_status_t home_render(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options,int selected){
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);if(options->home_banner && options->home_banner->pixels && options->home_banner->width==684 && options->home_banner->height==146)blit_banner(frame,options->home_banner,0,50,options->home_banner_depth);else home_ornament(frame,options->home_banner_depth);pn_status_t s=pn_w_status_named(font,frame,options->home_header);
-    if(s==PN_OK)s=pn_font_size(font,46);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"读书",32,122,300,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"拾起上次的阅读",32,162,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,*options->home_date?options->home_date:"日期待校时",370,130,282,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
+    if(s==PN_OK && !options->home_banner_hide_text){
+        s=pn_font_size(font,46);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"读书",32,122,300,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"拾起上次的阅读",32,162,300,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
+        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,*options->home_date?options->home_date:"日期待校时",370,130,282,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
+    }
     if(s==PN_OK)s=continue_card(covers,options,font,frame);
     if(s==PN_OK)s=options->home_rhythm==PN_HOME_RHYTHM_MONTH?
         home_reading_month(&options->reading_month,font,frame):home_reading_week(options,font,frame);

@@ -341,10 +341,20 @@ int main(void){
      uint8_t custom_px[4]={0},mtn_far[4]={0},mtn_near[4]={0};
      for(int d=0;d<4;d++){
          custom_home.home_banner=&bframe;custom_home.home_banner_depth=depths[d];
+         custom_home.home_banner_hide_text=false;
+         strcpy(custom_home.home_date,"12月12日 · 周六");
          assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
          uint8_t left=pn_frame_get(&frame,20,60),mid=pn_frame_get(&frame,342,60),right=pn_frame_get(&frame,660,60);
          assert(left==mid && mid==right && left==pn_home_banner_shade(4,depths[d]));
          custom_px[d]=left;
+         memcpy(before,bytes,684*1216/2);
+         custom_home.home_banner_hide_text=true;
+         assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+         // 自定义纯色图关闭叠字后逐像素一致，横幅外画面完全相同。/ With overlays hidden, every custom banner pixel matches the shaded source and the rest of the page is identical.
+         for(int y=50;y<190;y++)for(int x=0;x<684;x++)assert(pn_frame_get(&frame,x,y)==left);
+         assert(!memcmp(before,bytes,50*684/2));
+         assert(memcmp(before+50*684/2,bytes+50*684/2,140*684/2));
+         assert(!memcmp(before+190*684/2,bytes+190*684/2,(1216-190)*684/2));
          /* 默认山水同样响应四档深浅。/ Default mountains follow the same four shade presets. */
          custom_home.home_banner=NULL;
          assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);

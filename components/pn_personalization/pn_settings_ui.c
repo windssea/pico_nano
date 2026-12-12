@@ -74,7 +74,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     pn_media_t *wallpaper_media; ///< 可选壁纸介质，不持长期租约 / Optional wallpaper media without long-lived leases
     char wallpaper_dir[PN_JOURNAL_PATH_MAX]; ///< 壁纸目录路径 / Wallpaper directory path
     char banner_dir[PN_JOURNAL_PATH_MAX]; ///< 独立首页横幅目录路径 / Dedicated Home banner directory path
-    char banner_names[6][PN_HOME_BANNER_MAX]; ///< 当前页最多6张可选背景文件名 / Up to 6 banner image basenames on current page
+    char banner_names[5][PN_HOME_BANNER_MAX]; ///< 当前页最多5张可选背景文件名 / Up to 5 banner image basenames on current page
     size_t banner_count; ///< 当前页图片数 / Banner image count on current page
     bool banner_more,banner_has_prev; ///< 是否有下一页/上一页 / Whether next/previous banner pages exist
     uint8_t *banner_preview_px; ///< 正在阅读上方背景页的实时预览缓冲（684×146）/ Live banner preview buffer for Home banner picker
@@ -647,8 +647,9 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=pn_w_group(font,f,"主页个性设置",AP_HOME_Y-14);
     pn_w_card(f,AP_HOME_Y,2);
     if(s==PN_OK)s=pn_w_card_row(font,f,"左上角文案",*ui->home.header?ui->home.header:"默认：PicoNano",NULL,PN_ICON_FONT,PN_ROW_CHEVRON,AP_HOME_Y,false);
-    char banner_sub[PN_HOME_BANNER_MAX+24];
-    snprintf(banner_sub,sizeof banner_sub,"%s · %s",*ui->home.banner?ui->home.banner:"默认山水",pn_home_banner_depth_label(ui->home.banner_depth));
+    char banner_sub[PN_HOME_BANNER_MAX+32];
+    snprintf(banner_sub,sizeof banner_sub,"%s · %s · %s",ui->home.banner_hide_text?"隐藏文字":"显示文字",
+        pn_home_banner_depth_label(ui->home.banner_depth),*ui->home.banner?ui->home.banner:"默认山水");
     if(s==PN_OK)s=pn_w_card_row(font,f,"首页横幅",banner_sub,NULL,PN_ICON_IMAGE,PN_ROW_CHEVRON,AP_HOME_Y+ROW_H,true);
     if(s==PN_OK)s=draw_home_choices(ui,u);
     if(s==PN_OK && *u->message)s=note(u,u->message,1204);
@@ -1243,8 +1244,9 @@ enum {
     HB_PREVIEW_Y=140, HB_PREVIEW_H=132,
     HB_DEFAULT_Y=286, HB_DEFAULT_H=62,
     HB_DEPTH_Y=364,   HB_DEPTH_H=52,
-    HB_GROUP_Y=454,   HB_LIST_Y=470,
-    HB_PAGER_Y=990,   HB_PAGER_H=78
+    HB_HIDE_Y=432,
+    HB_GROUP_Y=570,   HB_LIST_Y=584,
+    HB_PAGER_Y=1098,  HB_PAGER_H=64
 };
 static int banner_depth_slot(uint8_t depth){
     if(depth==PN_HOME_BANNER_DEPTH_LIGHT)return 0;
@@ -1285,11 +1287,15 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
         pn_w_mask_corners(f,px,py,pw,ph,16,PN_UI_PAPER);
     }
     pn_w_round_stroke(f,px,py,pw,ph,16,1.5f,9);
-    if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,f,"读书",px+24,py+74,260,PN_ALIGN_LEFT,PN_UI_INK,true);}
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,"拾起上次的阅读",px+24,py+108,260,PN_ALIGN_LEFT,5,false);}
-    char badge[PN_HOME_BANNER_MAX+24];
-    snprintf(badge,sizeof badge,"%s · %s",*ui->home.banner?ui->home.banner:"默认山水",pn_home_banner_depth_label(depth));
-    if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,f,badge,px+280,py+34,316,PN_ALIGN_RIGHT,4,true);}
+    if(s==PN_OK && !ui->home.banner_hide_text){
+        s=pn_font_size(font,34);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"读书",px+24,py+74,260,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"拾起上次的阅读",px+24,py+108,260,PN_ALIGN_LEFT,5,false);
+        char badge[PN_HOME_BANNER_MAX+24];
+        snprintf(badge,sizeof badge,"%s · %s",*ui->home.banner?ui->home.banner:"默认山水",pn_home_banner_depth_label(depth));
+        if(s==PN_OK)s=pn_w_text_ex(font,f,badge,px+280,py+34,316,PN_ALIGN_RIGHT,4,true);
+    }
     if(s==PN_OK)s=pn_font_size(font,26);
     if(s==PN_OK)s=pn_w_button(font,f,*ui->home.banner?"恢复默认山水背景":"当前已使用默认山水背景",PN_UI_MARGIN,HB_DEFAULT_Y,620,HB_DEFAULT_H,*ui->home.banner?0u:PN_W_SELECTED);
     if(s==PN_OK){
@@ -1298,15 +1304,18 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=pn_w_text_ex(font,f,"横幅深浅",32,HB_DEPTH_Y+35,164,PN_ALIGN_LEFT,PN_UI_INK,true);
         if(s==PN_OK)s=draw_inline_seg(font,f,depth_labels,4u,banner_depth_slot(depth),206,HB_DEPTH_Y,446,HB_DEPTH_H);
     }
+    if(s==PN_OK){
+        pn_w_card(f,HB_HIDE_Y,1);
+        s=pn_w_card_row(font,f,"隐藏横幅文字",NULL,NULL,-1,ui->home.banner_hide_text?PN_ROW_ON:PN_ROW_OFF,HB_HIDE_Y,true);
+    }
     if(s==PN_OK)s=pn_w_group(font,f,"从横幅目录选择图片（点击即预览并应用）",HB_GROUP_Y);
     if(!u->banner_count){
         if(s==PN_OK)s=note(u,"横幅目录（piconano/banners）暂无可用图片（支持 PNG/JPG）。通过传书选择「首页横幅」上传即可在此选用。",HB_LIST_Y+34);
     }else{
-        size_t visible=u->banner_count>5?5:u->banner_count;
-        pn_w_card(f,HB_LIST_Y,(int)visible);
-        for(size_t i=0;i<visible && s==PN_OK;i++){
+        pn_w_card(f,HB_LIST_Y,(int)u->banner_count);
+        for(size_t i=0;i<u->banner_count && s==PN_OK;i++){
             bool active=!strcmp(ui->home.banner,u->banner_names[i]);
-            s=pn_w_card_row(font,f,u->banner_names[i],active?"当前已选用 · 顶部已预览":"轻点预览并设为主页顶部背景",NULL,PN_ICON_IMAGE,active?PN_ROW_ON:0u,HB_LIST_Y+(int)i*ROW_H,i+1==visible);
+            s=pn_w_card_row(font,f,u->banner_names[i],active?"当前已选用 · 顶部已预览":"轻点预览并设为主页顶部背景",NULL,PN_ICON_IMAGE,active?PN_ROW_ON:0u,HB_LIST_Y+(int)i*ROW_H,i+1==u->banner_count);
         }
     }
     if(s==PN_OK && (u->banner_has_prev || u->banner_more)){
@@ -1314,7 +1323,7 @@ static pn_status_t draw_home_banner(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=pn_w_button(font,f,"上一页",32,HB_PAGER_Y,296,HB_PAGER_H,u->banner_has_prev?0u:PN_W_DISABLED);
         if(s==PN_OK)s=pn_w_button(font,f,"下一页",356,HB_PAGER_Y,296,HB_PAGER_H,u->banner_more?0u:PN_W_DISABLED);
     }
-    if(s==PN_OK && *u->message)s=note(u,u->message,1110);
+    if(s==PN_OK && *u->message)s=note(u,u->message,1198);
     return s;
 }
 // 将全局设置的命令映射到共用状态栏控件。/ Map global settings commands to the shared status bar controls.
@@ -1869,10 +1878,11 @@ static void banner_load_page(su_t *u,const char *cursor,bool previous){
     pn_catalog_page_t *page=pn_alloc_tagged(u->pool,PN_MEM_UI,sizeof *page);if(!page)return;
     pn_media_lease_t lease={0};
     if(pn_media_acquire(u->wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
-        pn_status_t s=previous?pn_catalog_image_page_before(u->wallpaper_media,&lease,bdir,cursor,page):pn_catalog_image_page(u->wallpaper_media,&lease,bdir,cursor,page);
+        size_t limit=sizeof u->banner_names/sizeof u->banner_names[0];
+        pn_status_t s=pn_catalog_image_page_n(u->wallpaper_media,&lease,bdir,cursor,previous,limit,page);
         (void)pn_media_release(u->wallpaper_media,&lease);
         if(s==PN_OK){
-            for(size_t i=0;i<page->count && u->banner_count<6;i++){
+            for(size_t i=0;i<page->count;i++){
                 if(strlen(page->items[i].name)<PN_HOME_BANNER_MAX){strcpy(u->banner_names[u->banner_count++],page->items[i].name);}
             }
             u->banner_more=page->more;u->banner_has_prev=page->index>0;
@@ -2349,14 +2359,16 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_HOME_BANNER){banner_load_page(u,"",false);banner_preview_load(u,ui->home.banner);u->screen=SCREEN_HOME_BANNER;return show(ui,present,ctx);}
     if(u->screen==SCREEN_HOME_BANNER){
         if(command==PN_SETUI_BANNER_DEFAULT){pn_home_prefs_t next=ui->home;next.banner[0]=0;status=commit_home(ui,u,&next);if(status==PN_OK){banner_preview_release(u);if(u->state)pn_home_banner_cache_clear(u->state,u->dir);}pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
-        if(command>=PN_SETUI_BANNER_DEPTH && command<PN_SETUI_BANNER_DEPTH+4){
+        if(command>=PN_SETUI_BANNER_DEPTH && command<=PN_SETUI_BANNER_HIDE_TEXT){
             static const uint8_t presets[4]={PN_HOME_BANNER_DEPTH_LIGHT,PN_HOME_BANNER_DEPTH_STANDARD,PN_HOME_BANNER_DEPTH_DARK,PN_HOME_BANNER_DEPTH_RAW};
-            pn_home_prefs_t next=ui->home;next.banner_depth=presets[command-PN_SETUI_BANNER_DEPTH];
+            pn_home_prefs_t next=ui->home;
+            if(command==PN_SETUI_BANNER_HIDE_TEXT)next.banner_hide_text=!next.banner_hide_text;
+            else next.banner_depth=presets[command-PN_SETUI_BANNER_DEPTH];
             status=commit_home(ui,u,&next);
             pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
         if(command==PN_SETUI_BANNER_PREV && u->banner_has_prev && u->banner_count){char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[0]);banner_load_page(u,cur,true);return show(ui,present,ctx);}
-        if(command==PN_SETUI_BANNER_NEXT && u->banner_more && u->banner_count){size_t last_idx=u->banner_count>5?4:u->banner_count-1;char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[last_idx]);banner_load_page(u,cur,false);return show(ui,present,ctx);}
+        if(command==PN_SETUI_BANNER_NEXT && u->banner_more && u->banner_count){char cur[PN_HOME_BANNER_MAX];strcpy(cur,u->banner_names[u->banner_count-1]);banner_load_page(u,cur,false);return show(ui,present,ctx);}
         if(command>=PN_SETUI_BANNER_ITEM && command<PN_SETUI_BANNER_ITEM+(int)u->banner_count){pn_home_prefs_t next=ui->home;snprintf(next.banner,sizeof next.banner,"%s",u->banner_names[command-PN_SETUI_BANNER_ITEM]);status=commit_home(ui,u,&next);if(status==PN_OK)banner_preview_load(u,next.banner);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;}
     }
     if(command==PN_SETUI_WIFI){reload_lan(u);u->forget_armed=false;u->ble_forget_modal=false;u->net_tab=0u;u->screen=SCREEN_WIFI;return show(ui,present,ctx);}
@@ -2620,13 +2632,13 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
         return -1;
     }
     if(u->screen==SCREEN_HOME_BANNER){
-        size_t visible=u->banner_count>5?5:u->banner_count;
         if(x>=32 && x<652 && y>=HB_DEFAULT_Y && y<HB_DEFAULT_Y+HB_DEFAULT_H)return PN_SETUI_BANNER_DEFAULT;
         if(x>=206 && x<652 && y>=HB_DEPTH_Y && y<HB_DEPTH_Y+HB_DEPTH_H){
             int idx=(int)((unsigned)(x-206)*4u/446u);if(idx>3)idx=3;
             return PN_SETUI_BANNER_DEPTH+idx;
         }
-        if(visible && x>=32 && x<652 && y>=HB_LIST_Y && y<HB_LIST_Y+(int)visible*ROW_H)return PN_SETUI_BANNER_ITEM+(y-HB_LIST_Y)/ROW_H;
+        if(x>=32 && x<652 && y>=HB_HIDE_Y && y<HB_HIDE_Y+ROW_H)return PN_SETUI_BANNER_HIDE_TEXT;
+        if(x>=32 && x<652 && y>=HB_LIST_Y && y<HB_LIST_Y+(int)u->banner_count*ROW_H)return PN_SETUI_BANNER_ITEM+(y-HB_LIST_Y)/ROW_H;
         if(y>=HB_PAGER_Y && y<HB_PAGER_Y+HB_PAGER_H){if(x>=32 && x<328 && u->banner_has_prev)return PN_SETUI_BANNER_PREV;if(x>=356 && x<652 && u->banner_more)return PN_SETUI_BANNER_NEXT;}
         return -1;
     }
