@@ -321,7 +321,15 @@ pn_status_t pn_device_transfer_http_install(pn_device_transfer_http_t *http,cons
 static esp_err_t dispatch(httpd_req_t *r){
  http_t *s=r->user_ctx;
  if(xSemaphoreTake(s->serial,pdMS_TO_TICKS(3000))!=pdTRUE)return error(r,503,"正在接收其他传输，请稍后重试");
- esp_err_t result=dispatch_serial(r);xSemaphoreGive(s->serial);return result;
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ bool status_request=r->method==HTTP_GET && !strcmp(r->uri,"/api/v1/status");
+ if(status_request)pn_transfer_memory_stage("status-in");
+#endif
+ esp_err_t result=dispatch_serial(r);
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ if(status_request)pn_transfer_memory_stage("status-out");
+#endif
+ xSemaphoreGive(s->serial);return result;
 }
 pn_status_t pn_device_transfer_http_open(pn_device_transfer_http_t *out,pn_transfer_worker_t *worker,const char *authority,uint16_t port){
  if(!out || !worker || !authority || !*authority || strlen(authority)>=64 || !port)return PN_INVALID;

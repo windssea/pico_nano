@@ -5318,6 +5318,18 @@ static void device_task(void *arg){
          }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
+#ifdef PN_DIAG_VOLATILE
+            else if(mode==11){
+                unsigned reads=0;
+                uint64_t start=now_ms();
+                pn_status_t s=PN_BUSY;
+                if(home_mode && shelf_mode && reading_stats.loaded && !usb.open && !transfer.impl && !online_assets.impl && !ota_busy()){
+                    identity_job_stop();
+                    s=pn_journal_diag_check(&data_media,"/data/progress",reading_stats_admit,&reads);
+                }
+                ESP_LOGW(TAG,"Counter read-only status=%d reads=%u ms=%llu",(int)s,reads,(unsigned long long)(now_ms()-start));
+            }
+#endif
             else if(mode>=7){
                 // 只重走已有候选的完整预建，不移除任何证明。/ Exercise the full powered job without removing existing proofs.
                 unsigned slot=mode-7;

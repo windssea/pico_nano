@@ -34,6 +34,10 @@ typedef struct {
 } pn_journal_files_t;
 /// 每行检查前允许调度，发布前另查容量。/ Yield before each row check and gate capacity before publication.
 typedef pn_status_t (*pn_counter_admit_fn)(bool publishing);
+#ifdef PN_DIAG_VOLATILE
+/// 只读重复核对旧版统计槽，复用恢复调度点。/ Re-read legacy counters at recovery scheduling points without writes.
+pn_status_t pn_journal_diag_check(pn_media_t *media,const char *root,pn_counter_admit_fn admit,unsigned *reads);
+#endif
 /// 独占恢复历史统计桶，分歧原样保留。/ Recover old counter buckets exclusively, preserving divergent copies.
 pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_counter_admit_fn admit);
 /// 读取最新完整记录；错误不改输出；未知版本和I/O错误阻止猜测。

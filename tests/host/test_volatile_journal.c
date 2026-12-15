@@ -6,8 +6,27 @@
 #include "../../components/pn_storage/pn_journal.c"
 #include <assert.h>
 #include <stdlib.h>
+static unsigned checks;
+static pn_status_t read_check(bool publishing){
+    assert(!publishing);checks++;return PN_OK;
+}
+static void exercise_check(pn_media_t *media){
+    char root[]="/tmp/pn-check-XXXXXX",path[160];assert(mkdtemp(root));
+    snprintf(path,sizeof path,"%s/reading-07%062u.a",root,0u);
+    uint8_t row[188]={0};memcpy(row,"PNJR",4);row[4]=1;row[6]=168;row[8]=1;
+    memcpy(row+16,"PNRB",4);row[20]=1;row[24]=7;put_le(row+184,crc32(row,184),4);
+    FILE *f=fopen(path,"wb");assert(f && fwrite(row,1,sizeof row,f)==sizeof row && !fclose(f));
+    unsigned n=0;
+    assert(!pn_journal_diag_check(media,root,read_check,&n) && n==5 && checks==5);
+    uint8_t verify[188];f=fopen(path,"rb");assert(f && fread(verify,1,sizeof verify,f)==sizeof row && !fclose(f));
+    assert(!memcmp(verify,row,sizeof row) && !pn_media_active(media));
+    f=fopen(path,"wb");assert(f && fputc(1,f)==1 && !fclose(f));
+    assert(pn_journal_diag_check(media,root,read_check,&n)==PN_CORRUPT && n==0 && !pn_media_active(media));
+    assert(!unlink(path) && !rmdir(root));
+}
 int main(void){
     pn_media_t m;pn_media_init(&m);assert(pn_media_attach(&m,1)==PN_OK);
+    exercise_check(&m);
     pn_media_lease_t lease;assert(!pn_media_acquire(&m,PN_MEDIA_WRITE,&lease));
     pn_journal_files_t f;pn_journal_io_t io;
     assert(!pn_journal_files_init(&f,&m,&lease,"/data/progress/sample.a","/data/progress/sample.b",&io));

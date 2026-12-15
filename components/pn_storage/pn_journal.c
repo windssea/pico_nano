@@ -11,6 +11,9 @@
 #include "pn_profile.h"
 #include "pn_identity.h"
 #include <errno.h>
+#ifdef PN_DIAG_VOLATILE
+#include <dirent.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -231,6 +234,35 @@ pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_co
     return s==PN_OK?released:s;
 }
 #ifdef PN_DIAG_VOLATILE
+// 在原文件系统上只读施压，不构造或回写历史桶。/ Read-only load on the live volume without recreating any buckets.
+pn_status_t pn_journal_diag_check(pn_media_t *media,const char *root,pn_counter_admit_fn admit,unsigned *reads){
+    if(!media || !root || !admit || !reads || strlen(root)>PN_JOURNAL_PATH_MAX-80)return PN_INVALID;
+    *reads=0;
+    pn_journal_files_t files={.media=media};
+    pn_status_t s=pn_media_acquire(media,PN_MEDIA_READ,&files.lease);
+    if(s!=PN_OK)return s;
+    DIR *dir=opendir(root);
+    if(!dir)s=PN_IO;
+    for(unsigned pass=0;pass<5 && s==PN_OK;pass++){
+        if(pass)rewinddir(dir);
+        while(s==PN_OK){
+            errno=0;
+            struct dirent *e=readdir(dir);
+            if(!e){if(errno)s=PN_IO;break;}
+            if(strlen(e->d_name)!=74 || memcmp(e->d_name,"reading-",8) ||
+               e->d_name[72]!='.' || (e->d_name[73]!='a' && e->d_name[73]!='b'))continue;
+            snprintf(files.paths[0],sizeof files.paths[0],"%s/%.74s",root,e->d_name);
+            uint8_t row[COUNTER_ROW];size_t n;
+            s=admit(false);
+            if(s==PN_OK)s=file_read_impl(&files,0,row,sizeof row,&n);
+            if(s==PN_OK && (n!=sizeof row || !counter_valid(row)))s=PN_CORRUPT;
+            if(s==PN_OK)(*reads)++;
+        }
+    }
+    if(dir && closedir(dir))s=PN_IO;
+    pn_status_t released=pn_media_release(media,&files.lease);
+    return s==PN_OK?released:s;
+}
 // 私有验收镜像的单 owner 日志副本，重启即丢弃。/ Single-owner journal overlay for private test images, discarded on reboot.
 typedef struct overlay_entry {
     struct overlay_entry *next; ///< 下一条 / Next entry

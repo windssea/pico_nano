@@ -29,6 +29,7 @@
 #define STALL_MS 3000u ///< 手势超过按住时长后仍未完成即报停滞 / Report a stall when a gesture outlives its hold by this margin
 
 static const char *TAG="pn_test";
+static atomic_uint total_failures;
 static portMUX_TYPE failure_lock=portMUX_INITIALIZER_UNLOCKED;
 static struct {
     unsigned count;
@@ -42,7 +43,7 @@ static struct {
 static void allocation_failed(size_t bytes,uint32_t caps,const char *allocator){
     portENTER_CRITICAL_SAFE(&failure_lock);
     if(!failure.count){failure.bytes=bytes;failure.caps=caps;failure.allocator=allocator;}
-    failure.count++;
+    failure.count++;atomic_fetch_add_explicit(&total_failures,1,memory_order_relaxed);
     portEXIT_CRITICAL_SAFE(&failure_lock);
 }
 typedef struct {unsigned kind;uint64_t start,end;pn_status_t status;} record_t;
@@ -180,9 +181,43 @@ static void ble_scan_report(unsigned long seq){
               (unsigned)it->addr.type,(int)it->rssi,(int)it->has_hid,(int)it->connectable,(int)it->paired,it->name);
     }
 }
+// 单一诊断端口串行开关区间。IDF 在停止时合并原历史，最低值仍是各堆最低值之和。
+// One console owns the window. IDF merges the previous history on stop. Minima remain sums across matching heaps.
+static void heap_window(unsigned long seq,bool begin){
+    static bool active;
+    static unsigned failures;
+    static uint64_t started;
+    const uint32_t dma=MALLOC_CAP_DMA|MALLOC_CAP_8BIT,internal=MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
+    if(begin==active){reply("PNT %lu err heap-window-state",seq);return;}
+    if(begin){
+        if(heap_caps_get_free_size(dma)<4096 || heap_caps_monitor_local_minimum_free_size_start()!=ESP_OK){
+            reply("PNT %lu err heap-window-start",seq);return;
+        }
+        active=true;started=now_ms();failures=total_failures;
+    }
+    uint32_t di=heap_caps_get_minimum_free_size(dma),ii=heap_caps_get_minimum_free_size(internal);
+    uint32_t df=heap_caps_get_free_size(dma),inf=heap_caps_get_free_size(internal);
+    if(!begin){
+        if(heap_caps_monitor_local_minimum_free_size_stop()!=ESP_OK){reply("PNT %lu err heap-window-stop",seq);return;}
+        active=false;
+    }
+    reply("PNT %lu ok window=%u ms=%llu internal=%u imin=%u dma=%u dmin=%u failed=%u",seq,
+          (unsigned)active,(unsigned long long)(now_ms()-started),(unsigned)inf,(unsigned)ii,
+          (unsigned)df,(unsigned)di,(unsigned)(total_failures-failures));
+}
 static void execute(const char *text){
     {unsigned long bseq=0;char verb[16]={0};char extra=0;
      if(sscanf(text,"%lu %15s %c",&bseq,verb,&extra)==2 && bseq>0u){
+#ifdef PN_DIAG_VOLATILE
+         if(!strcmp(verb,"counter-check")){
+             unsigned empty=0;
+             if(atomic_compare_exchange_strong(&console.cache_fault,&empty,12u))reply("PNT %lu ok check-pending",bseq);
+             else reply("PNT %lu err busy",bseq);
+             return;
+         }
+#endif
+         if(!strcmp(verb,"heap-start")){heap_window(bseq,true);return;}
+         if(!strcmp(verb,"heap-stop")){heap_window(bseq,false);return;}
          if(!strcmp(verb,"ble")){ble_report(bseq);return;}
          if(!strcmp(verb,"ble-scan")){ble_scan_report(bseq);return;}
      }}
