@@ -56,7 +56,7 @@ static void loop_delay(unsigned n){
         // Earlier idle scheduling may already have started a job; reset this scenario and load the cache as the product precompute entry does.
         identity_job_stop();identity_cache_ready();assert(pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,book_path)==PN_OK);
         opening_frames=presents;
-        start_reader();assert(opening && identity_takeover_active && !foreground_open.impl && !pn_menu_cache_bytes(&menu_cache));
+        start_reader();assert(opening && !identity_takeover_active && !identity_job.impl && foreground_open.impl && !pn_menu_cache_bytes(&menu_cache));
         phase=1;return;
     }
     if(phase==1 && !strcmp(scenario,"cancel")){

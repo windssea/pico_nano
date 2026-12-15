@@ -2051,7 +2051,12 @@ static int library_worker(void *ctx){
                 do{resumed=s->epub.impl?pn_epub_app_resume_cache_idle(&s->epub):pn_reader_app_resume_cache_idle(&s->reader);}
                 while(resumed==PN_BUSY && ++steps<32u && SDL_GetTicks64()-batch_started<8u);
                 prefetch_work=prefetch_work || resumed==PN_BUSY;pn_status_t cached=resumed==PN_EMPTY && s->epub.impl && (pn_epub_app_cache_pending(&s->epub) || !pn_epub_app_prefetch_pending(&s->epub))?pn_epub_app_cache_idle(&s->epub,now):PN_EMPTY;if(cached==PN_OK)printf("semantic cache stored\n");
-                if(now>=font_activity && now-font_activity>=300u && pn_epub_app_verify_pending(&s->epub))(void)pn_epub_app_verify_step(&s->epub);
+                if(now>=font_activity && now-font_activity>=300u && pn_epub_app_verify_pending(&s->epub)){
+                    steps=0;batch_started=SDL_GetTicks64();
+                    do{status=pn_epub_app_verify_step(&s->epub);}
+                    while(status==PN_BUSY && ++steps<32u && SDL_GetTicks64()-batch_started<8u);
+                    prefetch_work|=status==PN_BUSY;
+                }
                 if(now>=font_activity && now-font_activity>=1500u){pn_status_t recent=s->epub.impl?pn_epub_app_recent_idle(&s->epub,now):pn_reader_app_recent_idle(&s->reader,now);if(recent==PN_OK)printf("recent record stored when idle\n");
                     if(!(s->epub.impl && pn_epub_app_bootstrap_pending(&s->epub)) && !(s->epub.impl?pn_epub_app_resume_cache_pending(&s->epub):pn_reader_app_resume_cache_pending(&s->reader)) && !(s->epub.impl?pn_epub_app_prefetch_pending(&s->epub):pn_reader_app_warm_pending(&s->reader)) && (s->epub.impl?pn_epub_app_index_pending(&s->epub):pn_reader_app_index_pending(&s->reader))){pn_book_index_state_t progress;pn_status_t indexed;unsigned steps=0;uint64_t began=SDL_GetTicks64();do{indexed=s->epub.impl?pn_epub_app_index_step(&s->epub,&progress):pn_reader_app_index_step(&s->reader,&progress);}while(indexed==PN_BUSY && ++steps<PN_BOOK_INDEX_STEP_MAX && SDL_GetTicks64()-began<8);prefetch_work=prefetch_work || indexed==PN_BUSY;if(indexed==PN_OK){profile_index_flush();printf("book_index background complete pages=%u\n",progress.pages);}}
 }}

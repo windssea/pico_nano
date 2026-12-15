@@ -8,6 +8,7 @@ typedef enum {
     ZJ_OVERLAP,ZJ_SORT_HASH,ZJ_DUPLICATES,ZJ_DUPLICATE_X,ZJ_DUPLICATE_Y,ZJ_FINISH
 } zip_job_phase_t;
 typedef struct {
+    pn_identity_tap_fn whole;void *whole_ctx; ///< 只借用已读完整尾窗 / Borrow a complete tail only
     archive_t *archive;uint8_t *tail,*snapshot; ///< 私有归档及尚未发布的缓冲 / Private archive and unpublished buffers
     size_t tail_size,at,find,sort_left,sort_end; ///< 尾部/排序游标 / Tail and sorting cursors
     uint32_t eocd,directory_size,cursor,index,partner,length,extra_pos;uint16_t extra_left; ///< 条目及扩展区游标 / Entry and extra-field cursors
@@ -104,6 +105,7 @@ static pn_status_t zip_job_advance(zip_job_t *j){
             const uint8_t *end=j->tail+j->find;
             if(u32(end)==0x06054b50u && j->find+22+u16(end+20)==j->tail_size){
                 j->eocd=(uint32_t)(a->source.size-j->tail_size+j->find);s=eocd_fields(a,end,j->eocd,&j->directory_size);if(s!=PN_OK)return s;
+                if(j->whole && j->tail_size==a->source.size)j->whole(j->whole_ctx,0,j->tail,j->tail_size);
                 pn_free(j->tail);j->tail=NULL;j->at=0;j->cursor=a->directory;j->phase=ZJ_ENTRIES;break;
             }
             if(!j->find)return PN_CORRUPT;
@@ -196,6 +198,9 @@ pn_status_t pn_zip_job_begin(pn_zip_job_t *job,pn_pool_t *pool,const pn_text_sou
 }
 pn_status_t pn_zip_scan_job_begin(pn_zip_job_t *job,pn_pool_t *pool,const pn_text_source_t *source){
     pn_status_t s=pn_zip_job_begin(job,pool,source);if(s==PN_OK)((zip_job_t *)job->impl)->directory_only=true;return s;
+}
+void pn_zip_scan_whole_tail(pn_zip_job_t *job,pn_identity_tap_fn fn,void *ctx){
+    zip_job_t *j=job?job->impl:NULL;if(j){j->whole=fn;j->whole_ctx=ctx;}
 }
 pn_status_t pn_zip_scan_finish_job_begin(pn_zip_job_t *job,pn_zip_scan_t *scan){
     if(!job || !scan || !scan->impl)return PN_INVALID;

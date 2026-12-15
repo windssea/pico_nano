@@ -29,6 +29,9 @@
 #include "pn_epub.h"
 #include <dirent.h>
 #include "pn_source_blocks.h"
+#ifdef ESP_PLATFORM
+#include "driver/usb_serial_jtag.h"
+#endif
 #include "device_upload_storage.h"
 #include "pn_bootstrap.h"
 #include "pn_semantic_file.h"
@@ -2151,8 +2154,15 @@ static pn_identity_cache_t identity_cache;
 static bool identity_cache_loaded;
 static pn_identity_warm_t identity_warm; ///< 最近两书的非证明调度状态 / Non-proof scheduling state for two recent books
 static pn_identity_cache_job_t identity_job;
+static pn_page_migration_t index_migration;
+static bool index_migrated;
 static bool prebuilding; ///< 插电预建占有当前任务 / Powered prebuild owns the current job
+static DIR *counter_dir;
 static bool prebuild_power(void){
+#ifdef ESP_PLATFORM
+    // 主机供电且电池已满时，充电图标可能消失。/ A full battery can hide the charging icon on host power.
+    if(!usb.open && usb_serial_jtag_is_connected())return true;
+#endif
     return pn_w_status_snapshot().charging;
 }
 static bool prebuild_begin(pn_book_format_t format){
@@ -2201,7 +2211,11 @@ static void idle_power_trace(uint64_t now,unsigned rounds,bool reading){
 #endif
 }
 
-static void identity_job_stop(void){prebuilding=false;pn_identity_cache_job_close(&identity_job);}
+static void identity_job_stop(void){
+    if(counter_dir){closedir(counter_dir);counter_dir=NULL;}
+    pn_page_migrate_abort(&index_migration);
+    prebuilding=false;pn_identity_cache_job_close(&identity_job);
+}
 static void identity_cache_ready(void){
     if(identity_cache_loaded || !data_ready)return;
     pn_status_t s=pn_identity_cache_load(&identity_cache,IDENTITY_CACHE_FILE);identity_cache_loaded=true;
@@ -2294,16 +2308,16 @@ static bool identity_warm_start(const char *path,pn_book_format_t format){
 /// 最近两书在首页安静800ms后复核；原未知书焦点300ms、整页2秒的轮转门保留。
 /// Reverify two recent home books after 800 quiet ms; keep the unknown-book focus 300 ms/bulk two-second rotation gates.
 static bool migrate_counter(void){
-    static DIR *dir;static bool done;
+    static bool done;
     if(done)return false;
-    if(!dir){
+    if(!counter_dir){
         uint64_t space;
-        if(index_space(NULL,&space)!=PN_OK || space<18u*4096u)return false;
-        dir=opendir("/data/progress");if(!dir){done=true;return false;}
+        if(index_space(NULL,&space)!=PN_OK || space<24u*4096u)return false;
+        counter_dir=opendir("/data/progress");if(!counter_dir){done=true;return false;}
     }
     for(unsigned i=0;i<8;i++){
-        struct dirent *e=readdir(dir);
-        if(!e){closedir(dir);dir=NULL;done=true;return false;}
+        struct dirent *e=readdir(counter_dir);
+        if(!e){closedir(counter_dir);counter_dir=NULL;done=true;return false;}
         if(strlen(e->d_name)!=74 || memcmp(e->d_name,"reading-",8) || e->d_name[72]!='.' ||
            (e->d_name[73]!='a' && e->d_name[73]!='b'))continue;
         char a[112],b[112];snprintf(a,sizeof a,"/data/progress/%.72s.a",e->d_name);strcpy(b,a);b[strlen(b)-1]='b';
@@ -2314,7 +2328,7 @@ static bool migrate_counter(void){
         if(s==PN_OK)s=pn_journal_counter_move(&files,slot,false);
         if(lease.ticket)(void)pn_media_release(&data_media,&lease);
         uint64_t space;
-        if(s!=PN_OK || index_space(NULL,&space)!=PN_OK || space<18u*4096u){closedir(dir);dir=NULL;done=true;}
+        if(s!=PN_OK || index_space(NULL,&space)!=PN_OK || space<20u*4096u){closedir(counter_dir);counter_dir=NULL;done=true;}
         return true;
     }
     return true;
@@ -2340,7 +2354,14 @@ static bool tick_identity(uint64_t now){
         if(s==PN_OK)identity_cache_store();else ESP_LOGW(TAG,"Identity precompute stopped: %d",(int)s);
         return true;
     }
-    if(supply && now-last_input>=5000 && migrate_counter())return true;
+    if(supply && now-last_input>=5000 && pn_page_index_tf_directory() && !reader_active() && !transfer.impl && !online_assets.impl && !usb.open && !ota_busy()){
+        if(!index_migrated){
+            pn_status_t moved=pn_page_migrate_step(&index_migration,&pool,&data_media,&sd_media,"/data/progress",pn_page_index_tf_directory());
+            if(moved==PN_BUSY)return true;
+            pn_page_migrate_abort(&index_migration);index_migrated=moved==PN_EMPTY;
+        }
+        if(index_migrated && migrate_counter())return true;
+    }
     if(now<identity_next_scan)return false;
     identity_next_scan=now+250;
     if(home_mode && shelf_draw_valid && panel_known && now-last_input>=800u){
@@ -2708,6 +2729,18 @@ static bool tick_shelf_background(uint64_t now){
     return false;
 }
 /// 预热/校验立即轮转；可选落盘等5秒安静，避免卷容量遍历和同步阻塞连续翻页；退出保存另有屏障。/ Rotate warming/verification immediately; wait five quiet seconds before optional writes so volume scans/sync do not block rapid turns; exit saves use a separate barrier.
+static pn_status_t verify_reading_source(void){
+    bool pending=pn_epub_app_provisional(&epub);
+    pn_status_t s=pn_epub_app_verify_step(&epub);
+    if(pending && s==PN_OK && !pn_epub_app_provisional(&epub)){
+        uint64_t size;int64_t mtime;pn_book_id_t id;
+        if(pn_epub_app_identity(&epub,&id)==PN_OK && pn_identity_cache_stat(selected_path,&size,&mtime)){
+            identity_cache_ready();
+            if(identity_cache_loaded){pn_identity_cache_put(&identity_cache,selected_path,size,mtime,&id);identity_cache_store();}
+        }
+    }
+    return s;
+}
 static bool tick_reader_background(uint64_t now){
     if(reader_turn_pending){pn_status_t status=active_step(PN_APP_NEXT,now);if(status!=PN_BUSY)report_reader_result(status);return true;}
     // 先预排邻页，再用空闲轮补章页码。/ Prepare the adjacent page before spending idle rounds counting the chapter.
@@ -2745,15 +2778,7 @@ static bool tick_reader_background(uint64_t now){
             if(s==PN_EMPTY && epub.impl && (pn_epub_app_cache_pending(&epub) || !pn_epub_app_prefetch_pending(&epub)))s=pn_epub_app_cache_idle(&epub,now_ms());
         }
         else if(slot==2 && now>=last_input && now-last_input>=300 && ((reader.impl && pn_reader_app_verify_pending(&reader)) || (epub.impl && (pn_epub_app_verify_pending(&epub) || pn_epub_app_font_recovery_pending(&epub))))){
-            bool pending=pn_epub_app_provisional(&epub);
-            s=epub.impl?pn_epub_app_verify_step(&epub):pn_reader_app_verify_step(&reader);
-            if(pending && s==PN_OK && !pn_epub_app_provisional(&epub)){
-                uint64_t size;int64_t mtime;pn_book_id_t id;
-                if(pn_epub_app_identity(&epub,&id)==PN_OK && pn_identity_cache_stat(selected_path,&size,&mtime)){
-                    identity_cache_ready();
-                    if(identity_cache_loaded){pn_identity_cache_put(&identity_cache,selected_path,size,mtime,&id);identity_cache_store();}
-                }
-            }
+            s=epub.impl?verify_reading_source():pn_reader_app_verify_step(&reader);
             if(epub.impl && pn_epub_app_font_recovery_pending(&epub)){
                 pn_status_t repainted=active_step(PN_APP_OPEN,now_ms());report_reader_result(repainted);
             }else if(s==PN_OK)ESP_LOGI(TAG,"Fast-open verification complete");
@@ -5252,7 +5277,7 @@ static void device_task(void *arg){
             if(!index_wait_loaded && pn_settings_load_index(&data_media,"/data/progress",&index_wait)==PN_OK)index_wait_loaded=true;
          }} // 读取失败限频重试，不能每10ms重复访问存储。/ Rate-limit failed loads instead of repeating storage reads every 10 ms.
         input.config=(pn_reader_input_config_t){.left_hand=(input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=vertical_turn,.full_screen=reader_bars_hidden(),.vertical_layout=vlayout,.left_bar=lbar,.right_bar=rbar,.use_gestures=true,.gestures=gesture_prefs};
-        if(prebuilding && (available!=PN_EMPTY || locked || opening || reader_active() || !shelf_mode || !prebuild_power() ||
+        if((prebuilding || index_migration.dir || counter_dir) && (available!=PN_EMPTY || locked || opening || reader_active() || !shelf_mode || !prebuild_power() ||
            transfer.impl || online_assets.impl || usb.open || ota_busy() || sd_media.usb_pending))identity_job_stop();
         if(!transfer.impl && !online_assets.impl && !usb.open && !ota.impl && now-last_card>=250){last_card=now;
             if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){if(reader_active()){if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);(void)stop_reader();}else (void)pn_media_detach(&sd_media);system_font_release();selected_path[0]=0;pn_reader_input_cancel(&input);message("卡已移除","保留上次阅读位置\n插卡后点下方重试");}}

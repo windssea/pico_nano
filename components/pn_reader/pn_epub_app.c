@@ -280,7 +280,7 @@ static pn_status_t recent(app_t *a){
     pn_profile_end(&span,status);return status;
 }
 static pn_status_t confirmed(void *ctx,const pn_epub_progress_t *p,bool turn,uint64_t now){
-    app_t *a=ctx;a->visible=*p;a->has_visible=true;a->last_confirmed=true;a->semantic_due=now>UINT64_MAX-1500?UINT64_MAX:now+1500;
+    app_t *a=ctx;a->visible=*p;a->visible.book=a->book;a->has_visible=true;a->last_confirmed=true;a->semantic_due=now>UINT64_MAX-1500?UINT64_MAX:now+1500;
     size_t spine;
     unsigned basis;
     a->confirmed_events=a->page.valid?a->page.chapter_events:a->resume_events;
@@ -1659,8 +1659,9 @@ static pn_status_t background_read(void *ctx,uint64_t pos,uint8_t *dst,size_t ca
     if(s==PN_OK)pn_source_blocks_feed(&a->blocks,pos,dst,*n);
     return s;
 }
+static pn_status_t resume_layout(app_t *);
 static pn_status_t verify_isolated(app_t *a){
-    if(!a->has_visible || a->suspended)return PN_BUSY;
+    if(!a->has_visible || a->suspended || a->font_preview || a->style_preview || a->font_pending || a->style_pending)return PN_BUSY;
     pn_status_t s=pn_media_validate(a->media,&a->book_lease);
     if(s==PN_OK)s=pn_zip_validate(&a->zip);
     if(s!=PN_OK)return s;
@@ -1686,11 +1687,19 @@ static pn_status_t verify_isolated(app_t *a){
     a->progress_files=files;a->progress_io=io;a->progress_io.ctx=&a->progress_files;
     s=pn_epub_save_init(&a->save,a->pool,&a->progress_io,&actual,&baseline,a->last_now);
     if(s!=PN_OK)return s;
-    a->canonical=actual;a->verify_book=false;a->recent_pending=!existing || a->advanced;
+    a->canonical=a->book=a->visible.book=actual;a->verify_book=false;a->recent_pending=!existing || a->advanced;
     a->recent_recorded=existing && !a->advanced;
     if(!a->discard_proof)pn_source_blocks_finish(&a->blocks,&actual);
     pn_identity_job_close(&a->background);
     pn_epub_confirm_digest(&a->epub,&actual);
+    a->book_bank=PN_LAYOUT_UNRESOLVED;
+    s=pn_layout_open_part(&a->book_bank,&a->style_files,&a->state,&a->state_lease,a->state_directory,&a->book,PN_LAYOUT_STYLE,&a->style_io);
+    if(s==PN_OK)s=pn_layout_open_part(&a->book_bank,&a->sbar_files,&a->state,&a->state_lease,a->state_directory,&a->book,PN_LAYOUT_BARS,&a->sbar_io);
+    if(s!=PN_OK)return s;
+    if(!existing && !a->discard_proof){
+        a->bootstrap_dirty=true;
+        if(resume_layout(a)==PN_OK)a->resume_dirty=true;
+    }
     pn_profile_observe(a->pool,"epub.identity.confirmed",PN_OK,0,NULL);
     return PN_OK;
 }
@@ -1724,6 +1733,17 @@ pn_status_t pn_epub_app_verify_step(pn_epub_app_t *app){
     if(a->verify_font){a->verify_font=false;return (a->verify_fallback||a->verify_book)?PN_BUSY:PN_OK;}
     if(a->verify_fallback){a->verify_fallback=false;return a->verify_book?PN_BUSY:PN_OK;}
     a->verify_book=false;return PN_OK;
+}
+static void whole_tail(void *ctx,uint64_t pos,const uint8_t *bytes,size_t n){
+    open_job_t *r=ctx;app_t *a=r->app;
+    if(pos || n!=r->source.size || pn_identity_bytes(bytes,n,&a->book)!=PN_OK)return;
+    if(pn_text_file_identity_complete(&a->raw_book_source,&a->book)!=PN_OK)return;
+    r->identity_ready=true;
+    if(r->fast && memcmp(&r->expected,&a->book,sizeof a->book))a->source_reimported=true;
+    if(!cold_source(r)){
+        pn_source_blocks_feed(&a->blocks,0,bytes,n);
+        pn_source_blocks_finish(&a->blocks,&a->book);
+    }
 }
 static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
     if(!job || !job->impl || !out)return PN_INVALID;
@@ -1770,6 +1790,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
             if(s!=PN_EMPTY){r->status=s;return s;}
         }
         if(!r->directory.impl){s=pn_zip_scan_job_begin(&r->directory,r->app->pool,&r->source);if(s==PN_CANCELLED)return s;if(s!=PN_OK){r->scanned=s;r->stage=1;return PN_BUSY;}}
+        if(r->defer && !r->identity_ready)pn_zip_scan_whole_tail(&r->directory,whole_tail,r);
         s=pn_zip_scan_job_step(&r->directory,&r->scan);if(s==PN_BUSY || s==PN_CANCELLED)return s;
         r->scanned=s;r->stage=r->identity_ready?3:1;return PN_BUSY;
     }
@@ -1921,7 +1942,7 @@ static pn_status_t paint_font_view(app_t *a,pn_frame_t *frame){
 }
 #include "pn_resume_epub.inc"
 static pn_status_t resume_layout(app_t *a){
-    if(a->isolated)return PN_OK;
+    if(a->verify_book)return PN_OK;
     if(!a->persistent || a->index_generation==a->token.generation)return PN_OK;
     // 新键失败时不得继续使用上一字体/布局的身份。/ A failed new key must never retain the previous font/layout identity.
     pn_resume_close(&a->resume);a->resume_bound=false;a->resume_key_valid=false;
@@ -2148,7 +2169,7 @@ static pn_status_t navigate(pn_epub_app_t *app,pn_reader_action_t action,const p
         }else if((jump && !dual_next && !dual_prev) || action==PN_APP_BEGINNING){
             a->spread_prev_count=0;
         }
-        a->force_full=false;a->font_recovery_pending=false;a->has_restore=false;a->resume_dirty=a->resume_next_dirty=!a->isolated;if(dismiss_return){a->has_bookmark_origin=false;a->footnote_origin=false;}pn_refresh_policy_commit(&a->refresh,profile,turn);
+        a->force_full=false;a->font_recovery_pending=false;a->has_restore=false;a->resume_dirty=a->resume_next_dirty=!a->verify_book;if(dismiss_return){a->has_bookmark_origin=false;a->footnote_origin=false;}pn_refresh_policy_commit(&a->refresh,profile,turn);
     }
     return shown!=PN_OK?shown:displayed!=PN_OK?displayed:committed;
 }
@@ -3357,7 +3378,7 @@ pn_status_t pn_epub_app_index_step(pn_epub_app_t *app,pn_book_index_state_t *out
 bool pn_epub_app_index_pending(const pn_epub_app_t *app){
     if(!app || !app->impl)return false;
     const app_t *a=app->impl;
-    return !a->isolated && a->persistent && pn_page_index_tf_directory() && !a->suspended && !a->style_preview && !a->font_preview && !a->style_pending && !a->font_pending && (a->index_generation!=a->token.generation || (!a->build_complete && !a->build_failed));
+    return !a->verify_book && a->persistent && pn_page_index_tf_directory() && !a->suspended && !a->style_preview && !a->font_preview && !a->style_pending && !a->font_pending && (a->index_generation!=a->token.generation || (!a->build_complete && !a->build_failed));
 }
 
 static const pn_epub_page_t *epub_hit_pane(app_t *a,int x,int y,pn_pane_rect_t *pane_out,int *vx_out,int *vy_out){

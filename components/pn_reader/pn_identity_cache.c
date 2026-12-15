@@ -3,6 +3,8 @@
  * 中文：书籍身份预计算缓存；文件格式＝8字节魔数＋条数＋CRC32＋定长记录，任何不符整份丢弃。
  * English: precomputed book-identity cache; file format = 8-byte magic + count + CRC32 + fixed records, discarded whole on any mismatch.
  */
+#define _POSIX_C_SOURCE 200809L
+#include <unistd.h>
 #include "pn_identity_cache.h"
 #include "pn_crc32.h"
 #include "pn_source_blocks.h"
@@ -48,9 +50,17 @@ pn_status_t pn_identity_cache_save(pn_identity_cache_t *cache,const char *file){
     uint8_t head[16];uint32_t count=cache->count,crc=pn_crc32_update(0,(const uint8_t *)cache->entries,count*sizeof *cache->entries);
     memcpy(head,MAGIC,8);memcpy(head+8,&count,4);memcpy(head+12,&crc,4);
     bool ok=fwrite(head,1,16,f)==16 && fwrite(cache->entries,sizeof *cache->entries,count,f)==count;
-    ok&=fflush(f)==0;ok&=fclose(f)==0;
-    // 有的文件系统不允许重命名覆盖：失败时先删旧文件再试一次。/ Some filesystems refuse rename-over: on failure remove the old file and retry once.
-    if(ok && rename(temporary,file)!=0){(void)remove(file);ok=rename(temporary,file)==0;}
+    ok&=fflush(f)==0;if(ok)ok=fsync(fileno(f))==0;ok&=fclose(f)==0;
+    // 不先删旧表。逐项回读临时文件再由片内卷原子替换。/ Verify each entry before atomic internal replacement, never unlink the old map first.
+    if(ok){
+        f=fopen(temporary,"rb");if(!f)return PN_IO;
+        uint8_t check[16];pn_identity_cache_entry_t row;
+        ok=fread(check,1,sizeof check,f)==sizeof check && !memcmp(head,check,sizeof head);
+        for(unsigned i=0;ok && i<count;i++)ok=fread(&row,1,sizeof row,f)==sizeof row && !memcmp(&row,cache->entries+i,sizeof row);
+        if(fgetc(f)!=EOF || ferror(f))ok=false;
+        if(fclose(f))ok=false;
+    }
+    if(ok)ok=rename(temporary,file)==0;
     if(!ok){(void)remove(temporary);return PN_IO;}
     cache->dirty=false;return PN_OK;
 }

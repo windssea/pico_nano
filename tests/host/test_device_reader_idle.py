@@ -56,7 +56,7 @@ static bool neighbor_pending;
 #define pn_reader_app_verify_pending(...) false
 #define pn_epub_app_verify_pending(...) false
 #define pn_epub_app_font_recovery_pending(...) false
-#define pn_epub_app_verify_step(...) PN_EMPTY
+#define verify_reading_source() PN_EMPTY
 #define pn_reader_app_verify_step(...) PN_EMPTY
 #define pn_epub_app_bootstrap_pending(...) false
 #define pn_reader_app_warm_pending(...) false

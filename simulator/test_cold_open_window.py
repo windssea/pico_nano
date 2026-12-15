@@ -19,7 +19,9 @@ with tempfile.TemporaryDirectory() as tmp:
    assert result.returncode==0 and 'used=0 live=0' in result.stdout,(kind,label,result.stdout,result.stderr[-2000:])
    return result,[p.read_bytes().split(b'\n',3)[3] for p in sorted(frames.glob('frame-*.pgm'))]
   seed=root/(kind+'-seed')
-  result,frames=run('seed',seed,'library,enter,next,next,back,window-close');expected=frames[-2]
+  # 未证明的 EPUB 先独立阅读，空闲验证后才能作为可信续读夹具。/ Give an isolated EPUB idle time to verify before expecting a trusted checkpoint.
+  wait='wait:3500,' if kind=='epub' else ''
+  result,frames=run('seed',seed,'library,enter,next,next,'+wait+'back,window-close');expected=frames[-2]
   assert len(list((seed/'reading'/'resume').glob('*.0.pnr')))==1 and not list((seed/'reading'/'resume').glob('*.1.pnr')),(kind,result.stdout,result.stderr)
   for label in ('hit','race','missing','corrupt','changed'):
    state=root/(kind+'-'+label+'-state');shutil.copytree(seed,state)

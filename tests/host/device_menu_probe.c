@@ -236,10 +236,10 @@ static void takeover_probe(const char *path){
     assert(stop_reader());strcpy(selected_path,path);selected_format=PN_BOOK_EPUB;selected_identified=false;selected_size=0;
     identity_cache_ready();
     assert(pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path)==PN_OK);
-    start_reader();assert(identity_takeover_active && opening && !foreground_open.impl);
-    void *pending=identity_job.impl;pn_cancel_scope_t pause;pn_cancel_enter(&pause,cancelled_probe,NULL);
-    assert(tick_identity_takeover() && identity_job.impl==pending && identity_takeover_active && !foreground_open.impl);pn_cancel_leave(&pause);
-    unsigned polls=0;while(identity_takeover_active){assert(++polls<200000);last_input=now_ms();(void)tick_identity_takeover();}
+    start_reader();assert(!identity_takeover_active && opening && foreground_open.impl && !identity_job.impl);
+    void *pending=foreground_open.impl;pn_cancel_scope_t pause;pn_cancel_enter(&pause,cancelled_probe,NULL);
+    assert(tick_opening() && foreground_open.impl==pending && !identity_job.impl);pn_cancel_leave(&pause);
+    unsigned polls=0;
     while(opening){assert(++polls<400000);(void)tick_opening();}
     if(!(reader_active() && !status_page && !strcmp(selected_path,path)))fprintf(stderr,"takeover active=%d opening=%d fg=%d reader=%d status=%d shelf=%d path=%s\n",(int)identity_takeover_active,(int)opening,(int)(foreground_open.impl!=NULL),(int)reader_active(),(int)status_page,(int)shelf_mode,selected_path);
     assert(reader_active() && !status_page && !strcmp(selected_path,path));

@@ -41,6 +41,16 @@ pn_status_t pn_page_index_flush(pn_page_index_t *,bool force);
 bool pn_page_index_pending(const pn_page_index_t *);
 /// 释放内存；不隐式保存。/ Free memory without implicit saving.
 void pn_page_index_close(pn_page_index_t *);
+/// 按目录游标逐个迁移可再生页索引。/ Migrate regenerable indexes one file at a time.
+typedef struct {
+    void *dir; ///< 片内索引目录 / Internal index directory
+    pn_page_index_t index; ///< 当前待提交索引 / Current index
+    pn_media_lease_t read,write; ///< TF 源与片内可信根租约 / TF source and internal root leases
+} pn_page_migration_t;
+/// 推进一步，EMPTY 表示遍历完毕。/ One step, EMPTY ends the pass.
+pn_status_t pn_page_migrate_step(pn_page_migration_t *,pn_pool_t *,pn_media_t *,pn_media_t *,const char *,const char *);
+/// 取消未完成事务并归还全部租约。/ Cancel unfinished publication and release all leases.
+void pn_page_migrate_abort(pn_page_migration_t *);
 /// 前台工作前归还TF可选写任务，不清dirty或已提交表；内部同步窗口无操作。/ Return optional TF writer resources before foreground work without clearing dirty data or committed tables; synchronous internal windows are unchanged.
 void pn_page_index_abort(pn_page_index_t *);
 /// 只读后端类型，关闭TF时不启动立即要放弃的新任务。/ Query backend type without I/O so TF close never starts work it will immediately abandon.

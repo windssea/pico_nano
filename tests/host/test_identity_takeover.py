@@ -23,9 +23,10 @@ result = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, 
 assert result.returncode == 0, (result.stdout, result.stderr)
 assert 'takeover_probe polls=' in result.stdout and 'menu_probe closed_pool_zero=1' in result.stdout, (result.stdout, result.stderr)
 print(next(line for line in result.stdout.splitlines() if line.startswith('takeover_probe')))
-for phase in ('begin','directory','zip-finish','publication','metadata','state','fonts','sources','trusted-wall','max-step','wait','first-frame','request'):
+for phase in ('begin','directory','zip-finish','publication','metadata','state','fonts','sources','full-wall','max-step','wait','first-frame','request'):
     assert 'profile phase=epub.open.'+phase+' ' in result.stdout, phase
-for phase in ('storage.file-read','storage.file-seek','content.sha-read','content.sha-update'):
+assert 'profile phase=epub.open.identity ' not in result.stdout
+for phase in ('storage.file-read','storage.file-seek'):
     assert 'profile phase='+phase+' ' in result.stdout, phase
 # 预计算顺序：最近阅读优先于当前选择；测试结束清理状态。
 # Precompute priority: last-read before selected; clean state afterwards.

@@ -37,6 +37,8 @@ void pn_zip_job_close(pn_zip_job_t *);
 typedef struct {void *impl;} pn_zip_scan_t; ///< 分步打开句柄，初始NULL / Staged-open handle, initially NULL
 /// 只建立可暂停中央目录任务；沿用job关闭接口，不读取源、不交出可用ZIP。/ Establish a resumable central-directory job; close with the job API, without reading or publishing a usable ZIP.
 pn_status_t pn_zip_scan_job_begin(pn_zip_job_t *,pn_pool_t *,const pn_text_source_t *);
+/// 若尾窗已覆盖整源，借用其字节，不增加文件读取。/ Borrow the tail only when it already covers the entire file, without extra reads.
+void pn_zip_scan_whole_tail(pn_zip_job_t *,pn_identity_tap_fn,void *);
 /// 与完整job相同的4096B/8读/32状态配额；成功只交出待顺序feed和finish的scan，不代表本地头已验证。
 /// The full job's 4096-byte/eight-read/32-transition budgets apply; success returns only a scan awaiting sequential feed and finish, never local-header validation.
 /// BUSY继续，CANCELLED保留，其他错误释放；完整job与scan job不能混用step。/ BUSY continues, CANCELLED retains, other errors release; never mix full-job and scan-job step APIs.

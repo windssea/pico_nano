@@ -29,6 +29,27 @@ int main(void){
     // 内部仅余512KiB仍可提交140B可信根，TF大表保留空间独立。/ A 140-byte trusted root fits with 512 KiB internal free; the large TF table has its own reserve.
     pn_book_id_t book={{42}},key={{9}};pn_page_index_t index={0};uint64_t free_bytes=64u*1024u*1024u,internal_free=512u*1024u;pn_page_index_tf_space_port(capacity,&free_bytes);pn_page_index_space_port(internal_capacity,&internal_free);
     assert(pn_page_index_open(&index,&pool,&state,&write,root,&book,&key)==PN_OK && pn_page_index_use_tf(&index,&sd,&read,tf)==PN_OK && access(tf,F_OK));
+    pn_page_index_close(&index);
+    pn_book_id_t legacy={{98}},layout={{59}};
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&legacy,&layout));
+    pn_page_index_entry_t old=entry(3);pn_page_index_add(&index,&old);drain(&index);pn_page_index_close(&index);
+    assert(!pn_media_release(&state,&write) && !pn_media_release(&sd,&read));
+    pn_page_migration_t migration={0};
+    for(unsigned attempt=0;attempt<2;attempt++){
+        unsigned steps=0;pn_status_t moved;
+        do{
+            moved=pn_page_migrate_step(&migration,&pool,&state,&sd,root,tf);assert(++steps<1000);
+            if(!attempt && migration.index.impl){pn_page_migrate_abort(&migration);break;}
+        }while(moved==PN_BUSY);
+        if(attempt)assert(moved==PN_EMPTY);
+        assert(!pn_media_active(&state) && !pn_media_active(&sd) && !pool.used);
+    }
+    assert(!pn_media_acquire(&state,PN_MEDIA_WRITE,&write) && !pn_media_acquire(&sd,PN_MEDIA_READ,&read));
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&legacy,&layout));
+    pn_page_index_entry_t moved_entry;assert(!pn_page_index_near(&index,old.section,old.begin,false,&moved_entry));
+    assert(!pn_page_index_use_tf(&index,&sd,&read,tf) && pn_page_index_near(&index,old.section,old.begin,false,&moved_entry));
+    pn_page_index_close(&index);
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&book,&key) && !pn_page_index_use_tf(&index,&sd,&read,tf));
     for(unsigned page=0;page<1800;page++){pn_page_index_entry_t e=entry(page);pn_page_index_add(&index,&e);if(page%200==199)drain(&index);}
     pn_page_index_entry_t e;assert(pn_page_index_near(&index,0,0,false,&e) && e.begin==0 && e.first.element==1);assert(pn_page_index_near(&index,1,100,true,&e) && e.begin==0 && e.first.element==601);
     assert(!pn_page_index_near(&index,0,0,true,&e) && !pn_page_index_near(&index,3,UINT64_MAX,false,&e));pn_page_index_close(&index);assert(!pool.used);

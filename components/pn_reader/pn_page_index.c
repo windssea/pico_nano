@@ -262,3 +262,57 @@ bool pn_page_index_build_saved(pn_page_index_t *h){
     index_t *i=h->impl;if(!i->build_saved_valid)return false;
     pn_page_index_entry_t *e=build_entry(i);pn_book_index_state_t now,saved;build_decode(e?e:&i->build_saved,&now);build_decode(&i->build_saved,&saved);return build_same(&now,&saved);
 }
+
+static void migration_release(pn_page_migration_t *m){
+    pn_page_index_close(&m->index);
+    if(m->read.ticket)(void)pn_media_release(m->read.owner,&m->read);
+    if(m->write.ticket)(void)pn_media_release(m->write.owner,&m->write);
+}
+void pn_page_migrate_abort(pn_page_migration_t *m){
+    if(!m)return;
+    migration_release(m);
+    if(m->dir)closedir(m->dir);
+    *m=(pn_page_migration_t){0};
+}
+pn_status_t pn_page_migrate_step(pn_page_migration_t *m,pn_pool_t *pool,pn_media_t *state,pn_media_t *sd,const char *root,const char *tf){
+    if(!m || !pool || !state || !sd || !root || !tf || strlen(root)>270)return PN_INVALID;
+    pn_status_t s=pn_cancel_checkpoint();
+    if(s==PN_OK && (!sd->available || sd->usb_pending || !state->available))s=PN_CANCELLED;
+    if(s!=PN_OK){pn_page_migrate_abort(m);return s;}
+    if(m->index.impl){
+        s=pn_page_index_flush(&m->index,true);
+        if(s==PN_BUSY)return s;
+        migration_release(m);
+        return s==PN_CANCELLED || s==PN_STALE_MEDIA?s:PN_BUSY;
+    }
+    char path[PN_JOURNAL_PATH_MAX];
+    if(!m->dir){
+        snprintf(path,sizeof path,"%s/indexes",root);
+        m->dir=opendir(path);if(!m->dir)return errno==ENOENT?PN_EMPTY:PN_IO;
+    }
+    errno=0;struct dirent *e=readdir(m->dir);
+    if(!e){s=errno?PN_IO:PN_EMPTY;pn_page_migrate_abort(m);return s;}
+    if(strlen(e->d_name)!=68 || strcmp(e->d_name+64,".pni") || strspn(e->d_name,"0123456789abcdef")!=64)return PN_BUSY;
+    snprintf(path,sizeof path,"%s/indexes/%.68s",root,e->d_name);
+    s=pn_media_acquire(state,PN_MEDIA_WRITE,&m->write);
+    if(s==PN_OK)s=pn_media_acquire(sd,PN_MEDIA_READ,&m->read);
+    if(s!=PN_OK){migration_release(m);return s;}
+    // 仅从当前文件提取候选键，仍须逐条 CRC 和完整 TF 回读。/ Read tentative keys only. Require per-record CRC and verified TF readback.
+    FILE *f=fopen(path,"rb");uint8_t header[HEADER];s=PN_EMPTY;
+    if(f){
+        if(fread(header,1,HEADER,f)==HEADER && !memcmp(header,"PNPI",4) && get32(header+4)==1 &&
+           get32(header+76)==crc(header,76))s=PN_OK;
+        if(fclose(f))s=PN_IO;
+    }
+    if(s==PN_OK){
+        pn_book_id_t book,key;memcpy(book.sha256,header+8,32);memcpy(key.sha256,header+40,32);
+        s=pn_page_index_open(&m->index,pool,state,&m->write,root,&book,&key);
+        if(s==PN_OK){
+            index_t *i=m->index.impl;
+            if(!i->count || i->backup_loaded || strcmp(path,i->path))s=PN_EMPTY;
+            else s=pn_page_index_use_tf(&m->index,sd,&m->read,tf);
+        }
+    }
+    if(s!=PN_OK || !pn_page_index_pending(&m->index))migration_release(m);
+    return s==PN_CANCELLED || s==PN_STALE_MEDIA?s:PN_BUSY;
+}
