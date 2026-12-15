@@ -364,8 +364,10 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
         snprintf(reading_name,sizeof reading_name,"%.*s",(int)sizeof reading_name-1,pn_brand_label(label));
         if(s==PN_OK)s=pn_w_group(&f->ui,&f->canvas,"当前字体",default_y-14);
         pn_w_card(&f->canvas,default_y,2);
-        if(s==PN_OK)s=pn_w_card_row(&f->ui,&f->canvas,system_name,"系统字体 · 界面与菜单",NULL,PN_ICON_FONT,0u,default_y,false);
-        if(s==PN_OK)s=pn_w_card_row(&f->ui,&f->canvas,reading_name,"阅读字体 · 未单独设置的书",NULL,PN_ICON_FONT,0u,default_y+PN_W_CARD_ROW_H,true);
+        // 行内保留右边距，长文件名在重置按钮前省略。/ Keep the row inset so long names elide before Reset.
+        int name_width=RESET_X-PN_UI_MARGIN;
+        if(s==PN_OK)s=pn_w_card_row_rect(&f->ui,&f->canvas,system_name,"系统字体 · 界面与菜单",NULL,PN_ICON_FONT,0u,PN_UI_MARGIN,default_y,name_width,PN_W_CARD_ROW_H,false);
+        if(s==PN_OK)s=pn_w_card_row_rect(&f->ui,&f->canvas,reading_name,"阅读字体 · 未单独设置的书",NULL,PN_ICON_FONT,0u,PN_UI_MARGIN,default_y+PN_W_CARD_ROW_H,name_width,PN_W_CARD_ROW_H,true);
         if(s==PN_OK){int original=f->ui.pixels;s=pn_font_size(&f->ui,24);
             if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+24,100,52,f->system_set && f->system.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);
             if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"重置",RESET_X,default_y+PN_W_CARD_ROW_H+24,100,52,f->global_set && f->global.primary.kind==PN_FONT_FILE?0u:PN_W_DISABLED);

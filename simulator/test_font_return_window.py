@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as folder:
     import re
     import shutil
     source=pathlib.Path(__file__).resolve().parents[1]/'assets/fonts/read-pico-ui.ttf'
-    shutil.copy(source,fonts/'sample.ttf')
+    shutil.copy(source,fonts/'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM.ttf')
     for orientation in ('portrait','landscape-r','landscape-l'):
         land=orientation!='portrait'
         routes={'settings':'settings,tap:100:194' if land else 'settings,tap:100:230',
@@ -52,6 +52,11 @@ with tempfile.TemporaryDirectory() as folder:
                 captures=re.findall(r'ui_frame=(\d+) settings=(-?\d+) tab=(\d+) fonts=(\d+)',after)
                 expected=[('0','0','0')] if route=='appearance' else [('9','1','0'),('-1' if route=='home' else '0','0','0')]
                 assert [frame[1:] for frame in captures]==expected,(script,out)
+                if route=='appearance' and change and not land:
+                    # 当前阅读字体的长名称不得贴住重置按钮。/ Long reading font names must leave space before Reset.
+                    index=re.findall(r'ui_frame=(\d+)',before)[-1]
+                    data=(frames/f'frame-{int(index):04d}.pgm').read_bytes().split(b'\n255\n',1)[1]
+                    assert all(data[y*684+522:y*684+532]==b'\xff'*10 for y in range(376,406)),(script,index)
                 if route!='appearance' and not change:
                     initial=re.findall(r'ui_frame=(\d+) settings=9 tab=1',before)[-1]
                     def pixels(index):
