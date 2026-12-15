@@ -1,5 +1,9 @@
 # PicoNano 构建、运行与验证
 
+## v1.4.5 存储往返验证
+
+在带 Git 标签、CMake、Ninja、tar 和主机测试依赖的 Linux 环境执行 `python3 tools/test_rollback_145.py`。脚本核对标签提交 4b5970f8，解出原版源码，分别链接两版主机核心，在临时目录执行原版、新版、原版、新版四次读写。随后截断最新统计和进度槽，由两个版本分别验证上一槽。仅使用合成数据。设备实存冲突、TF 备份、物理掉电和活动 OTA 槽不在此测试范围。
+
 ## 正式发布交接与本机收尾
 
 每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
