@@ -62,9 +62,7 @@ static pn_status_t files(pn_reading_stats_t *s,const pn_book_id_t *id,const pn_m
     char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX],name[80]="reading";
     if(id){memcpy(name,"reading-",8);for(unsigned i=0;i<32;i++)snprintf(name+8+2*i,3,"%02x",id->sha256[i]);}
     if(snprintf(a,sizeof a,"%s/%s.a",s->root,name)>=(int)sizeof a || snprintf(b,sizeof b,"%s/%s.b",s->root,name)>=(int)sizeof b)return PN_LIMIT;
-    pn_status_t status=pn_journal_files_init(f,s->media,lease,a,b,io);
-    if(status==PN_OK && id)pn_journal_counter_io(io);
-    return status;
+    return pn_journal_files_init(f,s->media,lease,a,b,io);
 }
 pn_status_t pn_reading_stats_init(pn_reading_stats_t *s,pn_media_t *media,const char *root){
     if(!s || !media || !root || !*root)return PN_INVALID;
@@ -74,6 +72,8 @@ pn_status_t pn_reading_stats_init(pn_reading_stats_t *s,pn_media_t *media,const 
 pn_status_t pn_reading_stats_load(pn_reading_stats_t *s){
     if(!s || !s->media)return PN_INVALID;
     if(s->loaded)return PN_OK;
+    pn_status_t restored=pn_journal_restore_counters(s->media,s->root,s->restore_admit);
+    if(restored!=PN_OK)return restored;
     pn_media_lease_t lease;pn_status_t status=pn_media_acquire(s->media,PN_MEDIA_READ,&lease);if(status!=PN_OK)return status;
     pn_journal_files_t f;pn_journal_io_t io;pn_record_t r;status=files(s,NULL,&lease,&f,&io);if(status==PN_OK)status=pn_journal_load(&io,&r);
     (void)pn_media_release(s->media,&lease);

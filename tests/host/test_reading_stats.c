@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <sys/stat.h>
 #define MONDAY UINT64_C(1792339200000)
 static pn_reading_stats_t fresh(pn_media_t *media,const char *root){pn_reading_stats_t s;assert(pn_reading_stats_init(&s,media,root)==PN_OK);return s;}
 static void cleanup(const char *root){DIR *d=opendir(root);assert(d);struct dirent *e;char p[512];while((e=readdir(d)))if(strcmp(e->d_name,".") && strcmp(e->d_name,"..")){snprintf(p,sizeof p,"%s/%s",root,e->d_name);assert(!unlink(p));}assert(!closedir(d) && !rmdir(root));}
@@ -54,6 +55,7 @@ static void monthly(pn_media_t *media){
     assert(month.day_ms[30]==1000);
     cleanup(root);
 }
+static pn_status_t deny_restore(void){return PN_LIMIT;}
 int main(void){
     char path[]="/tmp/pn-reading-XXXXXX";assert(mkdtemp(path));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     pn_book_id_t a={{1}},b={{2}};pn_reading_stats_t s=fresh(&media,path);assert(!s.loaded && !s.has_book && !s.dirty);
@@ -98,22 +100,30 @@ int main(void){
     assert(pn_media_acquire(&media,PN_MEDIA_READ,&held)==PN_OK);
     pn_recent_snapshot_t recent;assert(pn_recent_files(&files,&media,&held,path,&io)==PN_OK && pn_recent_load(&io,&pool,&recent)==PN_OK);
     assert(recent.count==1 && !memcmp(&recent.items[0].book,&a,sizeof a));assert(pn_media_release(&media,&held)==PN_OK && !pool.used);
-    // 旧档迁移和反向导出，模拟双份并存时的掉电及冲突。/ Migrate and export a legacy archive, simulating interruption and divergent copies.
-    char old_a[384],old_b[384];
-    snprintf(old_a,sizeof old_a,"%s/reading-07%062u.a",path,0u);
-    snprintf(old_b,sizeof old_b,"%s/reading-07%062u.b",path,0u);
-    assert(!pn_media_acquire(&media,PN_MEDIA_WRITE,&held));
-    assert(!pn_journal_files_init(&files,&media,&held,old_a,old_b,&io));
-    uint8_t counters[168]={0};memcpy(counters,"PNRB",4);counters[4]=1;counters[8]=7;
-    assert(!pn_journal_save(&io,counters,sizeof counters));
-    assert(!pn_journal_counter_move(&files,0,false) && access(old_a,F_OK));
-    assert(!pn_journal_counter_move(&files,0,true) && !access(old_a,F_OK));
-    pn_record_t exported;assert(!pn_journal_load(&io,&exported) && !memcmp(counters,exported.payload,sizeof counters));
-    assert(!pn_journal_counter_move(&files,0,false));
-    counters[40]=1;assert(!pn_journal_save(&io,counters,sizeof counters));
-    assert(pn_journal_counter_move(&files,0,false)==PN_STALE_JOB && !access(old_a,F_OK));
-    pn_journal_counter_io(&io);assert(pn_journal_load(&io,&exported)==PN_CORRUPT);
-    assert(!pn_media_release(&media,&held));
+    // 单条桶，原格式应在换书后直接可读。/ One-row historical bucket, legacy slots readable after switching.
+    char legacy[384],bucket_path[384],stage[384];
+    snprintf(legacy,sizeof legacy,"%s/reading-07%062u.a",path,0u);
+    snprintf(bucket_path,sizeof bucket_path,"%s/rs7.a",path);
+    snprintf(stage,sizeof stage,"%s/rs.restore",path);
+    uint8_t blob[204]={0};memcpy(blob,"PNC1",4);blob[4]=204;
+    memcpy(blob+16,"PNJR",4);blob[20]=1;blob[22]=168;blob[24]=1;
+    memcpy(blob+32,"PNRB",4);blob[36]=1;blob[40]=7;
+    put32(blob+200,0x3419f3a3u);put32(blob+8,0x2144df1cu);put32(blob+12,0xe63894b5u);
+    FILE *fp=fopen(bucket_path,"wb");assert(fp && fwrite(blob,1,sizeof blob,fp)==sizeof blob && !fclose(fp));
+    assert(pn_journal_restore_counters(&media,path,deny_restore)==PN_LIMIT && !access(bucket_path,F_OK) && access(legacy,F_OK));
+    assert(!mkdir(stage,0700));
+    assert(pn_journal_restore_counters(&media,path,NULL)==PN_IO && !access(bucket_path,F_OK) && access(legacy,F_OK));
+    assert(!rmdir(stage));
+    fp=fopen(legacy,"wb");assert(fp && fwrite(blob+16,1,188,fp)==188 && !fclose(fp));
+    assert(!pn_journal_restore_counters(&media,path,NULL) && access(bucket_path,F_OK));
+    fp=fopen(bucket_path,"wb");assert(fp && fwrite(blob,1,sizeof blob,fp)==sizeof blob && !fclose(fp));
+    fp=fopen(legacy,"r+b");assert(fp && !fseek(fp,56,SEEK_SET) && fputc(1,fp)==1 && !fclose(fp));
+    s=fresh(&media,path);assert(pn_reading_stats_load(&s)==PN_STALE_JOB && !s.loaded && !access(bucket_path,F_OK));
+    fp=fopen(legacy,"ab");assert(fp && fputc(1,fp)==1 && !fclose(fp));
+    assert(pn_journal_restore_counters(&media,path,NULL)==PN_CORRUPT && !access(bucket_path,F_OK));
+    assert(!unlink(legacy) && !pn_journal_restore_counters(&media,path,NULL));
+    uint8_t restored[188];fp=fopen(legacy,"rb");
+    assert(fp && fread(restored,1,188,fp)==188 && !memcmp(restored,blob+16,188) && !fclose(fp));
     char fpath[512];for(unsigned i=0;i<2;i++){snprintf(fpath,sizeof fpath,"%s/reading.%c",path,'a'+i);FILE *f=fopen(fpath,"wb");assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));}
     s=fresh(&media,path);assert(pn_reading_stats_select(&s,&a)==PN_CORRUPT && !s.loaded && !s.has_book);assert(pn_reading_stats_save(&s,10000,true)==PN_OK && !s.dirty);
     assert(!pn_media_active(&media));cleanup(path);monthly(&media);

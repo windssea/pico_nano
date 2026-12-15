@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     pn_media_t *media; ///< 内部状态介质，owner串行调用 / Internal state medium; serialized owner calls
     char root[PN_JOURNAL_PATH_MAX-80]; ///< 已存在状态目录 / Existing state directory
+    pn_counter_admit_fn restore_admit; ///< 恢复写入的可选空间检查 / Optional capacity check for restore writes
     pn_reading_book_t book; ///< 全局日志中的最新书籍事务 / Latest book transaction in the global journal
     uint64_t global_ms[PN_READING_MONTH_DAYS]; ///< 以本地日序取模的全局时长 / Global dwell indexed by local day ordinal modulo capacity
     uint32_t global_latest; ///< 最近记录的本地日序，零表示无数据 / Latest recorded local day ordinal, zero when empty

@@ -28,10 +28,10 @@ typedef struct {
     pn_media_lease_t lease; ///< 调用期间必须有效 / Must remain valid during calls
     char paths[2][PN_JOURNAL_PATH_MAX]; ///< 调用方专有路径 / Caller-owned paths
 } pn_journal_files_t;
-/// 仅用于 reading-<sha> 的固定长度单书统计，兼读原文件。/ Fixed-size per-book counters only, with legacy file fallback.
-void pn_journal_counter_io(pn_journal_io_t *);
-/// 单槽原样迁移或反向导出；核对完整记录后才移除旧副本。/ Migrate one slot or export it back, retiring legacy bytes only after exact verification.
-pn_status_t pn_journal_counter_move(pn_journal_files_t *,unsigned,bool);
+/// 恢复新文件前检查介质余量。/ Check available capacity before restoring a file.
+typedef pn_status_t (*pn_counter_admit_fn)(void);
+/// 独占恢复历史统计桶，分歧原样保留。/ Recover old counter buckets exclusively, preserving divergent copies.
+pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_counter_admit_fn admit);
 /// 读取最新完整记录；错误不改输出；未知版本和I/O错误阻止猜测。
 /// Read newest complete record; errors preserve output; unknown versions and I/O errors prevent guessing.
 pn_status_t pn_journal_load(const pn_journal_io_t *io, pn_record_t *record);
