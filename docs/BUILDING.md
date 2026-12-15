@@ -4,6 +4,16 @@
 
 在带 Git 标签、CMake、Ninja、tar 和主机测试依赖的 Linux 环境执行 `python3 tools/test_rollback_145.py`。脚本核对标签提交 4b5970f8，解出原版源码，分别链接两版主机核心，在临时目录执行原版、新版、原版、新版四次读写。随后截断最新统计和进度槽，由两个版本分别验证上一槽。仅使用合成数据。设备实存冲突、TF 备份、物理掉电和活动 OTA 槽不在此测试范围。
 
+### 旧开发版统计分歧的私有恢复
+
+只在来源已独立核实、时间顺序明确、同一设备未切换其他存储分支的只读镜像副本上使用。按时间顺序传入提取出的 `progress` 目录，包含分桶前、分桶中和完成后的最新快照。文件名与原始字节必须保留。脚本检查 PNJR、PNC1、版本、CRC、键、全局序号、逐槽历史与原记录不变性。它无法鉴别伪造或缺失的历史，不能替代取证。
+
+```sh
+python3 tools/counter_evidence.py before/progress during/progress after/progress --output build-dev/private-pairs.txt
+```
+
+输出仅包含记录对的 SHA-256，每行一项，不能覆盖已有文件。按实际历史追加中间快照，不可为通过检查伪造记录。主机和专用诊断配置使用相同的 `-DPN_COUNTER_EVIDENCE_FILE=/absolute/path/to/private-pairs.txt`，独立构建目录并先在完整副本上验证。证据清单、私有镜像、构建日志和实际数据副本都只留在忽略目录。正式构建不得设置此参数。证据缺失、历史回退、旧槽变化或归档不一致时停止，保留全部原件。未核实 TF 数据和用户进度前不能将通过副本测试视为刷写许可。
+
 ## 正式发布交接与本机收尾
 
 每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
