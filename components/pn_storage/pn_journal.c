@@ -122,6 +122,117 @@ static pn_status_t file_write_impl(void *ctx, unsigned slot, const uint8_t *data
     s=allowed(files,true); if (s!=PN_OK) return s;
     return error ? PN_IO:PN_OK;
 }
+// 单书统计保留原始 PNJR 字节。A、B 不共用文件，桶内最多 21 条。/ Keep raw PNJR book counters, separating A/B into buckets of at most 21 records.
+#define COUNTER_ROW 188u
+#define COUNTER_LIMIT 21u
+#define COUNTER_HEADER 16u
+#define COUNTER_BYTES (COUNTER_HEADER+COUNTER_ROW*COUNTER_LIMIT)
+static pn_status_t counter_key(const pn_journal_files_t *files,unsigned slot,char *path,uint8_t *id){
+    const char *src=files->paths[slot],*name=strrchr(src,'/');
+    if(!name || strlen(++name)!=74 || memcmp(name,"reading-",8) || name[72]!='.' || name[73]!="ab"[slot])return PN_INVALID;
+    static const char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<32;i++){
+        const char *a=strchr(hex,name[8+2*i]),*b=strchr(hex,name[9+2*i]);
+        if(!a || !b)return PN_INVALID;
+        id[i]=(uint8_t)((a-hex)*16+(b-hex));
+    }
+    int n=snprintf(path,PN_JOURNAL_PATH_MAX,"%.*srs%u.%c",(int)(name-src),src,id[0]%8,"ab"[slot]);
+    return n>0 && n<PN_JOURNAL_PATH_MAX?PN_OK:PN_LIMIT;
+}
+static bool counter_valid(const uint8_t *row){
+    return !memcmp(row,"PNJR",4) && get_le(row+4,2)==1 && get_le(row+6,2)==168 && get_le(row+8,8) &&
+           !memcmp(row+16,"PNRB",4) && get_le(row+20,4)==1 && get_le(row+184,4)==crc32(row,184);
+}
+static pn_status_t counter_load(const char *path,const uint8_t *id,uint8_t *buf,size_t *n,size_t *at){
+    FILE *f=fopen(path,"rb");*n=*at=COUNTER_HEADER;
+    if(!f)return errno==ENOENT?PN_EMPTY:PN_IO;
+    size_t len=fread(buf,1,COUNTER_BYTES,f);int extra=fgetc(f);bool error=ferror(f);
+    if(fclose(f) || error)return PN_IO;
+    if(extra!=EOF || len<=COUNTER_HEADER || (len-COUNTER_HEADER)%COUNTER_ROW || memcmp(buf,"PNC1",4) ||
+       get_le(buf+4,4)!=len || get_le(buf+8,4)!=crc32(buf+COUNTER_HEADER,len-COUNTER_HEADER) || get_le(buf+12,4)!=crc32(buf,12))return PN_CORRUPT;
+    *n=*at=len;
+    for(size_t i=COUNTER_HEADER;i<len;i+=COUNTER_ROW){
+        if(!counter_valid(buf+i) || buf[i+24]%8!=id[0]%8)return PN_CORRUPT;
+        if(!memcmp(buf+i+24,id,32)){if(*at!=len)return PN_CORRUPT;*at=i;}
+    }
+    return *at==len?PN_EMPTY:PN_OK;
+}
+static pn_status_t counter_read(void *ctx,unsigned slot,uint8_t *out,size_t cap,size_t *size){
+    pn_journal_files_t *files=ctx;char path[PN_JOURNAL_PATH_MAX];uint8_t id[32],buf[COUNTER_BYTES];size_t n,at;
+    pn_status_t legacy=file_read_impl(ctx,slot,out,cap,size);
+    if(legacy!=PN_OK && legacy!=PN_EMPTY && legacy!=PN_CORRUPT)return legacy;
+    pn_status_t s=counter_key(files,slot,path,id);if(s!=PN_OK)return s;
+    s=counter_load(path,id,buf,&n,&at);
+    if(s==PN_EMPTY)return legacy;
+    if(s!=PN_OK)return s==PN_CORRUPT && legacy==PN_OK?legacy:s;
+    if(cap<COUNTER_ROW)return PN_LIMIT;
+    if(legacy==PN_OK){
+        if(*size!=COUNTER_ROW || !counter_valid(out) || memcmp(out+24,id,32))return PN_CORRUPT;
+        uint64_t old=get_le(out+8,8),packed=get_le(buf+at+8,8);
+        if(old==packed && memcmp(out,buf+at,COUNTER_ROW))return PN_CORRUPT;
+        if(old>=packed)return PN_OK;
+    }
+    memcpy(out,buf+at,COUNTER_ROW);*size=COUNTER_ROW;return allowed(files,false);
+}
+static pn_status_t counter_write(void *ctx,unsigned slot,const uint8_t *data,size_t size){
+    pn_journal_files_t *files=ctx;char path[PN_JOURNAL_PATH_MAX],tmp[PN_JOURNAL_PATH_MAX+5];
+    uint8_t id[32],buf[COUNTER_BYTES];size_t n,at;
+    pn_status_t s=allowed(files,true);if(s!=PN_OK)return s;
+    s=counter_key(files,slot,path,id);if(s!=PN_OK)return s;
+    if(size!=COUNTER_ROW || !counter_valid(data) || memcmp(id,data+24,32))return PN_CORRUPT;
+    s=counter_load(path,id,buf,&n,&at);
+    if(s!=PN_OK && s!=PN_EMPTY)return s;
+    if(at==COUNTER_BYTES)return file_write_impl(ctx,slot,data,size);
+    if(at==n)n+=COUNTER_ROW;
+    memcpy(buf+at,data,size);memcpy(buf,"PNC1",4);put_le(buf+4,n,4);
+    put_le(buf+8,crc32(buf+COUNTER_HEADER,n-COUNTER_HEADER),4);put_le(buf+12,crc32(buf,12),4);
+    snprintf(tmp,sizeof tmp,"%s.tmp",path);
+    FILE *f=fopen(tmp,"wb");if(!f)return PN_IO;
+    bool bad=fwrite(buf,1,n,f)!=n || fflush(f) || fsync(fileno(f));
+    if(fclose(f) || bad)return PN_IO;
+    f=fopen(tmp,"rb");if(!f)return PN_IO;
+    uint8_t check[256];
+    for(size_t i=0;i<n && !bad;i+=sizeof check){
+        size_t count=n-i<sizeof check?n-i:sizeof check;
+        bad=fread(check,1,count,f)!=count || memcmp(buf+i,check,count);
+    }
+    if(fgetc(f)!=EOF || ferror(f))bad=true;
+    if(fclose(f) || bad)return PN_IO;
+    s=allowed(files,true);if(s!=PN_OK)return s;
+    if(rename(tmp,path))return PN_IO;
+    return allowed(files,true);
+}
+pn_status_t pn_journal_counter_move(pn_journal_files_t *files,unsigned slot,bool restore){
+    if(!files || slot>1)return PN_INVALID;
+    pn_status_t s=allowed(files,true);if(s!=PN_OK)return s;
+    char path[PN_JOURNAL_PATH_MAX];uint8_t id[32],buf[COUNTER_BYTES],old[COUNTER_ROW];size_t n,at,len;
+    s=counter_key(files,slot,path,id);if(s!=PN_OK)return s;
+    pn_status_t legacy=file_read_impl(files,slot,old,sizeof old,&len);
+    if(legacy!=PN_EMPTY && legacy!=PN_OK)return legacy;
+    if(legacy==PN_OK && (len!=sizeof old || !counter_valid(old) || memcmp(old+24,id,32)))return PN_CORRUPT;
+    s=counter_load(path,id,buf,&n,&at);
+    if(s!=PN_OK && s!=PN_EMPTY)return s;
+    if(s==PN_OK && legacy==PN_OK && memcmp(old,buf+at,sizeof old))return PN_STALE_JOB;
+    if(restore){
+        if(s!=PN_OK || legacy==PN_OK)return s;
+        s=file_write_impl(files,slot,buf+at,sizeof old);
+        if(s==PN_OK)s=file_read_impl(files,slot,old,sizeof old,&len);
+    }else{
+        if(legacy!=PN_OK)return legacy;
+        if(s==PN_EMPTY){
+            if(at==COUNTER_BYTES)return PN_LIMIT;
+            s=counter_write(files,slot,old,sizeof old);
+            if(s==PN_OK)s=counter_load(path,id,buf,&n,&at);
+        }
+    }
+    if(s!=PN_OK)return s;
+    if(len!=sizeof old || memcmp(old,buf+at,sizeof old))return PN_CORRUPT;
+    s=allowed(files,true);if(s!=PN_OK || restore)return s;
+    return remove(files->paths[slot])?PN_IO:PN_OK;
+}
+void pn_journal_counter_io(pn_journal_io_t *io){
+    io->read=counter_read;io->write_sync=counter_write;
+}
 static pn_status_t file_read(void *ctx,unsigned slot,uint8_t *out,size_t cap,size_t *size){
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"storage.read");
     pn_status_t status=file_read_impl(ctx,slot,out,cap,size);pn_profile_end(&span,status);return status;

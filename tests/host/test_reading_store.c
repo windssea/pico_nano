@@ -67,15 +67,16 @@ int main(int argc,char **argv){
     assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_IO && !evictions && space_calls==calls);fail_directory_read=0;
     fail_directory_close=true;assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_IO && !evictions && space_calls==calls);fail_directory_close=false;
     assert(!access(a,F_OK) && !access(b,F_OK) && !access(page,F_OK) && !access(unknown,F_OK));
-    available=0;assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_OK && evictions==1 && !strcmp(removed,page));
-    assert(!access(a,F_OK) && !access(b,F_OK) && !access(unknown,F_OK));
-    // 只有实际清理事件与随后missing组成“被清理”证据；最初missing仍无这种历史。/ Only a real eviction followed by missing proves cleanup; the initial missing has no such history.
-    assert(pn_reading_root_load(page,"PNRR",hashes,NULL,"test.root")==PN_EMPTY && missing==2);
-    assert(pn_reading_root_load(a,"PNBR",hashes,NULL,"test.root")==PN_OK && pn_reading_root_load(b,"PNBR",hashes,NULL,"test.root")==PN_OK);
-    available=0;assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_OK && evictions==2 && !strcmp(removed,b));
-    assert(!access(a,F_OK) && !access(unknown,F_OK) && pn_reading_root_load(b,"PNBR",hashes,NULL,"test.root")==PN_EMPTY && missing==3);
-    assert(pn_reading_store_room(&media,&lease,argv[1],target,true,16385)==PN_EMPTY && evictions==2);
-    assert(pn_reading_store_room(&media,&lease,argv[1],target,false,16u*1024u*1024u+1u)==PN_EMPTY && evictions==2);
+    // 真实空闲块跌至 16 后，20 块才恢复准入；无需逐条牺牲内联根。/ Once down to 16 free blocks, resume only at 20 without sacrificing inline roots.
+    for(unsigned blocks=0;blocks<20;blocks++){
+        available=4096u*blocks;
+        assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_EMPTY && !evictions);
+    }
+    available=4096u*20;
+    assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_OK && !evictions);
+    assert(!access(page,F_OK) && !access(a,F_OK) && !access(b,F_OK) && !access(unknown,F_OK));
+    assert(pn_reading_store_room(&media,&lease,argv[1],target,true,16385)==PN_EMPTY && !evictions);
+    assert(pn_reading_store_room(&media,&lease,argv[1],target,false,16u*1024u*1024u+1u)==PN_EMPTY && !evictions);
     // 重现多书导入时持续低空间；可信根和 TF 表都不能被其他书的可选缓存挤掉。
     // Simulate persistent low space during bulk import. Preserve both halves of another book's proof.
     char proof[384],packet[384],frame[384];
@@ -87,10 +88,10 @@ int main(int argc,char **argv){
         assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_EMPTY);
         assert(pn_reading_store_room(&media,&lease,argv[1],frame,false,4096)==PN_EMPTY);
     }
-    assert(!access(proof,F_OK) && !access(packet,F_OK) && evictions==2);
+    assert(!access(proof,F_OK) && !access(packet,F_OK) && !evictions);
     available=1024u*1024u;
-    assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_OK && evictions==2);
-    detach_on_capacity=&media;assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_STALE_MEDIA && evictions==2);
+    assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_OK && !evictions);
+    detach_on_capacity=&media;assert(pn_reading_store_room(&media,&lease,argv[1],target,true,152)==PN_STALE_MEDIA && !evictions);
     assert(pn_media_release(&media,&lease)==PN_OK);pn_reading_store_space_ports(NULL,NULL,NULL);pn_profile_port(NULL,NULL,NULL);
-    puts("reading store: missing/corrupt/IO separated, real eviction traced, frame-first retention and same-book proof protection passed");return 0;
+    puts("reading store: missing/corrupt/IO separated, block hysteresis and same-book proof protection passed");return 0;
 }

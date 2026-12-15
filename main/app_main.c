@@ -27,6 +27,7 @@
 #include "pn_turn_transition.h"
 #include "pn_epub_app.h"
 #include "pn_epub.h"
+#include <dirent.h>
 #include "pn_source_blocks.h"
 #include "device_upload_storage.h"
 #include "pn_bootstrap.h"
@@ -2292,6 +2293,32 @@ static bool identity_warm_start(const char *path,pn_book_format_t format){
 }
 /// 最近两书在首页安静800ms后复核；原未知书焦点300ms、整页2秒的轮转门保留。
 /// Reverify two recent home books after 800 quiet ms; keep the unknown-book focus 300 ms/bulk two-second rotation gates.
+static bool migrate_counter(void){
+    static DIR *dir;static bool done;
+    if(done)return false;
+    if(!dir){
+        uint64_t space;
+        if(index_space(NULL,&space)!=PN_OK || space<18u*4096u)return false;
+        dir=opendir("/data/progress");if(!dir){done=true;return false;}
+    }
+    for(unsigned i=0;i<8;i++){
+        struct dirent *e=readdir(dir);
+        if(!e){closedir(dir);dir=NULL;done=true;return false;}
+        if(strlen(e->d_name)!=74 || memcmp(e->d_name,"reading-",8) || e->d_name[72]!='.' ||
+           (e->d_name[73]!='a' && e->d_name[73]!='b'))continue;
+        char a[112],b[112];snprintf(a,sizeof a,"/data/progress/%.72s.a",e->d_name);strcpy(b,a);b[strlen(b)-1]='b';
+        unsigned slot=e->d_name[73]=='b';
+        pn_media_lease_t lease={0};pn_journal_files_t files;pn_journal_io_t io;
+        pn_status_t s=pn_media_acquire(&data_media,PN_MEDIA_WRITE,&lease);
+        if(s==PN_OK)s=pn_journal_files_init(&files,&data_media,&lease,a,b,&io);
+        if(s==PN_OK)s=pn_journal_counter_move(&files,slot,false);
+        if(lease.ticket)(void)pn_media_release(&data_media,&lease);
+        uint64_t space;
+        if(s!=PN_OK || index_space(NULL,&space)!=PN_OK || space<18u*4096u){closedir(dir);dir=NULL;done=true;}
+        return true;
+    }
+    return true;
+}
 static bool tick_identity(uint64_t now){
     static bool powered;
     bool supply=prebuild_power();
@@ -2313,6 +2340,7 @@ static bool tick_identity(uint64_t now){
         if(s==PN_OK)identity_cache_store();else ESP_LOGW(TAG,"Identity precompute stopped: %d",(int)s);
         return true;
     }
+    if(supply && now-last_input>=5000 && migrate_counter())return true;
     if(now<identity_next_scan)return false;
     identity_next_scan=now+250;
     if(home_mode && shelf_draw_valid && panel_known && now-last_input>=800u){

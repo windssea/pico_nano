@@ -141,8 +141,10 @@ pn_status_t pn_page_index_use_tf(pn_page_index_t *h,pn_media_t *media,const pn_m
     int trusted=snprintf(i->trust_path,sizeof i->trust_path,"%s/%s.pnrt",i->directory,key);if(trusted<0 || (size_t)trusted>=sizeof i->trust_path)return PN_LIMIT;
     i->trust_media=i->media;i->trust_lease=i->lease;
     s=pn_cache_file_load(i->trust_media,&i->trust_lease,i->trust_path,tf_trust_candidate,i);if(s!=PN_OK && !pn_cache_file_miss(s))return s;
+    if(i->count && !i->backup_loaded && !i->dirty)strcpy(i->legacy,i->path);
     strcpy(i->directory,directory);strcpy(i->path,path);i->media=media;i->lease=*lease;i->tf=true;i->tf_next=tf_live;tf_live=i;
     s=pn_cache_file_load(media,lease,i->path,tf_load_candidate,i);
+    if(s==PN_OK)i->legacy[0]=0;
     if(pn_cache_file_miss(s)){i->dirty=i->count;memset(i->changed,1,i->count);return PN_OK;}return s;
 }
 static bool tf_near(index_t *i,uint32_t section,uint64_t before,bool strict,pn_page_index_entry_t *out){

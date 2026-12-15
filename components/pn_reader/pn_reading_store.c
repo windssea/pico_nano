@@ -95,6 +95,8 @@ typedef struct {
     unsigned phase,entries,eligible,kept,removed;
     bool create,quota_cleanup;
 } admission_t;
+// 片内按 4 KiB 实占块触发迟滞，避免删除内联小文件仍无块归还。/ Apply hysteresis in physical 4 KiB blocks, avoiding cascades of inline-file deletions.
+static bool pressure;
 static uint64_t quota(const volume_t *v){return v->state?16384u:16u*1024u*1024u;}
 static pn_status_t admission_checked(const admission_t *a){
     pn_status_t s=pn_cancel_checkpoint();
@@ -170,6 +172,12 @@ static pn_status_t admission_advance(admission_t *a){
         a->phase=a->total>quota(v)-v->need?ROOM_VERIFY:ROOM_CAPACITY;a->quota_cleanup=a->phase==ROOM_VERIFY;return PN_BUSY;
     case ROOM_CAPACITY:{
         uint64_t free_bytes;s=capacity(v->directory,v->state,&free_bytes);if(s==PN_OK)s=admission_checked(a);if(s!=PN_OK)return s;
+        if(v->state){
+            uint64_t blocks=free_bytes/4096u;
+            if(blocks<=16u)pressure=true;
+            if(blocks>=20u)pressure=false;
+            if(pressure)return PN_EMPTY;
+        }
         if(a->total<=quota(v)-v->need && free_bytes>=v->need+(v->state?65536u:512u*1024u)){
             if(++a->current==a->count)return PN_OK;
             a->removed=0;a->start=a->prefix=a->volumes[a->current].directory[0]=='/'?1u:0u;

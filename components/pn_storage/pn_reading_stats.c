@@ -62,7 +62,9 @@ static pn_status_t files(pn_reading_stats_t *s,const pn_book_id_t *id,const pn_m
     char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX],name[80]="reading";
     if(id){memcpy(name,"reading-",8);for(unsigned i=0;i<32;i++)snprintf(name+8+2*i,3,"%02x",id->sha256[i]);}
     if(snprintf(a,sizeof a,"%s/%s.a",s->root,name)>=(int)sizeof a || snprintf(b,sizeof b,"%s/%s.b",s->root,name)>=(int)sizeof b)return PN_LIMIT;
-    return pn_journal_files_init(f,s->media,lease,a,b,io);
+    pn_status_t status=pn_journal_files_init(f,s->media,lease,a,b,io);
+    if(status==PN_OK && id)pn_journal_counter_io(io);
+    return status;
 }
 pn_status_t pn_reading_stats_init(pn_reading_stats_t *s,pn_media_t *media,const char *root){
     if(!s || !media || !root || !*root)return PN_INVALID;

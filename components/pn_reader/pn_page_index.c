@@ -33,6 +33,7 @@ struct page_index {
     uint8_t changed[PN_PAGE_INDEX_MAX]; ///< 每槽未提交标记，随窗口移动，不重复写已保存页 / Per-slot dirty flags follow the window, avoiding rewrites of saved pages
     size_t build_slot;bool build_slot_known; ///< 游标槽位缓存，避免每个排版小步骤扫描PSRAM窗口 / Cached cursor slot avoids scanning the PSRAM window on every layout step
     pn_page_index_entry_t build_saved;bool build_saved_valid; ///< 最后已提交编译游标，窗口压力时保守回退 / Last committed build cursor for conservative pressure recovery
+    char legacy[PN_JOURNAL_PATH_MAX]; ///< 仅在 TF 完整回读后退役可再生索引 / Retire a regenerable index only after verified TF publication
     bool blocked,backup_loaded; ///< 可选写失败本会话退避，以及完整验证的备份来源 / Session backoff after optional write failure and fully validated backup provenance
     bool tf,disk_valid,disk_backup,trust_known,trust_backup; ///< 后端、整表验证和可信根来源 / Backend, whole-table validation and trusted-root provenance
     uint32_t disk_count;uint64_t blocked_writes;void *writer;index_t *tf_next; ///< 磁盘页数、有界写任务与活动pin链 / Disk pages, bounded writer and active pin chain
@@ -205,7 +206,16 @@ static pn_status_t quota(index_t *i,size_t incoming){
 }
 static pn_status_t index_flush(pn_page_index_t *h,bool force){
     if(!h || !h->impl)return PN_EMPTY;
-    if(((index_t *)h->impl)->tf)return tf_flush(h->impl,force);
+    if(((index_t *)h->impl)->tf){
+        index_t *index=h->impl;
+        pn_status_t result=tf_flush(index,force);
+        if(result==PN_OK && *index->legacy && !index->dirty && !index->writer && index->disk_valid &&
+           pn_media_validate(index->trust_media,&index->trust_lease)==PN_OK &&
+           checked(index)==PN_OK && index_read(index,index->legacy,false)==PN_OK){
+            (void)remove(index->legacy);index->legacy[0]=0;
+        }
+        return result;
+    }
     index_t *i=h->impl;if(i->blocked || !i->dirty || (!force && i->dirty<16))return PN_EMPTY;
     pn_status_t s=checked(i);if(s!=PN_OK)return s;if(mkdir(i->directory,0700) && errno!=EEXIST)return PN_IO;
     s=quota(i,HEADER+RECORD*i->count);if(s!=PN_OK)return s;

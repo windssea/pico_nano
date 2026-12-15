@@ -98,6 +98,22 @@ int main(void){
     assert(pn_media_acquire(&media,PN_MEDIA_READ,&held)==PN_OK);
     pn_recent_snapshot_t recent;assert(pn_recent_files(&files,&media,&held,path,&io)==PN_OK && pn_recent_load(&io,&pool,&recent)==PN_OK);
     assert(recent.count==1 && !memcmp(&recent.items[0].book,&a,sizeof a));assert(pn_media_release(&media,&held)==PN_OK && !pool.used);
+    // 旧档迁移和反向导出，模拟双份并存时的掉电及冲突。/ Migrate and export a legacy archive, simulating interruption and divergent copies.
+    char old_a[384],old_b[384];
+    snprintf(old_a,sizeof old_a,"%s/reading-07%062u.a",path,0u);
+    snprintf(old_b,sizeof old_b,"%s/reading-07%062u.b",path,0u);
+    assert(!pn_media_acquire(&media,PN_MEDIA_WRITE,&held));
+    assert(!pn_journal_files_init(&files,&media,&held,old_a,old_b,&io));
+    uint8_t counters[168]={0};memcpy(counters,"PNRB",4);counters[4]=1;counters[8]=7;
+    assert(!pn_journal_save(&io,counters,sizeof counters));
+    assert(!pn_journal_counter_move(&files,0,false) && access(old_a,F_OK));
+    assert(!pn_journal_counter_move(&files,0,true) && !access(old_a,F_OK));
+    pn_record_t exported;assert(!pn_journal_load(&io,&exported) && !memcmp(counters,exported.payload,sizeof counters));
+    assert(!pn_journal_counter_move(&files,0,false));
+    counters[40]=1;assert(!pn_journal_save(&io,counters,sizeof counters));
+    assert(pn_journal_counter_move(&files,0,false)==PN_STALE_JOB && !access(old_a,F_OK));
+    pn_journal_counter_io(&io);assert(pn_journal_load(&io,&exported)==PN_CORRUPT);
+    assert(!pn_media_release(&media,&held));
     char fpath[512];for(unsigned i=0;i<2;i++){snprintf(fpath,sizeof fpath,"%s/reading.%c",path,'a'+i);FILE *f=fopen(fpath,"wb");assert(f && fwrite("bad",1,3,f)==3 && !fclose(f));}
     s=fresh(&media,path);assert(pn_reading_stats_select(&s,&a)==PN_CORRUPT && !s.loaded && !s.has_book);assert(pn_reading_stats_save(&s,10000,true)==PN_OK && !s.dirty);
     assert(!pn_media_active(&media));cleanup(path);monthly(&media);
