@@ -434,7 +434,7 @@ pn_status_t pn_w_status_named(pn_font_t *font,pn_frame_t *frame,const char *left
 }
 pn_status_t pn_w_status(pn_font_t *font,pn_frame_t *frame){return pn_w_status_named(font,frame,NULL);}
 enum { LAND_BACK_X=24,LAND_BACK_W=208,LAND_HEADER_Y=12,LAND_HEADER_CTL_H=54,LAND_ACTION_X=760,LAND_ACTION_W=176 };
-static pn_status_t landscape_header(pn_font_t *font,pn_frame_t *frame,const char *back,const char *title,const char *action){
+static pn_status_t landscape_header(pn_font_t *font,pn_frame_t *frame,const char *back,const char *title,const char *action,unsigned style){
     int original=font->pixels;
     pn_status_t s=pn_font_size(font,24);
     if(s==PN_OK)s=draw_status_right(font,frame,39,48);
@@ -455,14 +455,14 @@ static pn_status_t landscape_header(pn_font_t *font,pn_frame_t *frame,const char
     }
     if(s==PN_OK && action){
         s=pn_font_size(font,24);
-        if(s==PN_OK)s=pn_w_button(font,frame,action,LAND_ACTION_X,LAND_HEADER_Y,LAND_ACTION_W,LAND_HEADER_CTL_H,PN_W_SELECTED);
+        if(s==PN_OK)s=pn_w_button(font,frame,action,LAND_ACTION_X,LAND_HEADER_Y,LAND_ACTION_W,LAND_HEADER_CTL_H,style);
     }
     pn_frame_rect(frame,PN_UI_MARGIN,PN_W_LAND_HEADER_H-2,frame->width-2*PN_UI_MARGIN,1,PN_UI_RULE);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_w_header(pn_font_t *font,pn_frame_t *frame,const char *back,const char *title,const char *action){
     if(!font || !font->impl || !frame || !title)return PN_INVALID;
-    if(frame->width==1216)return landscape_header(font,frame,back,title,action);
+    if(frame->width==1216)return landscape_header(font,frame,back,title,action,PN_W_SELECTED);
     if(!back)back="";
     int original=font->pixels,fw=frame->width;
     // 顶部：状态带，其下导航行：25px清晰炭黑返回、32px居中加粗标题、右侧可选主按钮；左右留32px边距的1px细底线。
@@ -755,3 +755,47 @@ pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t ac
     return PN_OK;
 }
 int pn_w_navigation_hit(int x,int y){return pn_w_tabbar_hit(4,pn_w_nav_y(),pn_w_nav_h(),x,y);}
+
+enum { SIDE_X=32, SIDE_BACK_Y=60, SIDE_Y=146, SIDE_W=220, SIDE_H=62, SIDE_PITCH=76 };
+
+pn_status_t pn_w_sidebar(pn_font_t *font,pn_frame_t *f,const char *back,const char *const *labels,unsigned count,unsigned active,unsigned disabled){
+    int original=font->pixels;
+    pn_status_t s=pn_font_size(font,26);
+    pn_frame_rect(f,272,60,1,584,PN_UI_RULE);
+    pn_frame_rect(f,SIDE_X,129,SIDE_W,1,PN_UI_RULE);
+    if(s==PN_OK)s=pn_w_button(font,f,back,SIDE_X,SIDE_BACK_Y,SIDE_W,SIDE_H,0);
+    for(unsigned i=0;i<count && s==PN_OK;i++)
+        s=pn_w_button(font,f,labels[i],SIDE_X,SIDE_Y+(int)i*SIDE_PITCH,SIDE_W,SIDE_H,
+                      disabled&(1u<<i)?PN_W_DISABLED:i==active?PN_W_SELECTED:0);
+    pn_status_t restored=pn_font_size(font,original);
+    return s==PN_OK?restored:s;
+}
+int pn_w_sidebar_hit(unsigned count,unsigned disabled,int x,int y){
+    if(x<SIDE_X || x>=SIDE_X+SIDE_W)return -1;
+    if(y>=SIDE_BACK_Y && y<SIDE_BACK_Y+SIDE_H)return PN_W_SIDE_BACK;
+    if(y<SIDE_Y)return -1;
+    int rel=y-SIDE_Y,slot=rel/SIDE_PITCH;
+    return (unsigned)slot<count && rel%SIDE_PITCH<SIDE_H && !(disabled&(1u<<slot))?slot:-1;
+}
+pn_status_t pn_w_settings_group(pn_font_t *font,pn_frame_t *f,const char *title,const char *const *labels,unsigned count,unsigned active,unsigned disabled){
+    if(!pn_ui_landscape()){
+        pn_status_t s=pn_w_header(font,f,"< 设置",title,NULL);
+        return s==PN_OK?pn_w_tabs_ex(font,f,labels,count,active,disabled,PN_W_TABS_Y,PN_W_TABS_H):s;
+    }
+    int original=font->pixels;
+    pn_status_t s=pn_w_status(font,f);
+    if(s==PN_OK)s=pn_w_sidebar(font,f,"返回设置",labels,count,active,disabled);
+    if(s==PN_OK)s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,labels[active],PN_W_SETTINGS_X,109,PN_W_SETTINGS_W,PN_ALIGN_LEFT,PN_UI_INK,true);
+    pn_status_t restored=pn_font_size(font,original);
+    return s==PN_OK?restored:s;
+}
+int pn_w_settings_group_hit(unsigned count,unsigned disabled,int x,int y){
+    return pn_ui_landscape()?pn_w_sidebar_hit(count,disabled,x,y):pn_w_tabs_hit_ex(count,disabled,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+}
+
+pn_status_t pn_w_reset_header(pn_font_t *font,pn_frame_t *f,const char *back,const char *title,const char *reset){
+    if(!f || f->width!=1216)return pn_w_header(font,f,back,title,reset);
+    if(!font || !font->impl || !f->pixels || !title)return PN_INVALID;
+    return landscape_header(font,f,back,title,reset,0);
+}

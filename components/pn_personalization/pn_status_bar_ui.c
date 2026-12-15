@@ -80,9 +80,9 @@ pn_status_t pn_status_bar_ui_picker_modal(pn_font_t *font,pn_frame_t *f,const ch
             int col=(int)(i%2u),row=(int)(i/2u);
             int rx=mx+24+col*col_w+(col?12:0),rw=col_w-12;
             int ry=my+92+row*row_h;
-            if((int)i==current)pn_w_round_fill(f,rx-4,ry+4,rw,row_h-8,8,PN_UI_SURFACE);
-            s=pn_w_text_ex(font,f,items[i],rx+8,ry+35,rw-48,PN_ALIGN_LEFT,PN_UI_INK,(int)i==current);
-            if((int)i==current)pn_w_icon(f,PN_ICON_CHECK,rx+rw-34,ry+15,24,PN_UI_INK);
+            if((int)i==current)pn_w_round_fill(f,rx-4,ry+4,rw,row_h-8,8,PN_UI_INK);
+            s=pn_w_text_ex(font,f,items[i],rx+8,ry+35,rw-48,PN_ALIGN_LEFT,(int)i==current?PN_UI_PAPER:PN_UI_INK,(int)i==current);
+            if((int)i==current)pn_w_icon(f,PN_ICON_CHECK,rx+rw-34,ry+15,24,PN_UI_PAPER);
             if(row+1<rows)pn_frame_rect(f,rx,ry+row_h-1,rw-8,1,13);
         }
         pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
@@ -118,6 +118,7 @@ int pn_status_bar_ui_picker_hit(unsigned count,int x,int y,int base_cmd,int clos
         if(x<mx || x>=mx+mw || y<my || y>=my+mh)return close_cmd;
         if(y>=my+92 && y<my+92+rows*row_h){
             int row=(y-(my+92))/row_h;
+            if(x<mx+20 || x>=mx+mw-20 || (x>=mx+mw/2-8 && x<mx+mw/2+8))return -1;
             int col=(x>=mx+mw/2)?1:0;
             unsigned idx=(unsigned)(row*2+col);
             if(idx<count)return base_cmd+(int)idx;

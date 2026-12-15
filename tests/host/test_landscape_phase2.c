@@ -614,8 +614,8 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
         pn_viewport_draw_divider(&frame, &plan, plan.body.y);
         assert(count_non_white(&frame) == 0u);
 
-        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 660, 626) == PN_SETUI_GUTTER_DEC);
-        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1140, 626) == PN_SETUI_GUTTER_INC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 520, 552) == PN_SETUI_GUTTER_DEC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1130, 552) == PN_SETUI_GUTTER_INC);
 
         assert(pn_vertical_upright_ascii('A') && pn_vertical_upright_ascii('z') && pn_vertical_upright_ascii('5'));
         assert(pn_vertical_full_cell('A') && pn_vertical_full_cell('z'));
@@ -931,9 +931,17 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
 
     // Keys Tab 0..3 + Gesture wireframe hit & 2-column modal hit
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS, noop_present, NULL) == PN_OK);
+    // 分类间隔、旧顶栏和禁用项不可触发。/ Gaps, the old header and disabled choices must be inert.
+    assert(pn_settings_ui_hit(&sui,32,60)==PN_SETUI_BACK);
+    assert(pn_settings_ui_hit(&sui,251,121)==PN_SETUI_BACK);
+    assert(pn_settings_ui_hit(&sui,252,121)==-1 && pn_settings_ui_hit(&sui,32,122)==-1);
+    assert(pn_settings_ui_hit(&sui,120,40)==-1 && pn_settings_ui_hit(&sui,120,218)==-1);
+    assert(pn_settings_ui_hit(&sui,120,222)==PN_SETUI_KEYS_TAB+1);
+    assert(pn_settings_ui_hit(&sui,120,435)==PN_SETUI_KEYS_TAB+3);
+    assert(pn_settings_ui_hit(&sui,120,436)==-1);
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 1, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 300, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
-    assert(pn_settings_ui_hit(&sui, 916, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
+    assert(pn_settings_ui_hit(&sui, 430, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
+    assert(pn_settings_ui_hit(&sui, 1046, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN, noop_present, NULL) == PN_OK);
     // Pick PN_GACT_LOCK (action index 10 -> row 5, col 0 in 2-col modal: mx=218, my=99, y=99+92+5*54+27=488)
     assert(pn_settings_ui_hit(&sui, 318, 488) == PN_SETUI_GACT_PICK + PN_GACT_LOCK);
@@ -942,11 +950,12 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
 
     // Tap zone 4+3 grid hit in Tab 2
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 2, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 700, 320) == PN_SETUI_TAP_ZONE_PICK + 2); // THREE_COL
+    assert(pn_settings_ui_hit(&sui, 848, 320) == PN_SETUI_TAP_ZONE_PICK + 2); // THREE_COL
     assert(pn_settings_ui_event(&sui, PN_SETUI_TAP_ZONE_PICK + 2, noop_present, NULL) == PN_OK);
     // Tab 3 (Excerpts & Auto-turn)
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 3, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 900, 290) == PN_SETUI_SHAKE_TOGGLE);
+    if(!sui.gestures.shake_turn)assert(pn_settings_ui_hit(&sui,610,498)==-1);
+    assert(pn_settings_ui_hit(&sui, 900, 390) == PN_SETUI_SHAKE_TOGGLE);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     // Status Bar 2-column matrix + 2-col slot modal
@@ -958,8 +967,14 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     // Lock, Refresh, Appearance, Home Banner, Home Motto, WiFi, BLE, About, Global Style subpages
+    assert(pn_settings_ui_event(&sui,PN_SETUI_REFRESH,noop_present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&sui,100,140)==-1 && pn_settings_ui_hit(&sui,888,140)==-1);
+    assert(pn_settings_ui_hit(&sui,910,140)==PN_SETUI_FULL_REFRESH);
+    assert(pn_settings_ui_hit(&sui,300,140)==PN_SETUI_LEVEL+1);
+    assert(pn_settings_ui_hit(&sui,1120,434)==PN_SETUI_ORIENT_LAND_L);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_BACK,noop_present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_LOCK, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 800, 280) == PN_SETUI_DOUBLE_TAP_WAKE);
+    assert(pn_settings_ui_hit(&sui, 800, 370) == PN_SETUI_DOUBLE_TAP_WAKE);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_APPEARANCE, noop_present, NULL) == PN_OK);
@@ -975,7 +990,9 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_WIFI, noop_present, NULL) == PN_OK);
-    assert(pn_settings_ui_hit(&sui, 760, 280) == PN_SETUI_WIFI_SCAN);
+    assert(pn_settings_ui_hit(&sui,120,260)==PN_SETUI_NET_TAB+1);
+    assert(pn_settings_ui_hit(&sui,1000,266)==-1);
+    assert(pn_settings_ui_hit(&sui, 1000, 210) == PN_SETUI_WIFI_SCAN);
     assert(pn_settings_ui_event(&sui, PN_SETUI_NET_TAB + 1, noop_present, NULL) == PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
@@ -984,6 +1001,11 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_event(&sui, PN_SETUI_BACK, noop_present, NULL) == PN_OK);
 
     assert(pn_settings_ui_event(&sui, PN_SETUI_GLOBAL_STYLE, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui,130,250)==PN_SETUI_GSTYLE_TAB+1);
+    assert(pn_settings_ui_hit(&sui,130,390)==PN_SETUI_GSTYLE_PREVIEW);
+    assert(pn_settings_ui_hit(&sui,130,580)==-1);
+    assert(pn_settings_ui_hit(&sui,846,44)==-1);
+    assert(pn_settings_ui_hit(&sui,1080,86)==PN_SETUI_GSTYLE_RESET);
     // 模拟全局竖排详调，跨方向读回显式零值。/ Tap global vertical steppers and reload explicit zeros in portrait.
     assert(pn_settings_ui_event(&sui, PN_SETUI_DIRECTION_V, noop_present, NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSTYLE_MARGINS, noop_present, NULL)==PN_OK);

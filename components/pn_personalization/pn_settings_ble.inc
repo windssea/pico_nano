@@ -235,8 +235,7 @@ static pn_status_t draw_ble_tab(su_t *u) {
     ble_normalize_selection(u);
     const pn_bt_view_model_t *ble = &u->ble;
     static const char *const net_tabs[2] = {"WiFi 网络", "蓝牙翻页器"};
-    pn_status_t s = pn_w_header(font, f, "< 设置", "网络与蓝牙", NULL);
-    if (s == PN_OK) s = pn_w_tabs(font, f, net_tabs, 2u, 1u, PN_W_TABS_Y, PN_W_TABS_H);
+    pn_status_t s = pn_w_settings_group(font,f,"网络与蓝牙",net_tabs,2,1,0);
     bool land = (f->width == 1216 && f->height == 684);
     int orig = font->pixels;
 
@@ -293,34 +292,34 @@ static pn_status_t draw_ble_tab(su_t *u) {
     if (land) {
         // 横屏双栏：左列总开关+状态+扫描+提示，右列已配对列表+连接/按键配置/忘记操作。
         // Landscape 2-column: left toggle/status/scan/tip, right paired list + connect/learn/forget actions.
-        pn_w_round_fill(f, 32, 222, 564, 78, PN_UI_CARD_RADIUS, PN_UI_PAPER);
-        pn_w_round_stroke(f, 32, 222, 564, 78, PN_UI_CARD_RADIUS, 1.5f, PN_UI_CARD_STROKE);
+        pn_w_round_fill(f, 292, 146, 380, 78, PN_UI_CARD_RADIUS, PN_UI_PAPER);
+        pn_w_round_stroke(f, 292, 146, 380, 78, PN_UI_CARD_RADIUS, 1.5f, PN_UI_CARD_STROKE);
         if (s == PN_OK) s = pn_font_size(font, 26);
-        if (s == PN_OK) s = pn_w_text_ex(font, f, "启用蓝牙翻页器", 54, 270, 420, PN_ALIGN_LEFT, PN_UI_INK, true);
-        pn_w_toggle(f, 596 - 22 - 64, 222 + (78 - 36) / 2, ble->wanted);
+        if (s == PN_OK) s = pn_w_text_ex(font, f, "启用蓝牙翻页器", 314, 194, 272, PN_ALIGN_LEFT, PN_UI_INK, true);
+        pn_w_toggle(f, 672 - 22 - 64, 146 + (78 - 36) / 2, ble->wanted);
 
-        pn_w_round_fill(f, 32, 314, 564, 108, PN_UI_RADIUS, PN_UI_SURFACE);
-        pn_frame_rect(f, 42, 328, 4, 80, PN_UI_INK);
+        pn_w_round_fill(f, 292, 242, 380, 148, PN_UI_RADIUS, PN_UI_SURFACE);
+        pn_frame_rect(f, 302, 256, 4, 120, PN_UI_INK);
         if (s == PN_OK) s = pn_font_size(font, 24);
-        if (s == PN_OK) s = pn_w_text_ex(font, f, title, 58, 350, 520, PN_ALIGN_LEFT, PN_UI_INK, true);
+        if (s == PN_OK) s = pn_w_text_ex(font, f, title, 312, 278, 340, PN_ALIGN_LEFT, PN_UI_INK, true);
         if (s == PN_OK) s = pn_font_size(font, 19);
-        if (s == PN_OK) s = pn_w_text_lines_ex(font, f, detail, 58, 380, 520, 2u, 26, PN_UI_MUTED, false);
+        if (s == PN_OK) s = pn_w_text_lines_ex(font, f, detail, 312, 312, 340, 3u, 26, PN_UI_MUTED, false);
 
         if (s == PN_OK) s = pn_font_size(font, 25);
-        if (s == PN_OK) s = pn_w_button(font, f, "扫描附近翻页器", 32, 438, 564, 72, can_scan ? PN_W_SELECTED : PN_W_DISABLED);
+        if (s == PN_OK) s = pn_w_button(font, f, "扫描附近翻页器", 292, 410, 380, 72, can_scan ? PN_W_SELECTED : PN_W_DISABLED);
 
-        pn_w_round_fill(f, 32, 526, 564, 96, 14, PN_UI_SURFACE);
-        pn_w_round_stroke(f, 32, 526, 564, 96, 14, 1.0f, 12);
+        pn_w_round_fill(f, 292, 502, 380, 126, 14, PN_UI_SURFACE);
+        pn_w_round_stroke(f, 292, 502, 380, 126, 14, 1.0f, 12);
         if (s == PN_OK) s = pn_font_size(font, 20);
-        if (s == PN_OK) s = pn_w_text_lines_ex(font, f, msg, 50, 564, 528, 2u, 30, 4, false);
+        if (s == PN_OK) s = pn_w_text_lines_ex(font, f, msg, 312, 538, 340, 3u, 30, 4, false);
 
-        if(s==PN_OK)s=pn_w_group_in(font,f,"已配对设备",620,564,237);
-        int row_h = 70, list_y = 250, list_h = (int)(count ? count : 1u) * row_h;
-        pn_w_round_fill(f, 620, list_y, 564, list_h, PN_UI_CARD_RADIUS, PN_UI_PAPER);
-        pn_w_round_stroke(f, 620, list_y, 564, list_h, PN_UI_CARD_RADIUS, 1.5f, PN_UI_CARD_STROKE);
+        if(s==PN_OK)s=pn_w_group_in(font,f,"已配对设备",692,492,162);
+        int row_h = 84, list_y = 182, list_h = (int)(count ? count : 1u) * row_h;
+        pn_w_round_fill(f, 692, list_y, 492, list_h, PN_UI_CARD_RADIUS, PN_UI_PAPER);
+        pn_w_round_stroke(f, 692, list_y, 492, list_h, PN_UI_CARD_RADIUS, 1.5f, PN_UI_CARD_STROKE);
         if (count == 0u) {
             if (s == PN_OK) s = pn_font_size(font, 22);
-            if (s == PN_OK) s = pn_w_text_ex(font, f, "尚未配对翻页器 · 点左侧扫描添加", 642, list_y + 42, 520, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+            if (s == PN_OK) s = pn_w_text_ex(font, f, "尚未配对翻页器 · 点左侧扫描添加", 712, list_y + 42, 452, PN_ALIGN_LEFT, PN_UI_MUTED, false);
         } else {
             for (unsigned i = 0; i < count && s == PN_OK; i++) {
                 uint8_t slot = slots[i];
@@ -328,8 +327,8 @@ static pn_status_t draw_ble_tab(su_t *u) {
                 bool selected = (slot == u->ble_selected_slot);
                 bool connected = (ble->state == PN_BT_READY && ble->active_slot == slot);
                 if (selected) {
-                    pn_w_round_fill(f, 626, ry + 5, 552, row_h - 10, 12, PN_UI_SURFACE);
-                    pn_w_round_stroke(f, 626, ry + 5, 552, row_h - 10, 12, 2.0f, PN_UI_INK);
+                    pn_w_round_fill(f, 698, ry + 5, 480, row_h - 10, 12, PN_UI_INK);
+                    pn_w_round_stroke(f, 698, ry + 5, 480, row_h - 10, 12, 2.0f, PN_UI_INK);
                 }
                 char pname[48];
                 ble_format_peer_label(ble, slot, pname, sizeof(pname));
@@ -338,23 +337,23 @@ static pn_status_t draw_ble_tab(su_t *u) {
                     : ble->peers[slot].state == PN_BT_PEER_FORGET_PENDING ? "等待清除配对密钥"
                     : (ble->has_learned_map[slot] ? "已配对 · 已自定义按键" : "已配对 · 未连接");
                 s = pn_font_size(font, 23);
-                if (s == PN_OK) s = pn_w_text_ex(font, f, pname, 642, ry + 30, 412, PN_ALIGN_LEFT, PN_UI_INK, selected || connected);
+                if (s == PN_OK) s = pn_w_text_ex(font, f, pname, 712, ry + 34, 350, PN_ALIGN_LEFT, selected?PN_UI_PAPER:PN_UI_INK, selected || connected);
                 if (s == PN_OK) s = pn_font_size(font, 18);
-                if (s == PN_OK) s = pn_w_text_ex(font, f, sub, 642, ry + 56, 412, PN_ALIGN_LEFT, PN_UI_MUTED, false);
+                if (s == PN_OK) s = pn_w_text_ex(font, f, sub, 712, ry + 64, 350, PN_ALIGN_LEFT, selected?PN_UI_PAPER:PN_UI_MUTED, false);
                 if (connected) {
                     pn_w_round_fill(f, 1076, ry + 18, 88, 34, 10, PN_UI_INK);
                     if (s == PN_OK) s = pn_font_size(font, 19);
                     if (s == PN_OK) s = pn_w_text_ex(font, f, "已连接", 1076, ry + 41, 88, PN_ALIGN_CENTER, PN_UI_PAPER, true);
                 } else if (selected) {
-                    pn_w_icon(f, PN_ICON_CHECK, 1138, ry + 23, 24, PN_UI_INK);
+                    pn_w_icon(f, PN_ICON_CHECK, 1138, ry + 30, 24, PN_UI_PAPER);
                 }
-                if (i + 1u < count) pn_frame_rect(f, 642, ry + row_h - 1, 520, 1, PN_UI_SELECT);
+                if (i + 1u < count) pn_frame_rect(f, 712, ry + row_h - 1, 452, 1, PN_UI_SELECT);
             }
         }
         if (s == PN_OK) s = pn_font_size(font, 23);
-        if (s == PN_OK) s = pn_w_button(font, f, sel_connected ? "断开" : "连接", 620, 556, 176, 66, can_conn ? 0u : PN_W_DISABLED);
-        if (s == PN_OK) s = pn_w_button(font, f, "按键配置", 814, 556, 176, 66, can_learn ? 0u : PN_W_DISABLED);
-        if (s == PN_OK) s = pn_w_button(font, f, "忘记", 1008, 556, 176, 66, can_forget ? 0u : PN_W_DISABLED);
+        if (s == PN_OK) s = pn_w_button(font, f, sel_connected ? "断开" : "连接", 692, 556, 154, 66, can_conn ? 0u : PN_W_DISABLED);
+        if (s == PN_OK) s = pn_w_button(font, f, "按键配置", 861, 556, 154, 66, can_learn ? 0u : PN_W_DISABLED);
+        if (s == PN_OK) s = pn_w_button(font, f, "忘记", 1030, 556, 154, 66, can_forget ? 0u : PN_W_DISABLED);
     } else {
         /* 启用开关卡（y=224..312）。/ Master enable toggle card. */
         pn_w_round_fill(f, PN_UI_MARGIN, BLE_TOGGLE_Y, 620, BLE_TOGGLE_H, PN_UI_CARD_RADIUS, PN_UI_PAPER);
@@ -778,7 +777,7 @@ static int ble_tab_hit(const su_t *u, int x, int y) {
     if (u->ble_forget_modal) {
         return ble_confirm_modal_hit(x, y, PN_SETUI_BLE_FORGET_CANCEL, PN_SETUI_BLE_FORGET_OK);
     }
-    int tab = pn_w_tabs_hit(2u, PN_W_TABS_Y, PN_W_TABS_H, x, y);
+    int tab = pn_w_settings_group_hit(2,0,x,y);
     if (tab >= 0) return PN_SETUI_NET_TAB + tab;
     uint8_t slots[PN_BT_MAX_PEERS];
     unsigned count = ble_visible_peer_slots(ble, slots);
@@ -791,19 +790,19 @@ static int ble_tab_hit(const su_t *u, int x, int y) {
     bool can_forget = has_sel && ble->peers[u->ble_selected_slot].state != PN_BT_PEER_FORGET_PENDING;
     bool can_scan = ble->wanted && !wifi_busy && ble->block_reason != PN_BT_BLOCK_LOW_MEMORY;
     if (pn_ui_landscape()) {
-        if (x >= 32 && x < 596) {
-            if (y >= 222 && y < 300) return PN_SETUI_BLE_TOGGLE;
-            if (y >= 438 && y < 510 && can_scan) return PN_SETUI_BLE_SCAN;
+        if (x >= 292 && x < 672) {
+            if (y >= 146 && y < 224) return PN_SETUI_BLE_TOGGLE;
+            if (y >= 410 && y < 482 && can_scan) return PN_SETUI_BLE_SCAN;
         }
-        if (x >= 620 && x < 1184) {
-            if (count > 0u && y >= 250 && y < 250 + (int)count * 70) {
-                unsigned row = (unsigned)((y - 250) / 70);
+        if (x >= 692 && x < 1184) {
+            if (count > 0u && y >= 182 && y < 182 + (int)count * 84) {
+                unsigned row = (unsigned)((y - 182) / 84);
                 if (row < count) return PN_SETUI_BLE_PEER + (int)slots[row];
             }
             if (y >= 556 && y < 622) {
-                if (x >= 620 && x < 796 && can_conn) return PN_SETUI_BLE_CONNECT;
-                if (x >= 814 && x < 990 && can_learn) return PN_SETUI_BLE_LEARN;
-                if (x >= 1008 && x < 1184 && can_forget) return PN_SETUI_BLE_FORGET;
+                if (x >= 692 && x < 846 && can_conn) return PN_SETUI_BLE_CONNECT;
+                if (x >= 861 && x < 1015 && can_learn) return PN_SETUI_BLE_LEARN;
+                if (x >= 1030 && x < 1184 && can_forget) return PN_SETUI_BLE_FORGET;
             }
         }
         return -1;

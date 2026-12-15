@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'settings command=1200 status=0' in out and 'settings command=1083 status=0' in out,out
     assert 'settings command=1080 status=0' in out and 'font_manage command=1 status=0' in out,out
     for handedness in ('landscape-r','landscape-l'):
-        out=run('settings,tap:100:194,tap:1100:45,tap:850:45,tap:60:46,back,quit','--orientation',handedness)
+        out=run('settings,tap:100:194,tap:1100:45,tap:850:45,tap:1080:90,tap:60:90,back,quit','--orientation',handedness)
         assert out.count('settings command=56 status=0')==1,out
     # V2 锁屏与唤醒双页签：点「锁屏与唤醒」默认直达右侧「壁纸与遮罩」页签，顶栏切左 Tab 0 进入「锁屏与唤醒」参数页，再切回 Tab 1，返回回到设置首页。
     # V2 Lock & Wake 2-tab handoff: defaults to Wallpaper & Mask tab, switches left to Lock & Wake and back, Back returns to Settings root.

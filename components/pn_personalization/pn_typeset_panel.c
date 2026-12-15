@@ -273,17 +273,16 @@ static pn_status_t draw_style_cell(pn_font_t *font,pn_frame_t *f,unsigned index,
 /* 横屏排版面板常量（1216×684 左右分栏，左实时4组合预览+预设/分页，右3×3+2正交主控）。
  * Landscape typesetting panel constants (1216x684 split: left 4-combo live preview/presets/tabs, right orthogonal toggles + 3x3 grid). */
 enum {
-    LP_PREV_X = 32, LP_PREV_Y = 100, LP_PREV_W = 440, LP_PREV_H = 342, LP_PREV_HEAD_Y = 140,
-    LP_PRESET_Y = 454, LP_PRESET_H = 52,
-    LP_TAB_Y = 518, LP_TAB_H = 58,
-    LP_FOOT_Y = 588, LP_FOOT_H = 76,
-    LP_RIGHT_X = 492, LP_RIGHT_W = 692,
-    LP_TOG_W = 338, LP_TOG_H = 104, LP_TOG_GAP = 16,
-    LP_GRID_Y = 256, LP_GRID_ROW_PITCH = 118, LP_GRID_CELL_W = 220, LP_GRID_COL_PITCH = 236, LP_GRID_CELL_H = 104,
-    LP_ST_G0_Y = 160, LP_ST_R0_Y = 172, LP_ST_R1_Y = 268,
-    LP_ST_G1_Y = 384, LP_ST_R2_Y = 396, LP_ST_R3_Y = 492,
-    LP_ST_CELL_W = 338, LP_ST_CELL_H = 86,
-    LP_DIV_Y = 594, LP_DIV_H = 66, LP_DIV_SEG_X = 616, LP_DIV_SEG_W = 568
+    LP_PREV_X=32, LP_PREV_Y=306, LP_PREV_W=220, LP_PREV_H=188, LP_PREV_HEAD_Y=350,
+    LP_PRESET_Y=510, LP_PRESET_H=62, LP_PRESET_W=104, LP_PRESET_PITCH=76,
+    LP_FOOT_Y=592,
+    LP_RIGHT_X=PN_W_SETTINGS_X, LP_RIGHT_W=PN_W_SETTINGS_W,
+    LP_TOG_W=438, LP_TOG_H=104, LP_TOG_GAP=16,
+    LP_GRID_Y=248, LP_GRID_ROW_PITCH=114, LP_GRID_CELL_W=288, LP_GRID_COL_PITCH=302, LP_GRID_CELL_H=104,
+    LP_ST_R0_Y=134, LP_ST_R1_Y=222,
+    LP_ST_G1_Y=336, LP_ST_R2_Y=350, LP_ST_R3_Y=438,
+    LP_ST_CELL_W=438, LP_ST_CELL_H=76,
+    LP_DIV_Y=524, LP_DIV_H=56, LP_DIV_SEG_X=476, LP_DIV_SEG_W=692
 };
 
 static pn_status_t draw_land_seg(pn_font_t *font,pn_frame_t *f,const char *const *labels,unsigned count,int selected,int x,int y,int w,int h,bool disabled){
@@ -321,14 +320,13 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
     pn_w_round_fill(f,LP_PREV_X,LP_PREV_Y,LP_PREV_W,LP_PREV_H,16,PN_UI_PAPER);
     pn_w_round_stroke(f,LP_PREV_X,LP_PREV_Y,LP_PREV_W,LP_PREV_H,16,1.5f,9);
     pn_status_t s=pn_font_size(font,20);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?panel->book_scope:"全局排版预览",LP_PREV_X+14,LP_PREV_Y+28,268,PN_ALIGN_LEFT,5,true);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"全屏预览",LP_PREV_X+290,LP_PREV_Y+28,108,PN_ALIGN_RIGHT,PN_UI_INK,true);
-    pn_w_icon(f,PN_ICON_CHEVRON,LP_PREV_X+406,LP_PREV_Y+11,20,PN_UI_INK);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"全屏预览",LP_PREV_X+14,LP_PREV_Y+30,168,PN_ALIGN_LEFT,PN_UI_INK,true);
+    pn_w_icon(f,PN_ICON_CHEVRON,LP_PREV_X+184,LP_PREV_Y+12,20,PN_UI_INK);
     pn_frame_rect(f,LP_PREV_X+14,LP_PREV_HEAD_Y,LP_PREV_W-28,1,PN_UI_SELECT);
     if(s!=PN_OK)return s;
     if(panel->notice && *panel->notice){
         s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,panel->notice,LP_PREV_X+16,LP_PREV_HEAD_Y+46,LP_PREV_W-32,3,32,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,panel->notice,LP_PREV_X+16,LP_PREV_HEAD_Y+36,LP_PREV_W-32,4,30,PN_UI_INK,true);
         return s;
     }
     pn_font_t *sample=panel->body?panel->body:font;
@@ -424,18 +422,17 @@ static pn_status_t draw_land_style_cell(pn_font_t *font,pn_frame_t *f,unsigned i
     pn_w_round_fill(f,x+2,y+2,LP_ST_CELL_W-4,LP_ST_CELL_H,14,PN_UI_SELECT);
     pn_w_round_fill(f,x,y,LP_ST_CELL_W,LP_ST_CELL_H,14,PN_UI_PAPER);
     pn_w_round_stroke(f,x,y,LP_ST_CELL_W,LP_ST_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
+    pn_status_t s=pn_font_size(font,24);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+16,y+46,152,PN_ALIGN_LEFT,PN_UI_INK,true);
     if(style_cells[index].toggle){
-        pn_status_t s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+16,y+38,220,PN_ALIGN_LEFT,PN_UI_INK,true);
-        if(s==PN_OK && subtitle && *subtitle){s=pn_font_size(font,18);if(s==PN_OK)s=pn_w_text_ex(font,f,subtitle,x+16,y+68,220,PN_ALIGN_LEFT,5,false);}
-        pn_w_toggle(f,x+LP_ST_CELL_W-80,y+25,on);
-        return s;
+        if(s==PN_OK)s=pn_font_size(font,19);
+        if(s==PN_OK && subtitle)s=pn_w_text_ex(font,f,subtitle,x+156,y+45,190,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+        pn_w_toggle(f,x+LP_ST_CELL_W-80,y+20,on);
+    }else{
+        if(s==PN_OK)s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,value,x+168,y+46,222,PN_ALIGN_RIGHT,PN_UI_MUTED,false);
+        pn_w_icon(f,PN_ICON_CHEVRON,x+LP_ST_CELL_W-34,y+28,20,6);
     }
-    pn_status_t s=pn_font_size(font,20);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,label,x+16,y+30,276,PN_ALIGN_LEFT,5,false);
-    if(s==PN_OK)s=pn_font_size(font,23);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,value,x+16,y+66,276,PN_ALIGN_LEFT,PN_UI_INK,true);
-    pn_w_icon(f,PN_ICON_CHEVRON,x+LP_ST_CELL_W-34,y+33,20,6);
     return s;
 }
 
@@ -449,25 +446,31 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     unsigned tab=panel && panel->tab<PN_TYPESET_TAB_COUNT?panel->tab:PN_TYPESET_TAB_BASIC;
     pn_landscape_prefs_t lp=pn_landscape_prefs_active();
     bool dual=lp.columns==PN_LAND_COL_DUAL;
-    pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版","恢复默认");
+    pn_status_t s=pn_w_status(font,f);
+    if(s==PN_OK)s=pn_w_sidebar(font,f,panel->book_scope?"返回阅读":panel->from_home?"返回首页":"返回设置",tab_titles,2,tab,0);
+    if(s==PN_OK)s=pn_font_size(font,30);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?"本书排版":"全局排版",292,106,240,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_font_size(font,22);
+    if(s==PN_OK && panel->book_scope)s=pn_w_text_ex(font,f,panel->book_scope,536,104,440,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+    if(s==PN_OK)s=pn_w_button(font,f,"恢复默认",992,60,192,60,0);
     if(s==PN_OK)s=draw_landscape_preview(font,f,st,panel);
     int chosen=st->pixels==44 && st->line_percent==145 && st->gap_percent==40 && st->margin==32?0:st->pixels==36 && st->line_percent==125 && st->gap_percent==20 && st->margin==24?1:st->pixels==56 && st->line_percent==160 && st->gap_percent==40 && st->margin==32?2:-1;
     if(st->indent_em!=2)chosen=-1;
-    if(s==PN_OK)s=draw_land_seg(font,f,gpresets,4u,chosen,LP_PREV_X,LP_PRESET_Y,LP_PREV_W,LP_PRESET_H,false);
-    if(s==PN_OK)s=draw_land_seg(font,f,tab_titles,2u,(int)tab,LP_PREV_X,LP_TAB_Y,LP_PREV_W,LP_TAB_H,false);
+    if(s==PN_OK)s=pn_font_size(font,24);
+    for(int i=0;i<4 && s==PN_OK;i++)
+        s=pn_w_button(font,f,gpresets[i],LP_PREV_X+i%2*116,LP_PRESET_Y+i/2*LP_PRESET_PITCH,LP_PRESET_W,LP_PRESET_H,i==chosen?PN_W_SELECTED:0);
     if(s==PN_OK && !panel->book_scope){
         char summary[64];
         if(dual)snprintf(summary,sizeof summary,"当前：%s · 双栏 · 间距 %u px",st->vertical?"竖排":"横排",(unsigned)lp.gutter_px);
         else snprintf(summary,sizeof summary,"当前：%s · 单栏",st->vertical?"竖排":"横排");
-        pn_w_round_fill(f,LP_PREV_X,LP_FOOT_Y,LP_PREV_W,LP_FOOT_H,14,PN_UI_SURFACE);
-        pn_w_round_stroke(f,LP_PREV_X,LP_FOOT_Y,LP_PREV_W,LP_FOOT_H,14,1.0f,12);
+        pn_frame_rect(f,LP_RIGHT_X,LP_FOOT_Y,LP_RIGHT_W,1,PN_UI_RULE);
         s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,summary,LP_PREV_X+16,LP_FOOT_Y+46,LP_PREV_W-32,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,summary,536,104,440,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     }
     if(tab==PN_TYPESET_TAB_BASIC){
         // 顶部并排两张正交主控卡：阅读方向（横排/竖排）与分栏布局（单栏/双栏）。
         // Top orthogonal toggle cards side-by-side: Reading Direction (Horizontal/Vertical) and Column Layout (Single/Dual).
-        int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP,ty=138;
+        int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP,ty=132;
         pn_w_round_fill(f,lx+2,ty+2,LP_TOG_W-4,LP_TOG_H,14,PN_UI_SELECT);
         pn_w_round_fill(f,lx,ty,LP_TOG_W,LP_TOG_H,14,PN_UI_PAPER);
         pn_w_round_stroke(f,lx,ty,LP_TOG_W,LP_TOG_H,14,1.5f,9);
@@ -505,8 +508,6 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     char chapter[32];
     if(st->chapter_scale_percent)snprintf(chapter,sizeof chapter,"%u%%%s",(unsigned)st->chapter_scale_percent,st->chapter_bold?"·加粗":"");
     else snprintf(chapter,sizeof chapter,"%s",pn_style_has_chapter_body(st)?"自定义":"默认");
-    pn_w_round_fill(f,LP_RIGHT_X,LP_ST_G0_Y-18,4,18,2,PN_UI_INK);
-    if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"字体与装饰",LP_RIGHT_X+12,LP_ST_G0_Y,300,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
     pn_w_round_fill(f,LP_RIGHT_X,LP_ST_G1_Y-18,4,18,2,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,"阅读辅助与栏位",LP_RIGHT_X+12,LP_ST_G1_Y,300,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
     static const int lrows[4]={LP_ST_R0_Y,LP_ST_R1_Y,LP_ST_R2_Y,LP_ST_R3_Y};
@@ -536,8 +537,8 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
         pn_w_round_fill(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,PN_UI_PAPER);
         pn_w_round_stroke(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,1.5f,9);
         s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏间距",LP_RIGHT_X+18,LP_DIV_Y+42,160,PN_ALIGN_LEFT,PN_UI_INK,true);
-        int bw=84,bh=50,by=LP_DIV_Y+7,lx=LP_DIV_SEG_X,rx=LP_DIV_SEG_X+LP_DIV_SEG_W-bw;
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏间距",LP_RIGHT_X+18,LP_DIV_Y+36,160,PN_ALIGN_LEFT,PN_UI_INK,true);
+        int bw=84,bh=50,by=LP_DIV_Y+3,lx=LP_DIV_SEG_X,rx=LP_DIV_SEG_X+LP_DIV_SEG_W-bw;
         bool can_dec=lp.gutter_px>PN_LAND_GUTTER_MIN,can_inc=lp.gutter_px<PN_LAND_GUTTER_MAX;
         pn_w_round_fill(f,lx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,lx,by,bw,bh,10,1.5f,can_dec?8:12);
         pn_w_round_fill(f,rx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,rx,by,bw,bh,10,1.5f,can_inc?8:12);
@@ -545,7 +546,7 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
         pn_w_icon(f,PN_ICON_PLUS,rx+(bw-22)/2,by+(bh-22)/2,22,can_inc?PN_UI_INK:PN_UI_DISABLED);
         char gval[24];snprintf(gval,sizeof gval,"%u px",(unsigned)lp.gutter_px);
         if(s==PN_OK)s=pn_font_size(font,24);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,gval,lx+bw+8,LP_DIV_Y+42,rx-(lx+bw+16),PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,gval,lx+bw+8,LP_DIV_Y+36,rx-(lx+bw+16),PN_ALIGN_CENTER,PN_UI_INK,true);
     }
     return s;
 }
@@ -682,21 +683,23 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
 
 static int landscape_panel_hit(unsigned tab,int x,int y){
     if(x<0 || x>=1216 || y<0 || y>=684)return -1;
+    int side=pn_w_sidebar_hit(2,0,x,y);
+    if(side==PN_W_SIDE_BACK)return PN_SETUI_BACK;
+    if(side>=0)return PN_SETUI_GSTYLE_TAB+side;
+    if(x>=992 && x<1184 && y>=60 && y<120)return PN_SETUI_GSTYLE_RESET;
     if(x>=LP_PREV_X && x<LP_PREV_X+LP_PREV_W){
         if(y>=LP_PREV_Y && y<LP_PREV_Y+LP_PREV_H)return PN_SETUI_GSTYLE_PREVIEW;
-        if(y>=LP_PRESET_Y && y<LP_PRESET_Y+LP_PRESET_H){
-            int slot=(int)((unsigned)(x-LP_PREV_X)*4u/(unsigned)LP_PREV_W);
+        int dx=x-LP_PREV_X,dy=y-LP_PRESET_Y;
+        if(dy>=0 && dy<2*LP_PRESET_PITCH && dy%LP_PRESET_PITCH<LP_PRESET_H && dx%116<LP_PRESET_W){
+            int slot=dy/LP_PRESET_PITCH*2+dx/116;
             return slot==3?PN_LPICK_OPEN:PN_SETUI_GSTYLE_PRESET+slot;
-        }
-        if(y>=LP_TAB_Y && y<LP_TAB_Y+LP_TAB_H){
-            return PN_SETUI_GSTYLE_TAB+(x<LP_PREV_X+LP_PREV_W/2?PN_TYPESET_TAB_BASIC:PN_TYPESET_TAB_STYLE);
         }
         return -1;
     }
     if(x<LP_RIGHT_X || x>=LP_RIGHT_X+LP_RIGHT_W)return -1;
     if(tab==PN_TYPESET_TAB_BASIC){
         int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP;
-        if(y>=174 && y<242){
+        if(y>=168 && y<236){
             if(x>=lx && x<lx+LP_TOG_W)return x<lx+LP_TOG_W/2?PN_SETUI_DIRECTION_H:PN_SETUI_DIRECTION_V;
             if(x>=rx && x<rx+LP_TOG_W)return x<rx+LP_TOG_W/2?PN_SETUI_COLUMN_SINGLE:PN_SETUI_COLUMN_DUAL;
             return -1;
@@ -724,8 +727,8 @@ static int landscape_panel_hit(unsigned tab,int x,int y){
         }
         if(pn_landscape_dual_active() && y>=LP_DIV_Y && y<LP_DIV_Y+LP_DIV_H && x>=LP_DIV_SEG_X && x<LP_DIV_SEG_X+LP_DIV_SEG_W){
             int bw=96;
-            if(x<LP_DIV_SEG_X+bw)return PN_SETUI_GUTTER_DEC;
-            if(x>=LP_DIV_SEG_X+LP_DIV_SEG_W-bw)return PN_SETUI_GUTTER_INC;
+            if(x<LP_DIV_SEG_X+bw)return pn_landscape_prefs_active().gutter_px>PN_LAND_GUTTER_MIN?PN_SETUI_GUTTER_DEC:-1;
+            if(x>=LP_DIV_SEG_X+LP_DIV_SEG_W-bw)return pn_landscape_prefs_active().gutter_px<PN_LAND_GUTTER_MAX?PN_SETUI_GUTTER_INC:-1;
             return -1;
         }
     }

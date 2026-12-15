@@ -53,8 +53,7 @@ static pn_status_t draw_status_bar(pn_settings_ui_t *ui,su_t *u){
 
 /* 翻页与按键共用顶栏 + 4 页签栏。/ Shared header + 4-tab bar for "Page Turn & Keys". */
 static pn_status_t draw_keys_header(pn_font_t *font,pn_frame_t *f,unsigned tab){
-    pn_status_t s=pn_w_header(font,f,"< 设置","翻页与按键",NULL);
-    if(s==PN_OK)s=pn_w_tabs(font,f,keys_tab_labels,KEYS_TAB_COUNT,tab<KEYS_TAB_COUNT?tab:0u,PN_W_TABS_Y,PN_W_TABS_H);
+    pn_status_t s=pn_w_settings_group(font,f,"翻页与按键",keys_tab_labels,KEYS_TAB_COUNT,tab,0);
     return s;
 }
 
@@ -88,27 +87,25 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_KEYS);
     int orig=font->pixels;
     if(f->width>684){
-        // 横屏双栏：左列 KEY1/3 + KEY2 短按/长按，右列「竖排顺向翻页」开关 + 机身提示。
-        // Landscape 2-column: left column KEY1/3 + KEY2 short/long, right column vertical natural-turn toggle + scope note.
-        if(s==PN_OK)s=pn_w_group(font,f,"KEY1 / KEY3（阅读翻页）",226);
-        if(s==PN_OK)s=pn_w_segments_in(font,f,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)(g->key_map<PN_KEY_MAP_COUNT?g->key_map:0u),32,238,568,78,false);
-        if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键短按（阅读正文时）",350);
-        if(s==PN_OK)s=pn_w_segments_in(font,f,key2_short_names,key2_short_notes,5,(int)(g->key2_short_action<5u?g->key2_short_action:0u),32,362,568,78,false);
-        if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键长按（阅读正文时）",474);
-        if(s==PN_OK)s=pn_w_segments_in(font,f,key2_long_names,key2_long_notes,PN_KEY2_LONG_COUNT,(int)(g->key2_long_action<PN_KEY2_LONG_COUNT?g->key2_long_action:0u),32,486,568,78,false);
-        // 右列：竖排顺向翻页（独立持久化至 landscape_prefs）+ 横屏三键说明。
-        // Right column: vertical natural-order turn toggle (saved in landscape_prefs) + landscape 3-key note.
-        pn_w_card_rect(f,624,238,560,PN_W_CARD_ROW_H);
-        bool vflip=ui->landscape.vertical_flip_turn!=0u;
-        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"竖排顺向翻页",vflip?"竖排点按左侧/右滑翻下一页":"保持横向一致方向",NULL,-1,vflip?PN_ROW_ON:PN_ROW_OFF,624,238,560,PN_W_CARD_ROW_H,true);
-        pn_w_round_fill(f,624,362,560,202,16,PN_UI_SURFACE);
-        pn_w_round_stroke(f,624,362,560,202,16,1.0f,12);
-        pn_w_round_fill(f,636,380,4,166,2,4);
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,f,pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?"横屏三键说明（左手横屏）":"横屏三键说明（右手横屏）",654,404,516,PN_ALIGN_LEFT,PN_UI_INK,true);}
-        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?
-            "• 左侧三键由下至上：下键=上页、中键=自定义、上键=下页\n• 设置、目录与弹窗中长按中键固定返回\n• 电源键随时锁屏（自动保存）或唤醒":
-            "• 右侧三键由上至下：上键=上页、中键=自定义、下键=下页\n• 设置、目录与弹窗中长按中键固定返回\n• 电源键随时锁屏（自动保存）或唤醒",654,440,516,4,32,4,false);}
-        if(s==PN_OK && *u->message)s=note(u,u->message,616);
+        static const char *const labels[]={"两侧翻页键","中键短按","中键长按"};
+        const char *const *names[]={key_map_names,key2_short_names,key2_long_names};
+        const char *const *notes[]={key_map_notes,key2_short_notes,key2_long_notes};
+        const unsigned counts[]={PN_KEY_MAP_COUNT,5,PN_KEY2_LONG_COUNT};
+        const int choices[]={g->key_map,g->key2_short_action,g->key2_long_action};
+        for(int i=0;i<3 && s==PN_OK;i++){
+            int y=146+i*96;
+            s=pn_font_size(font,26);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,labels[i],292,y+48,184,PN_ALIGN_LEFT,PN_UI_INK,true);
+            if(s==PN_OK)s=pn_w_segments_in(font,f,names[i],notes[i],counts[i],choices[i],476,y,708,78,false);
+        }
+        bool flip=ui->landscape.vertical_flip_turn!=0u;
+        pn_w_card_rect(f,292,442,892,PN_W_CARD_ROW_H);
+        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"竖排顺向翻页",flip?"竖排点按左侧或右滑翻下一页":"保持与横排一致的翻页方向",NULL,-1,flip?PN_ROW_ON:PN_ROW_OFF,292,442,892,PN_W_CARD_ROW_H,true);
+        const char *tip=pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?
+            "左侧按键从下到上依次为 KEY1、中键、KEY3。设置、目录与弹窗中长按中键返回。":
+            "右侧按键从上到下依次为 KEY1、中键、KEY3。设置、目录与弹窗中长按中键返回。";
+        if(s==PN_OK)s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:tip,292,580,892,3,32,PN_UI_MUTED,false);
         pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
     }
     if(s==PN_OK)s=pn_w_group(font,f,"KEY1 / KEY3（阅读翻页）",KT_KEY_MAP_TITLE_Y);
@@ -144,22 +141,22 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
 /* ---------------- Tab 1: 屏幕手势 (KEYS_TAB_GESTURES) ---------------- */
 #define GS_SWIPE_Y 222
 #define GS_SWIPE_H 56
-#define GS_LAND_SWIPE_Y 214
-#define GS_LAND_SWIPE_H 48
+#define GS_LAND_SWIPE_Y 146
+#define GS_LAND_SWIPE_H 62
 
 static void gesture_pill_rect(int slot,int *rx,int *ry,int *rw,int *rh){
     if(pn_ui_landscape()){
         *rh=44;
         switch(slot){
-            case PN_GSLOT_TOP_DOWN:       *rx=510;*ry=304;*rw=196;break;
-            case PN_GSLOT_LEFT_EDGE_IN:   *rx=216;*ry=342;*rw=166;break;
-            case PN_GSLOT_RIGHT_EDGE_IN:  *rx=834;*ry=342;*rw=166;break;
-            case PN_GSLOT_SWIPE_UP:       *rx=502;*ry=358;*rw=212;break;
-            case PN_GSLOT_SWIPE_DOWN:     *rx=502;*ry=474;*rw=212;break;
-            case PN_GSLOT_LEFT_EDGE_VERT: *rx=216;*ry=460;*rw=166;break;
-            case PN_GSLOT_RIGHT_EDGE_VERT:*rx=834;*ry=460;*rw=166;break;
-            case PN_GSLOT_BOT_LEFT_UP:    *rx=298;*ry=540;*rw=176;break;
-            case PN_GSLOT_BOT_RIGHT_UP:   *rx=742;*ry=540;*rw=176;break;
+            case PN_GSLOT_TOP_DOWN:       *rx=640;*ry=304;*rw=196;break;
+            case PN_GSLOT_LEFT_EDGE_IN:   *rx=346;*ry=342;*rw=166;break;
+            case PN_GSLOT_RIGHT_EDGE_IN:  *rx=964;*ry=342;*rw=166;break;
+            case PN_GSLOT_SWIPE_UP:       *rx=632;*ry=358;*rw=212;break;
+            case PN_GSLOT_SWIPE_DOWN:     *rx=632;*ry=474;*rw=212;break;
+            case PN_GSLOT_LEFT_EDGE_VERT: *rx=346;*ry=460;*rw=166;break;
+            case PN_GSLOT_RIGHT_EDGE_VERT:*rx=964;*ry=460;*rw=166;break;
+            case PN_GSLOT_BOT_LEFT_UP:    *rx=428;*ry=540;*rw=176;break;
+            case PN_GSLOT_BOT_RIGHT_UP:   *rx=872;*ry=540;*rw=176;break;
             default:*rx=0;*ry=0;*rw=0;*rh=0;break;
         }
         return;
@@ -192,15 +189,15 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_GESTURES);
     int orig=font->pixels;
     if(f->width==1216 && f->height==684){
-        if(s==PN_OK)s=pn_w_segments(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,(int)(g->swipe_turn<PN_SWIPE_TURN_COUNT?g->swipe_turn:0u),GS_LAND_SWIPE_Y,GS_LAND_SWIPE_H);
-        // 横屏 16:9 机身线框（x=158..1058, y=276..620）。/ True 16:9 landscape device wireframe.
-        const int fx=158,fy=276,fw=900,fh=344;
+        if(s==PN_OK)s=pn_w_segments_in(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,(int)(g->swipe_turn<PN_SWIPE_TURN_COUNT?g->swipe_turn:0u),292,GS_LAND_SWIPE_Y,892,GS_LAND_SWIPE_H,false);
+        // 横屏手势示意图在右侧内容区内居中。/ Center the gesture diagram in the content area.
+        const int fx=296,fy=248,fw=884,fh=372;
         pn_w_round_fill(f,fx+2,fy+2,fw-4,fh,20,PN_UI_SELECT);
         pn_w_round_fill(f,fx,fy,fw,fh,20,PN_UI_PAPER);
         pn_w_round_stroke(f,fx,fy,fw,fh,20,1.5f,7);
         // 顶部下拉把手示意 / Top pull-down handle indicator
-        pn_w_round_fill(f,558,fy+2,100,20,8,6);
-        for(int d=0;d<5;d++){pn_frame_rect(f,603+d,fy+8+d,2,2,PN_UI_PAPER);pn_frame_rect(f,612-d,fy+8+d,2,2,PN_UI_PAPER);}
+        pn_w_round_fill(f,688,fy+2,100,20,8,6);
+        for(int d=0;d<5;d++){pn_frame_rect(f,733+d,fy+8+d,2,2,PN_UI_PAPER);pn_frame_rect(f,742-d,fy+8+d,2,2,PN_UI_PAPER);}
         // 左右整边内滑触发带与向内箭头 / Left & right full-edge inward swipe rails and arrows
         pn_w_round_stroke(f,fx-2,312,22,272,10,1.5f,8);
         pn_w_round_stroke(f,fx+fw-20,312,22,272,10,1.5f,8);
@@ -211,19 +208,19 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
             pn_frame_rect(f,fx+fw-23-d,358+d,2,2,6);pn_frame_rect(f,fx+fw-23-d,368-d,2,2,6);
         }
         // 左右垂直边缘滑动线 / Left & right vertical edge drag guides
-        pn_frame_rect(f,194,344,2,216,8);pn_frame_rect(f,1020,344,2,216,8);
-        pn_w_dot(f,195.0f,344.0f,4.0f,6);pn_w_dot(f,195.0f,560.0f,4.0f,6);
-        pn_w_dot(f,1021.0f,344.0f,4.0f,6);pn_w_dot(f,1021.0f,560.0f,4.0f,6);
+        pn_frame_rect(f,324,344,2,216,8);pn_frame_rect(f,1150,344,2,216,8);
+        pn_w_dot(f,325.0f,344.0f,4.0f,6);pn_w_dot(f,325.0f,560.0f,4.0f,6);
+        pn_w_dot(f,1151.0f,344.0f,4.0f,6);pn_w_dot(f,1151.0f,560.0f,4.0f,6);
         // 中心圆点与上下双向实心箭头 / Center dot with up/down arrowheads
-        pn_frame_rect(f,607,409,2,56,PN_UI_INK);
-        pn_w_dot(f,608.0f,437.0f,6.0f,PN_UI_INK);
+        pn_frame_rect(f,737,409,2,56,PN_UI_INK);
+        pn_w_dot(f,738.0f,437.0f,6.0f,PN_UI_INK);
         for(int d=0;d<6;d++){
-            pn_frame_rect(f,607-d,408+d,2*d+2,1,PN_UI_INK);
-            pn_frame_rect(f,607-d,466-d,2*d+2,1,PN_UI_INK);
+            pn_frame_rect(f,737-d,408+d,2*d+2,1,PN_UI_INK);
+            pn_frame_rect(f,737-d,466-d,2*d+2,1,PN_UI_INK);
         }
         // 底部左右上滑耳朵 / Bottom-left & bottom-right swipe-up ears
-        pn_w_round_stroke(f,326,fy+fh-24,120,24,10,1.5f,8);
-        pn_w_round_stroke(f,770,fy+fh-24,120,24,10,1.5f,8);
+        pn_w_round_stroke(f,456,fy+fh-24,120,24,10,1.5f,8);
+        pn_w_round_stroke(f,900,fy+fh-24,120,24,10,1.5f,8);
         if(s==PN_OK)s=pn_font_size(font,20);
         for(int slot=0;slot<PN_GSLOT_COUNT && s==PN_OK;slot++){
             s=draw_gesture_pill(font,f,slot,g->slots[slot]);
@@ -232,7 +229,7 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
             const char *tip=*u->message?u->message:
                 (g->swipe_turn==PN_SWIPE_TURN_TB?"已选上下滑动翻页，屏幕内上下滑优先翻页 · 横竖屏共享手势配置":"轻点任意方位胶囊自定义手势 · 横竖屏共享同一套配置，锁屏与全刷跨主页生效");
             s=pn_font_size(font,19);
-            if(s==PN_OK)s=pn_w_text_ex(font,f,tip,32,658,1152,PN_ALIGN_CENTER,5,false);
+            if(s==PN_OK)s=pn_w_text_ex(font,f,tip,292,658,892,PN_ALIGN_CENTER,5,false);
         }
         if(s==PN_OK && u->gesture_pick_slot>=0 && u->gesture_pick_slot<(int)PN_GSLOT_COUNT){
             s=draw_picker_modal(font,f,gslot_titles[u->gesture_pick_slot],"锁屏与立即全刷也适用于四个主页",gact_names,PN_GACT_COUNT,(int)g->slots[u->gesture_pick_slot]);
@@ -291,8 +288,8 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
 /* ---------------- Tab 2: 触控区域 (KEYS_TAB_TAP_ZONES) ---------------- */
 static void tap_zone_card_rect(unsigned i,int *cx,int *cy,int *cw,int *ch){
     if(pn_ui_landscape()){
-        if(i<4u){*cx=32+(int)i*292;*cy=244;*cw=276;*ch=202;return;}
-        *cx=32+(int)(i-4u)*390;*cy=462;*cw=372;*ch=202;return;
+        if(i<4u){*cx=292+(int)i*226;*cy=184;*cw=214;*ch=216;return;}
+        *cx=292+(int)(i-4u)*302;*cy=420;*cw=288;*ch=216;return;
     }
     if(i==6u){*cx=32;*cy=990;*cw=620;*ch=148;return;}
     int col=(int)(i%2u),row=(int)(i/2u);
@@ -371,7 +368,7 @@ static pn_status_t draw_keys_tab_tap_zones(pn_settings_ui_t *ui,su_t *u){
     pn_font_t *font=&u->font;pn_frame_t *f=&u->canvas;
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_TAP_ZONES);
     int orig=font->pixels;
-    if(s==PN_OK)s=pn_w_group(font,f,"轻点阅读正文时的翻页与菜单热区",f->width==1216?230:242);
+    if(s==PN_OK)s=pn_w_group_in(font,f,"轻点阅读正文时的翻页与菜单热区",f->width==1216?292:32,f->width==1216?892:620,f->width==1216?158:242);
     for(unsigned i=0;i<PN_TAP_ZONE_COUNT && s==PN_OK;i++)s=draw_tap_zone_card(font,f,ui,i);
     if(s==PN_OK && *u->message && f->width==684)s=note(u,u->message,1178);
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
@@ -418,26 +415,17 @@ static pn_status_t draw_keys_tab_highlight(pn_settings_ui_t *ui,su_t *u){
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_HIGHLIGHT);
     int orig=font->pixels;
     if(f->width==1216 && f->height==684){
-        // 横屏双栏：左列高亮长按+自动翻页+说明，右列晃动翻页开关+体感灵敏度。
-        // Landscape 2-column: left long-press/auto-turn/callout, right shake toggle & sensitivity.
-        if(s==PN_OK)s=pn_w_group(font,f,"高亮摘录与正文长按",232);
-        if(s==PN_OK)s=pn_w_segments_in(font,f,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(g->long_press_mode),32,244,564,82,false);
-        if(s==PN_OK)s=pn_w_group(font,f,"自动翻页默认间隔",362);
-        if(s==PN_OK)s=draw_auto_turn_box_in(font,f,g,32,374,564,82);
-        pn_w_round_fill(f,32,480,564,148,16,PN_UI_SURFACE);
-        pn_w_round_stroke(f,32,480,564,148,16,1.0f,12);
-        pn_w_round_fill(f,44,498,4,112,2,4);
-        const char *tip=*u->message?u->message:
-            (shake_on?"长按拖选可摘录或查词；自动翻页可轻点暂停；乘车易误翻时可调低灵敏度。"
-                     :"长按拖选可摘录或查词；自动翻页可轻点暂停；开启右侧「晃动翻页」后灵敏度生效。");
-        if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_lines_ex(font,f,tip,62,520,518,3u,32,4,false);}
-        pn_w_round_fill(f,620,213,4,20,2,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"体感翻页（实验功能）",634,232,540,PN_ALIGN_LEFT,PN_UI_MUTED,true);}
-        pn_w_card_rect(f,620,244,564,PN_W_CARD_ROW_H);
-        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"晃动翻页",shake_on?"阅读时轻晃或轻甩手腕翻下一页":"默认关闭 · 开启后仅阅读正文时启用传感器",NULL,-1,shake_on?PN_ROW_ON:PN_ROW_OFF,620,244,564,PN_W_CARD_ROW_H,true);
-        pn_w_round_fill(f,620,367,4,20,2,shake_on?PN_UI_INK:10);
-        if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,f,"体感灵敏度",634,386,540,PN_ALIGN_LEFT,shake_on?PN_UI_MUTED:8u,true);}
-        if(s==PN_OK)s=pn_w_segments_in(font,f,shake_sens_names,shake_sens_notes,PN_SHAKE_SENS_COUNT,(int)(g->shake_sensitivity<PN_SHAKE_SENS_COUNT?g->shake_sensitivity:PN_SHAKE_SENS_MED),620,398,564,84,!shake_on);
+        if(s==PN_OK)s=pn_font_size(font,25);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"正文长按",292,196,184,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,lp_disp_names,lp_disp_notes,PN_LP_COUNT,lp_disp_index(g->long_press_mode),476,146,708,82,false);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"自动翻页间隔",292,298,184,PN_ALIGN_LEFT,PN_UI_INK,true);
+        if(s==PN_OK)s=draw_auto_turn_box_in(font,f,g,476,248,708,82);
+        pn_w_card_rect(f,292,350,892,PN_W_CARD_ROW_H);
+        if(s==PN_OK)s=pn_w_card_row_rect(font,f,"晃动翻页（实验功能）","开启后，阅读时轻晃手腕翻下一页",NULL,-1,shake_on?PN_ROW_ON:PN_ROW_OFF,292,350,892,PN_W_CARD_ROW_H,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"体感灵敏度",292,514,184,PN_ALIGN_LEFT,shake_on?PN_UI_INK:PN_UI_DISABLED,true);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,shake_sens_names,shake_sens_notes,PN_SHAKE_SENS_COUNT,g->shake_sensitivity,476,464,708,84,!shake_on);
+        if(s==PN_OK)s=pn_font_size(font,22);
+        if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:"自动翻页时轻点暂停。开启晃动翻页后可调整灵敏度。",292,606,892,2,32,PN_UI_MUTED,false);
         pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
     }
     if(s==PN_OK)s=pn_w_group(font,f,"高亮摘录与正文长按",HL_LP_TITLE_Y);
@@ -480,14 +468,14 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     if(u->keys_tab==KEYS_TAB_GESTURES && u->gesture_pick_slot>=0){
         return hit_picker_modal(PN_GACT_COUNT,x,y,PN_SETUI_GACT_PICK,PN_SETUI_GMODAL_CLOSE);
     }
-    int tab=pn_w_tabs_hit(KEYS_TAB_COUNT,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+    int tab=pn_w_settings_group_hit(KEYS_TAB_COUNT,0,x,y);
     if(tab>=0)return PN_SETUI_KEYS_TAB+tab;
     if(u->keys_tab==KEYS_TAB_KEYS){
         if(pn_ui_landscape()){
-            int c=pn_w_segments_hit_in(PN_KEY_MAP_COUNT,32,238,568,78,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
-            c=pn_w_segments_hit_in(5,32,362,568,78,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
-            c=pn_w_segments_hit_in(PN_KEY2_LONG_COUNT,32,486,568,78,x,y);if(c>=0)return PN_SETUI_KEY2_LONG+c;
-            if(x>=624 && x<1184 && y>=238 && y<238+PN_W_CARD_ROW_H)return PN_SETUI_VERT_FLIP_TURN;
+            int c=pn_w_segments_hit_in(PN_KEY_MAP_COUNT,476,146,708,78,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
+            c=pn_w_segments_hit_in(5,476,242,708,78,x,y);if(c>=0)return PN_SETUI_KEY2_SHORT+c;
+            c=pn_w_segments_hit_in(PN_KEY2_LONG_COUNT,476,338,708,78,x,y);if(c>=0)return PN_SETUI_KEY2_LONG+c;
+            if(x>=292 && x<1184 && y>=442 && y<442+PN_W_CARD_ROW_H)return PN_SETUI_VERT_FLIP_TURN;
             return -1;
         }
         int c=pn_w_segments_hit(PN_KEY_MAP_COUNT,KT_KEY_MAP_Y,KT_KEY_MAP_H,x,y);if(c>=0)return PN_SETUI_KEY_MAP+c;
@@ -497,7 +485,7 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     }
     if(u->keys_tab==KEYS_TAB_GESTURES){
         int sy=pn_ui_landscape()?GS_LAND_SWIPE_Y:GS_SWIPE_Y,sh=pn_ui_landscape()?GS_LAND_SWIPE_H:GS_SWIPE_H;
-        int sc=pn_w_segments_hit(PN_SWIPE_TURN_COUNT,sy,sh,x,y);
+        int sc=pn_ui_landscape()?pn_w_segments_hit_in(PN_SWIPE_TURN_COUNT,292,sy,892,sh,x,y):pn_w_segments_hit(PN_SWIPE_TURN_COUNT,sy,sh,x,y);
         if(sc>=0)return PN_SETUI_SWIPE_TURN+sc;
         for(int slot=0;slot<(int)PN_GSLOT_COUNT;slot++){
             int rx,ry,rw,rh;gesture_pill_rect(slot,&rx,&ry,&rw,&rh);
@@ -514,10 +502,14 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     }
     if(u->keys_tab==KEYS_TAB_HIGHLIGHT){
         if(pn_ui_landscape()){
-            int c=pn_w_segments_hit_in(PN_LP_COUNT,32,244,564,82,x,y);if(c>=0)return PN_SETUI_LP_MODE+(int)lp_mode_order[c];
-            if(y>=374 && y<456){if(x>=36 && x<156)return PN_SETUI_AUTO_TURN_DEC;if(x>=472 && x<592)return PN_SETUI_AUTO_TURN_INC;}
-            if(y>=244 && y<244+PN_W_CARD_ROW_H && x>=620 && x<1184)return PN_SETUI_SHAKE_TOGGLE;
-            c=pn_w_segments_hit_in(PN_SHAKE_SENS_COUNT,620,398,564,84,x,y);if(c>=0)return PN_SETUI_SHAKE_SENS+c;
+            int c=pn_w_segments_hit_in(PN_LP_COUNT,476,146,708,82,x,y);if(c>=0)return PN_SETUI_LP_MODE+(int)lp_mode_order[c];
+            if(y>=248 && y<330){
+                if(x>=476 && x<608 && ui->gestures.auto_turn_sec>PN_AUTO_TURN_MIN_SEC)return PN_SETUI_AUTO_TURN_DEC;
+                if(x>=1052 && x<1184 && ui->gestures.auto_turn_sec<PN_AUTO_TURN_MAX_SEC)return PN_SETUI_AUTO_TURN_INC;
+            }
+            if(y>=350 && y<350+PN_W_CARD_ROW_H && x>=292 && x<1184)return PN_SETUI_SHAKE_TOGGLE;
+            c=pn_w_segments_hit_in(PN_SHAKE_SENS_COUNT,476,464,708,84,x,y);
+            if(c>=0 && ui->gestures.shake_turn)return PN_SETUI_SHAKE_SENS+c;
             return -1;
         }
         int c=pn_w_segments_hit(PN_LP_COUNT,HL_LP_Y,HL_LP_H,x,y);if(c>=0)return PN_SETUI_LP_MODE+(int)lp_mode_order[c];

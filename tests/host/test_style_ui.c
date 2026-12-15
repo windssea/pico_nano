@@ -235,6 +235,17 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_reader_app_style_get(&app,&style)==PN_OK && style.pixels==46 && !pn_reader_app_style_is_inherited(&app));
     /* 验证边距/章节/背景子页的「恢复全局」命中与草稿同步。/ Verify restore-global hit and draft sync in margins, chapter, and background sub-pages. */
     assert(pn_style_ui_open(&ui,&app,present,&screen)==PN_OK);
+    // 草稿返回、应用和次操作间隔在左右横屏共用。/ Both hands share draft back, apply and the action gap.
+    for(int hand=0;hand<2;hand++){
+        pn_ui_set_orientation(hand?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(pn_style_ui_hit(&ui,130,90)==PN_SUI_CANCEL);
+        assert(pn_style_ui_hit(&ui,130,250)==PN_SUI_TAB+1);
+        assert(pn_style_ui_hit(&ui,292,592)==PN_SUI_USE_GLOBAL);
+        assert(pn_style_ui_hit(&ui,728,620)==-1 && pn_style_ui_hit(&ui,747,620)==-1);
+        assert(pn_style_ui_hit(&ui,748,592)==PN_SUI_APPLY && pn_style_ui_hit(&ui,1183,663)==PN_SUI_APPLY);
+        assert(pn_style_ui_hit(&ui,1184,663)==-1 && pn_style_ui_hit(&ui,748,664)==-1);
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
     assert(pn_style_ui_event(&ui,PN_SUI_MARGINS,6,present,&screen)==PN_OK && pn_style_ui_hit(&ui,560,356)==PN_SUI_MARGINS_GLOBAL);
     assert(pn_style_ui_event(&ui,PN_SUI_MARGINS_GLOBAL,6,present,&screen)==PN_OK && ui.draft.margin_top==12);
     assert(pn_style_ui_event(&ui,PN_SUI_MARGINS_BACK,6,present,&screen)==PN_OK);

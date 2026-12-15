@@ -26,7 +26,7 @@ def check(sim, root, kind):
         return frames
 
     # 用面板设定上20下40左右20，再独立开书。/ Set 20/40/20/20 through steppers and reopen.
-    run("setup", "styles,tap:746:206,tap:1100:206,tap:820:420,tap:260:490,tap:495:260,"
+    run("setup", "styles,tap:624:206,tap:1100:206,tap:820:420,tap:260:490,tap:495:260,"
         "tap:710:260,tap:710:260,tap:170:490,tap:364:400,tap:580:400,tap:70:490,"
         "tap:364:400,tap:580:400,style-apply")
     frames = run("adjust", "styles,tap:820:420,tap:580:260,tap:170:490,tap:580:260,tap:260:490,"

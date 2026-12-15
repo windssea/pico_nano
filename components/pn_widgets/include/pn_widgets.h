@@ -268,3 +268,17 @@ void pn_w_card_rect(pn_frame_t *frame,int x,int y,int w,int h);
 pn_status_t pn_w_card_row(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int y,bool last);
 /// 在指定矩形内绘制卡片行，供横屏双栏卡片复用。/ Draw one card row inside an explicit rectangle for landscape two-column cards.
 pn_status_t pn_w_card_row_rect(pn_font_t *font,pn_frame_t *frame,const char *label,const char *subtitle,const char *value,int icon,unsigned flags,int x,int y,int w,int row_h,bool last);
+
+/// 横屏设置侧栏的正文范围。/ Content bounds beside the landscape settings sidebar.
+enum { PN_W_SETTINGS_X=292, PN_W_SETTINGS_W=892, PN_W_SIDE_BACK=-2 };
+/// 绘制返回和同级分类，调用方提供状态带。/ Draw back and peer categories below the caller's status strip.
+pn_status_t pn_w_sidebar(pn_font_t *,pn_frame_t *,const char *back,const char *const *labels,unsigned count,unsigned active,unsigned disabled);
+/// 返回分类下标、PN_W_SIDE_BACK 或空白 -1。/ Return an index, PN_W_SIDE_BACK or -1 on gaps.
+int pn_w_sidebar_hit(unsigned count,unsigned disabled,int x,int y);
+/// 横屏使用侧栏和标题，竖屏保留页签。/ Landscape sidebar and heading, portrait tabs.
+pn_status_t pn_w_settings_group(pn_font_t *,pn_frame_t *,const char *title,const char *const *labels,unsigned count,unsigned active,unsigned disabled);
+/// 只匹配分类，返回由所在页面处理。/ Match only categories. The owning page handles back.
+int pn_w_settings_group_hit(unsigned count,unsigned disabled,int x,int y);
+
+/// 重置是次操作，横屏使用浅底。/ Use a subdued landscape header action for reset.
+pn_status_t pn_w_reset_header(pn_font_t *,pn_frame_t *,const char *back,const char *title,const char *reset);

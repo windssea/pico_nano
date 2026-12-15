@@ -201,6 +201,19 @@ int main(int argc,char **argv){
     assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&lease)==PN_OK);
     assert(pn_wallpaper_save(&old_masks,&lease,&old_mask,NULL)==PN_OK);
     assert(pn_media_release(&internal,&lease)==PN_OK);
+    for(int hand=0;hand<2;hand++){
+        pn_ui_set_orientation(hand?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R);
+        assert(pn_wallpaper_ui_open_tabbed(&ui,&pool,&sd,images,&store,true,present,NULL,NULL)==PN_OK);
+        assert(pn_wallpaper_ui_event(&ui,PN_WUI_WALLPAPER,present,NULL)==PN_OK);
+        assert(pn_wallpaper_ui_hit(&ui,32,60)==PN_WUI_BACK && pn_wallpaper_ui_hit(&ui,90,40)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,90,180)==PN_WUI_TAB_LOCK && pn_wallpaper_ui_hit(&ui,90,250)==PN_WUI_TAB_WALLPAPER);
+        assert(pn_wallpaper_ui_hit(&ui,90,220)==-1 && pn_wallpaper_ui_hit(&ui,90,360)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,292,146)==PN_WUI_WALLPAPER && pn_wallpaper_ui_hit(&ui,428,146)==PN_WUI_MASK);
+        assert(pn_wallpaper_ui_hit(&ui,416,146)==-1 && pn_wallpaper_ui_hit(&ui,430,340)==-1);
+        assert(pn_wallpaper_ui_hit(&ui,292,340)==PN_WUI_ROW && pn_wallpaper_ui_hit(&ui,442,340)==PN_WUI_ROW+1);
+        assert(pn_wallpaper_ui_hit(&ui,320,610)==-1 && pn_wallpaper_ui_hit(&ui,1100,610)==-1);
+        pn_wallpaper_ui_close(&ui);
+    }
     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
