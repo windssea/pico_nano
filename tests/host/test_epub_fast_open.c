@@ -58,6 +58,12 @@ int main(int argc,char **argv){
     while((s=pn_epub_app_verify_step(&app))==PN_BUSY){}
     assert(!s && !pn_epub_app_identity(&app,&pending) && !memcmp(&pending,&id,sizeof id));
     assert(!pn_epub_app_close(&app,now++) && !pool.used);
+    // 只有当前章节和原位置都匹配才允许按旧提示重新排版。/ Matching chapter and position allow fresh layout only.
+    assert(!pn_epub_app_open_job_begin_trusted(&job,&pool,NULL,book,NULL,state,44,now++,&id,(uint64_t)size));
+    pn_epub_app_defer_identity(&job);assert(!finish(&job,&app) && pn_epub_app_provisional(&app));
+    assert(pn_epub_app_restore_pending(&app) && !pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,fast));
+    assert(!memcmp(full,fast,sizeof full) && pn_epub_app_identity(&app,&pending)==PN_EMPTY);
+    assert(!pn_epub_app_close(&app,now++) && !pool.used);
     pn_book_id_t wrong=id;wrong.sha256[31]^=0x80;
     assert(pn_epub_app_open_job_begin_trusted(&job,&pool,NULL,book,NULL,state,44,now++,&wrong,(uint64_t)size)==PN_OK && finish(&job,&app)==PN_OK);
     while((s=pn_epub_app_verify_step(&app))==PN_BUSY){}

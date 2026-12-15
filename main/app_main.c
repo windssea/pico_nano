@@ -2350,6 +2350,9 @@ static bool tick_identity(uint64_t now){
         do{s=pn_identity_cache_job_step(&identity_job,&identity_cache);}while(s==PN_BUSY && ++steps<32u && now_ms()-began<8u);
         if(s==PN_BUSY)return true;
         if(s==PN_CANCELLED && !prebuilding)return true;
+#if PN_DEVICE_TEST_CONSOLE
+        if(prebuilding)ESP_LOGI(TAG,"Prebuild finished status=%d",(int)s);
+#endif
         identity_job_stop();
         if(s==PN_OK)identity_cache_store();else ESP_LOGW(TAG,"Identity precompute stopped: %d",(int)s);
         return true;
@@ -5321,6 +5324,22 @@ static void device_task(void *arg){
          }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
+            else if(mode>=7){
+                // 只重走已有候选的完整预建，不移除任何证明。/ Exercise the full powered job without removing existing proofs.
+                unsigned slot=mode-7;
+                pn_status_t built=PN_EMPTY;
+                if(home_mode && shelf_mode && !usb.open && !transfer.impl && !online_assets.impl && !ota_busy() &&
+                   sd_media.available && !sd_media.usb_pending && prebuild_power() && recent_snapshot && slot<recent_snapshot->count &&
+                   recent_snapshot->items[slot].format==PN_BOOK_EPUB){
+                    const char *path=recent_snapshot->items[slot].path;
+                    identity_job_stop();identity_cache_ready();
+                    built=pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path);
+                    if(built==PN_OK && !prebuild_begin(PN_BOOK_EPUB))built=PN_NO_MEMORY;
+                    if(built==PN_OK)identity_idle_probe.activity=last_input;
+                    ESP_LOGI(TAG,"Prebuild candidate bytes=%llu",(unsigned long long)recent_snapshot->items[slot].source_size);
+                }
+                ESP_LOGI(TAG,"Prebuild request slot=%u status=%d",slot,(int)built);
+            }
             else if(mode==6){fresh_next=false;cold_proof_next=true;ESP_LOGI(TAG,"Source miss armed");}
             else if(mode==4 || mode==5){
                 cold_proof_next=false;

@@ -25,6 +25,7 @@ int main(void){
     c=parse_ok("6 loading 0");assert(c.kind==PN_TC_LOADING && !c.phase && !pn_tc_is_gesture(&c));
     c=parse_ok("6 loading 3");assert(c.kind==PN_TC_LOADING && c.phase==3);
     c=parse_ok("9 cache 4");assert(c.kind==PN_TC_CACHE && c.phase==4);
+    c=parse_ok("9 cache 10");assert(c.kind==PN_TC_CACHE && c.phase==10);
     c=parse_ok("9 cache 6");assert(c.kind==PN_TC_CACHE && c.phase==6);
     c=parse_ok("9 cache 5");assert(c.kind==PN_TC_CACHE && c.phase==5);
     c=parse_ok("9 cache 3");assert(c.kind==PN_TC_CACHE && c.phase==3);
@@ -36,7 +37,7 @@ int main(void){
     c=parse_ok("12 key right long");assert(c.kind==PN_TC_KEY && c.x0==400 && c.y0==PN_TC_KEY_Y && c.hold_ms==PN_TC_LONG_MS);
     c=parse_ok("4294967295 key left");assert(c.seq==4294967295u && c.x0==80);
     const char *bad[]={"","ping","0 ping","4294967296 ping","1 PING","1 ping extra","1 tap 684 0","1 tap 0 1400","1 tap 5","1 tap -1 5","1 tap 5 5 19",
-        "1 tap 5 5 10001","1 swipe 1 2 3","1 key up","1 key left short","1 key","1 shot 1","1 heap 1","1 tap 5x 5","1 unknownverb","1 loading","1 loading -1","1 loading 4","1 loading 1 extra","1 cache","1 cache 7","1 cache -1","1 cache 1 extra",NULL};
+        "1 tap 5 5 10001","1 swipe 1 2 3","1 key up","1 key left short","1 key","1 shot 1","1 heap 1","1 tap 5x 5","1 unknownverb","1 loading","1 loading -1","1 loading 4","1 loading 1 extra","1 cache","1 cache 11","1 cache -1","1 cache 1 extra",NULL};
     for(unsigned i=0;bad[i];i++){pn_tc_command_t out={.seq=99};assert(pn_tc_parse(bad[i],&out)==PN_INVALID && out.seq==99);}
     char longline[PN_TC_LINE_MAX+8];memset(longline,' ',sizeof longline);memcpy(longline,"1 ping",6);longline[PN_TC_LINE_MAX+1]=0;assert(pn_tc_parse(longline,&c)==PN_INVALID);
     longline[PN_TC_LINE_MAX]=0;assert(pn_tc_parse(longline,&c)==PN_OK);

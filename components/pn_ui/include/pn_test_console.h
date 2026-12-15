@@ -36,7 +36,7 @@ typedef enum {
     PN_TC_HEAP, ///< 堆最大块/最低水位与任务栈；遍历堆会关中断，只在两显示job之间执行 / Heap largest/minimum and task stacks; heap walks mask interrupts, so it runs only between display jobs
     PN_TC_LOADING, ///< 诊断专用等待画面姿态，不打开书或保存记录 / Diagnostic-only waiting pose without opening a book or saving records
     PN_TC_ANCHOR, ///< 章节与元素定位 / Spine and element navigation
-    PN_TC_CACHE, ///< 缓存读故障0..2，3隔离开书，4/5暂停/恢复归档近期写入 / Cache faults 0..2, 3 isolated open, 4/5 pause/resume archive recents
+    PN_TC_CACHE, ///< 故障0..2，隔离3，近期4..5，缺证明6，近期插电预建7..10 / Faults 0..2, isolate 3, recents 4..5, proof miss 6, powered prebuild 7..10
 } pn_tc_kind_t;
 
 /// 解析后的指令；手势坐标已按种类补全 / Parsed command with gesture coordinates resolved per kind
