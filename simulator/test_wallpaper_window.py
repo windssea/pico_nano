@@ -72,6 +72,10 @@ with tempfile.TemporaryDirectory() as folder:
     # 横屏四角度直选、点击旋转后裁切重新居中，左右横屏共享；取消与关闭只作用于当前方向。
     # Landscape angle selection recenters crop, both handedness options share it, and cancel/disable affect only that direction.
     portrait_snapshot=latest_mask
+    # 首次返回仅取消预览，状态带不返回，已存遮罩保持不变。/ One Back cancels preview only, status is inert, stored mask stays intact.
+    out=run('settings,tap:100:638,tap:330:248,tap:110:530,tap:530:875,tap:605:820,tap:80:20,tap:80:90,window-close',*opts)
+    assert out.count('wallpaper_ui command=12 status=0 screen=0 active=1')==1 and 'wallpaper_ui command=1 ' not in out,out
+    assert max((p.read_bytes() for p in store.glob('mask_port.[ab]')),key=lambda b:int.from_bytes(b[12:20],'little'))==portrait_snapshot
     right=(*opts,'--orientation','landscape-r')
     left=(*opts,'--orientation','landscape-l')
     pick='wallpaper,tap:290:165,tap:120:300,'

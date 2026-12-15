@@ -532,28 +532,28 @@ int main(void){
     uint8_t *original=malloc(sizeof stub_back),*logical=malloc(sizeof stub_back);assert(original && logical);memcpy(original,stub_back,sizeof stub_back);const void *wave=hardware.hl.waveform;
     pn_frame_t normal;assert(pn_frame_bind(&normal,logical,sizeof stub_back,684,1216));assert(pn_device_frame_restore(original,sizeof stub_back,&normal)==PN_OK);
     unsigned management_before=maintenance.management;unsigned revision=async_port.revision;
-    feedback_begin(100,600);assert(press_feedback.active && memcmp(stub_back,original,sizeof stub_back) && hardware.hl.waveform==wave && last_scan==READ_PICO_EPD_SCAN_FULL && maintenance.management==management_before && async_port.revision==revision);
+    feedback_begin(100,650);assert(press_feedback.active && memcmp(stub_back,original,sizeof stub_back) && hardware.hl.waveform==wave && last_scan==READ_PICO_EPD_SCAN_FULL && maintenance.management==management_before && async_port.revision==revision);
     feedback_restore();assert(!press_feedback.active && !memcmp(stub_back,original,sizeof stub_back) && maintenance.management==management_before);
     assert(feedback_idle.pending && feedback_idle_tick(feedback_idle.due-1,false)==PN_EMPTY && feedback_idle_tick(feedback_idle.due+1,true)==PN_EMPTY);
     maintenance.bands[8]=maintenance.bands[9]=maintenance.bands[10]=maintenance.bands[11]=3;maintenance.bands[5]=2;size_t attempts=pool.attempts;unsigned areas=area_full_calls;
     clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_OK && !feedback_idle.pending && feedback_idle.completed==1 && pool.attempts==attempts && area_full_calls==areas+1);
     assert(last_full_area.y==576 && last_full_area.height==128 && maintenance.management==management_before && maintenance.bands[8]==3 && !maintenance.bands[9] && !maintenance.bands[10] && maintenance.bands[11]==3 && maintenance.bands[5]==2 && !memcmp(stub_back,original,sizeof stub_back) && async_port.revision==revision);
-    feedback_begin(100,600);feedback_restore();panel_fault=true;clock_us=(int64_t)(feedback_idle.due+1)*1000;
+    feedback_begin(100,650);feedback_restore();panel_fault=true;clock_us=(int64_t)(feedback_idle.due+1)*1000;
     assert(feedback_idle_tick(now_ms(),false)==PN_IO && feedback_idle.pending && !panel_known && settle_recoverable);panel_fault=false;
     clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_OK && !feedback_idle.pending && panel_known && !memcmp(stub_back,original,sizeof stub_back));
-    feedback_begin(100,600);feedback_restore();panel_fault=true;clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_IO);
+    feedback_begin(100,650);feedback_restore();panel_fault=true;clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_IO);
     pn_cancel_scope_t abandoned;pn_cancel_enter(&abandoned,feedback_cancelled,NULL);assert(present(NULL,&normal,PN_REFRESH_GL16)==PN_CANCELLED && !settle_recoverable);pn_cancel_leave(&abandoned);
     pn_frame_rect(&normal,0,0,80,80,0);assert(present(NULL,&normal,PN_REFRESH_GL16)==PN_IO && !settle_recoverable);areas=area_full_calls;
     clock_us=(int64_t)(feedback_idle.due+1)*1000;assert(feedback_idle_tick(now_ms(),false)==PN_EMPTY && area_full_calls==areas);panel_fault=false;
     assert(pn_device_frame_restore(original,sizeof stub_back,&normal)==PN_OK && present(NULL,&normal,PN_REFRESH_GL16)==PN_OK && !feedback_idle.pending);
-    feedback_fault=true;feedback_begin(100,600);assert(!press_feedback.active && panel_known && !memcmp(stub_back,original,sizeof stub_back) && hardware.hl.waveform==wave && last_scan==READ_PICO_EPD_SCAN_FULL && !maintenance.management);
-    atomic_store(&overlap_disabled,false);feedback_underrun=true;feedback_begin(100,600);assert(!press_feedback.active && panel_known && atomic_load(&overlap_disabled) && last_pclk==PCLK_SAFE_MHZ && !memcmp(stub_back,original,sizeof stub_back));
-    panel_fault=true;feedback_begin(100,600);assert(!press_feedback.active && !panel_known);feedback_begin(100,600);assert(!press_feedback.active);panel_fault=false;assert(pn_settings_ui_present(&settings_ui,present,NULL)==PN_OK && panel_known && !memcmp(stub_back,original,sizeof stub_back));
-    feedback_begin(100,600);assert(press_feedback.active);assert(pn_device_frame_restore(original,sizeof stub_back,&normal)==PN_OK);
+    feedback_fault=true;feedback_begin(100,650);assert(!press_feedback.active && panel_known && !memcmp(stub_back,original,sizeof stub_back) && hardware.hl.waveform==wave && last_scan==READ_PICO_EPD_SCAN_FULL && !maintenance.management);
+    atomic_store(&overlap_disabled,false);feedback_underrun=true;feedback_begin(100,650);assert(!press_feedback.active && panel_known && atomic_load(&overlap_disabled) && last_pclk==PCLK_SAFE_MHZ && !memcmp(stub_back,original,sizeof stub_back));
+    panel_fault=true;feedback_begin(100,650);assert(!press_feedback.active && !panel_known);feedback_begin(100,650);assert(!press_feedback.active);panel_fault=false;assert(pn_settings_ui_present(&settings_ui,present,NULL)==PN_OK && panel_known && !memcmp(stub_back,original,sizeof stub_back));
+    feedback_begin(100,650);assert(press_feedback.active);assert(pn_device_frame_restore(original,sizeof stub_back,&normal)==PN_OK);
     pn_cancel_scope_t cancelled;pn_cancel_enter(&cancelled,feedback_cancelled,NULL);assert(present(NULL,&normal,PN_REFRESH_GL16)==PN_CANCELLED && press_feedback.active);
     feedback_restore();assert(!press_feedback.active && panel_known && !memcmp(stub_back,original,sizeof stub_back));pn_cancel_leave(&cancelled);
-    feedback_begin(100,600);assert(press_feedback.active);assert(pn_settings_ui_event(&settings_ui,PN_SETUI_KEYS,present,NULL)==PN_OK && !press_feedback.active && !feedback_idle.pending);
-    panel_known=false;feedback_begin(100,600);assert(!press_feedback.active);assert(pn_settings_ui_present(&settings_ui,present,NULL)==PN_OK);
+    feedback_begin(100,650);assert(press_feedback.active);assert(pn_settings_ui_event(&settings_ui,PN_SETUI_KEYS,present,NULL)==PN_OK && !press_feedback.active && !feedback_idle.pending);
+    panel_known=false;feedback_begin(100,650);assert(!press_feedback.active);assert(pn_settings_ui_present(&settings_ui,present,NULL)==PN_OK);
     pn_settings_ui_close(&settings_ui);
     // 实际设备底图/三键出口的焦点回执：失败不复用未确认像素，下一次完整恢复。
     // Focus receipts through actual device references/keys: failed pixels are never reused; the next attempt restores fully.

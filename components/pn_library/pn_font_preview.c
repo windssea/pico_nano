@@ -69,7 +69,14 @@ pn_status_t pn_font_preview_draw_bounded(pn_font_t *ui,pn_font_t *body,const pn_
         pn_frame_rect(frame,516,116,1,bottom-132,10);
         status=draw_string(body,NULL,frame,landscape_sample,540,120,644,bottom-136);
         return status;
-    }pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,24,620,72);if(status!=PN_OK)return status;pn_frame_rect(frame,32,110,620,1,8);
+    }
+    pn_status_t status;
+    if(bottom<1068)status=pn_w_header(ui,frame,"< 返回","字体预览",NULL);
+    else{
+        status=draw_string(ui,NULL,frame,"字体预览",32,24,620,72);
+        pn_frame_rect(frame,32,110,620,1,8);
+    }
+    if(status!=PN_OK)return status;
     int original=body->pixels;status=pn_font_size(body,ui->pixels);
     if(status==PN_OK)status=draw_string(ui,body,frame,*info->family?pn_brand_label(info->family):"未提供名称",32,136,620,96);
     pn_status_t restored=pn_font_size(body,original);if(status==PN_OK)status=restored;if(status!=PN_OK)return status;

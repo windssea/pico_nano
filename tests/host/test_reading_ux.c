@@ -488,6 +488,8 @@ int main(void) {
     // 切换到 Tab 3 摘录自翻，执行全屏热区扫描并验证摘录/自翻设置。
     // Switch to Tab 3 Highlight & Auto-Turn, run full-screen hit-box scan, and verify highlight/auto-turn settings.
     assert(pn_settings_ui_event(&set, PN_SETUI_KEYS_TAB + 3, present, scr) == PN_OK && pn_settings_ui_tab(&set) == 3);
+    assert(!set.gestures.shake_turn && pn_settings_ui_hit(&set,100,752)==-1);
+    assert(pn_settings_ui_event(&set, PN_SETUI_SHAKE_TOGGLE, present, scr)==PN_OK);
     {
         static const int expected_hl[] = {
             PN_SETUI_BACK,
@@ -525,6 +527,7 @@ int main(void) {
         }
         assert(max_y[0] < min_y[1] && max_y[1] < min_y[5] && max_y[5] < min_y[9] && max_y[9] < min_y[11] && max_y[11] < min_y[12]);
     }
+    assert(pn_settings_ui_event(&set, PN_SETUI_SHAKE_TOGGLE, present, scr)==PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_LP_MODE + PN_LP_HIGHLIGHT, present, scr) == PN_OK);
     assert(pn_settings_ui_event(&set, PN_SETUI_AUTO_TURN_INC, present, scr) == PN_OK);
     assert(set.gestures.auto_turn_sec == 20);

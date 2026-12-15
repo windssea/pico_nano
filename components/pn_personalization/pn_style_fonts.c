@@ -209,7 +209,7 @@ pn_status_t pn_style_font_picker_render(const pn_style_font_picker_t *p,const pn
     return s;
 }
 int pn_style_font_picker_hit(const pn_style_font_picker_t *p,int x,int y){
-    if(pn_w_header_hit(x,y,false)==1)return PN_STYLE_FONT_BACK;
+    if(pn_w_settings_header_hit(x,y,false)==1)return PN_STYLE_FONT_BACK;
     if(pn_ui_landscape()){
         if(x<32 || x>=1184)return -1;
         if(y>=142 && y<206 && (x-32)%392<368)return PN_STYLE_FONT_BODY+(x-32)/392;

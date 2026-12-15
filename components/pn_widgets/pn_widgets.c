@@ -478,6 +478,12 @@ pn_status_t pn_w_header(pn_font_t *font,pn_frame_t *frame,const char *back,const
     pn_frame_rect(frame,PN_UI_MARGIN,PN_W_HEADER_H-2,fw-2*PN_UI_MARGIN,1,12);
     pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
+int pn_w_settings_header_hit(int x,int y,bool has_action){
+    if(pn_ui_landscape())return pn_w_header_hit(x,y,has_action);
+    if(y<52 || y>=124)return 0;
+    if(x>=16 && x<160)return 1;
+    return has_action && x>=500 && x<652?2:0;
+}
 int pn_w_header_hit(int x,int y,bool has_action){
     int fw=pn_ui_width();
     if(pn_ui_landscape()){
@@ -595,6 +601,11 @@ int pn_w_tabs_hit_ex(unsigned count,unsigned disabled_mask,int y,int height,int 
     int bottom=y+height+PN_W_TABS_HIT_PAD;
     if(hit_y<top || hit_y>=bottom)return -1;
     int slot=(int)((unsigned)(x-PN_W_TABS_X)*count/(unsigned)tabs_w);
+    if(!pn_ui_landscape()){
+        // 与绘制端的五像素内衬共用分界。/ Match the five-pixel inset of the painted tabs.
+        slot=0;
+        while(slot+1<(int)count && x>=PN_W_TABS_X+5+(tabs_w-10)*(slot+1)/(int)count)slot++;
+    }
     if(slot<0 || (unsigned)slot>=count || (disabled_mask&(1u<<(unsigned)slot)))return -1;
     return slot;
 }
@@ -795,7 +806,14 @@ int pn_w_settings_group_hit(unsigned count,unsigned disabled,int x,int y){
 }
 
 pn_status_t pn_w_reset_header(pn_font_t *font,pn_frame_t *f,const char *back,const char *title,const char *reset){
-    if(!f || f->width!=1216)return pn_w_header(font,f,back,title,reset);
     if(!font || !font->impl || !f->pixels || !title)return PN_INVALID;
-    return landscape_header(font,f,back,title,reset,0);
+    if(f->width==1216)return landscape_header(font,f,back,title,reset,0);
+    int original=font->pixels;
+    pn_status_t status=pn_w_header(font,f,back,title,NULL);
+    if(status==PN_OK && reset){
+        status=pn_font_size(font,24);
+        if(status==PN_OK)status=pn_w_button(font,f,reset,500,60,152,56,0);
+    }
+    pn_status_t restored=pn_font_size(font,original);
+    return status==PN_OK?restored:status;
 }

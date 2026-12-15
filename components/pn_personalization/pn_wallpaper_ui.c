@@ -455,8 +455,8 @@ static pn_status_t draw(ui_t *u,pn_wallpaper_screen_t screen){
             pn_status_t r=pn_font_size(&u->font,orig);if(s==PN_OK)s=r;
         }
         if(s==PN_OK && *u->message)s=line_text(u,u->message,21,lo.msg_y,PN_ALIGN_LEFT);
-        if(s==PN_OK && images)s=sized_button_px(u,"上一页",26,32,lo.pager_y,196,lo.pager_h,0u);
-        if(s==PN_OK && images)s=sized_button_px(u,"下一页",26,456,lo.pager_y,196,lo.pager_h,0u);
+        if(s==PN_OK && images)s=sized_button_px(u,"上一页",26,32,lo.pager_y,196,lo.pager_h,u->page.index?0:PN_W_DISABLED);
+        if(s==PN_OK && images)s=sized_button_px(u,"下一页",26,456,lo.pager_y,196,lo.pager_h,u->page.more?0:PN_W_DISABLED);
     }else{
         bool custom=u->draft.mode==PN_LOCK_CUSTOM || u->draft.mode==PN_LOCK_MASK,cover=custom && u->draft.transform.fit==PN_WALLPAPER_COVER;
         s=pn_w_header(&u->font,&u->canvas,"< 返回","预览",NULL);
@@ -716,7 +716,7 @@ int pn_wallpaper_ui_hit(const pn_wallpaper_ui_t *ui,int x,int y){
     int uw=W,uh=H;
     if(!ui || !ui->impl || ((const ui_t *)ui->impl)->busy || x<0 || x>=uw || y<0 || y>=uh)return -1;
     const ui_t *u=ui->impl;
-    int header=pn_w_header_hit(x,y,false);
+    int header=pn_w_settings_header_hit(x,y,false);
     if(ui->screen==PN_WUI_PREVIEW){
         int top=uw==1216?LAND_APPLY_Y:PORT_APPLY_Y;
         if(y>=top && y<top+APPLY_H && x>=(uw==1216?WUI_LAND_CTL_X:32) && x<uw-32)return PN_WUI_APPLY;
@@ -788,7 +788,7 @@ int pn_wallpaper_ui_hit(const pn_wallpaper_ui_t *ui,int x,int y){
         if(y>=lo.grid_y && y<lo.grid_y+2*lo.grid_pitch){int column=(x-32)/212,row=(y-lo.grid_y)/lo.grid_pitch,index=row*3+column;
             if((x-32)%212>=196 || (y-lo.grid_y)%lo.grid_pitch>=lo.card_h)return -1;
             return index<(int)u->page.count?PN_WUI_ROW+index:-1;}
-        if(y>=lo.pager_y && y<lo.pager_y+lo.pager_h)return x<228?PN_WUI_PREVIOUS:x>=456?PN_WUI_NEXT:-1;
+        if(y>=lo.pager_y && y<lo.pager_y+lo.pager_h)return x<228 && u->page.index?PN_WUI_PREVIOUS:x>=456 && u->page.more?PN_WUI_NEXT:-1;
         return -1;
     }
     if(header==1)return PN_WUI_CANCEL;

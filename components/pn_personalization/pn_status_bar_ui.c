@@ -103,8 +103,10 @@ pn_status_t pn_status_bar_ui_picker_modal(pn_font_t *font,pn_frame_t *f,const ch
     if(s==PN_OK)s=pn_font_size(font,28);
     for(unsigned i=0;i<count && s==PN_OK;i++){
         int ry=my+102+(int)i*row_h;
-        s=pn_w_text_ex(font,f,items[i],mx+28,ry+42,mw-96,PN_ALIGN_LEFT,PN_UI_INK,(int)i==current);
-        if((int)i==current)pn_w_icon(f,PN_ICON_CHECK,mx+mw-54,ry+18,28,PN_UI_INK);
+        bool selected=(int)i==current;
+        if(selected)pn_w_round_fill(f,mx+16,ry+4,mw-32,row_h-8,12,PN_UI_INK);
+        s=pn_w_text_ex(font,f,items[i],mx+28,ry+42,mw-96,PN_ALIGN_LEFT,selected?PN_UI_PAPER:PN_UI_INK,selected);
+        if(selected)pn_w_icon(f,PN_ICON_CHECK,mx+mw-54,ry+18,28,PN_UI_PAPER);
         if(i+1<count)pn_frame_rect(f,mx+24,ry+row_h-1,mw-48,1,12);
     }
     pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
@@ -129,6 +131,7 @@ int pn_status_bar_ui_picker_hit(unsigned count,int x,int y,int base_cmd,int clos
     const int mh=108+(int)count*row_h+12;
     const int mx=64,mw=556,my=(SBAR_H-mh)/2;
     if(x<mx || x>=mx+mw || y<my || y>=my+mh)return close_cmd;
+    if(x<mx+16 || x>=mx+mw-16)return -1;
     if(y>=my+102 && y<my+102+(int)count*row_h)return base_cmd+(y-(my+102))/row_h;
     return -1;
 }
@@ -578,7 +581,7 @@ int pn_status_bar_ui_hit(const pn_status_bar_prefs_t *sb,int pick_slot,pn_sbar_u
     int lw=pn_ui_width(),lh=pn_ui_height();
     if(!sb || x<0 || x>=lw || y<0 || y>=lh)return -1;
     if(pick_slot>=0)return pn_status_bar_ui_picker_hit(PN_SBAR_SLOT_COUNT,x,y,PN_SBAR_UI_PICK_BASE,PN_SBAR_UI_MODAL_CLOSE);
-    if(pn_w_header_hit(x,y,false)==1)return PN_SBAR_UI_BACK;
+    if(pn_w_settings_header_hit(x,y,false)==1)return PN_SBAR_UI_BACK;
     uint8_t eff_pos=sb->enabled?sb->position:(uint8_t)PN_SBAR_POS_DUAL;
     if(pn_ui_landscape()){
         for(int bottom=0;bottom<2;bottom++){

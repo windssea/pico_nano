@@ -42,16 +42,16 @@ int main(int argc,char **argv){
     assert(pn_font_manage_present(&ui,checksum,NULL)==PN_OK && list_pixels==first_pixels);
     for(unsigned i=0;i<2;i++)assert(rename(tile_hidden[i],tile_paths[i])==0);
     // 顶部两行当前字体右侧是重置按钮；TF卡字体从434开始。/ The two current-font rows carry reset buttons on the right; TF-card fonts start at 434.
-    assert(pn_font_manage_hit(&ui,600,230)==PN_FMU_RESET_SYSTEM && pn_font_manage_hit(&ui,600,330)==PN_FMU_RESET_READING && pn_font_manage_hit(&ui,100,230)==-1);
+    assert(pn_font_manage_hit(&ui,600,230)==-1 && pn_font_manage_hit(&ui,600,330)==-1 && pn_font_manage_hit(&ui,100,230)==-1);
     // 尚未选择外置字体时重置无操作。/ Reset is a no-op while no external font is chosen.
     assert(pn_font_manage_event(&ui,PN_FMU_RESET_SYSTEM,present,NULL)==PN_EMPTY && pn_font_manage_event(&ui,PN_FMU_RESET_READING,present,NULL)==PN_EMPTY);
-    assert(pn_font_manage_hit(&ui,100,480)==PN_FMU_ROW && pn_font_manage_hit(&ui,100,680)==PN_FMU_ROW+2 && pn_font_manage_hit(&ui,100,840)==-1 && pn_font_manage_hit(&ui,100,60)==PN_FMU_BACK && pn_font_manage_hit(&ui,100,1120)==PN_FMU_PREVIOUS && pn_font_manage_hit(&ui,600,1120)==PN_FMU_NEXT);
+    assert(pn_font_manage_hit(&ui,100,480)==PN_FMU_ROW && pn_font_manage_hit(&ui,100,680)==PN_FMU_ROW+2 && pn_font_manage_hit(&ui,100,840)==-1 && pn_font_manage_hit(&ui,100,60)==PN_FMU_BACK && pn_font_manage_hit(&ui,100,1120)==-1 && pn_font_manage_hit(&ui,600,1120)==-1);
     /* 坏字体留在列表。/ A bad font stays on the list. */
     assert(pn_font_manage_event(&ui,PN_FMU_ROW+2,present,NULL)!=PN_OK && ui.screen==PN_FMU_LIST);
     /* 详情→设为全局默认→重复无操作。/ Detail → set global default → repeat is a no-op. */
     busy_probe_t busy_check={.ui=&ui};assert(pn_font_manage_event(&ui,PN_FMU_ROW,busy_probe,&busy_check)==PN_CANCELLED && busy_check.first && ui.presented && ui.screen==PN_FMU_LIST && !global(&internal,state,&pool,&g));
     assert(pn_font_manage_event(&ui,PN_FMU_ROW,save_frame,NULL)==PN_OK && ui.screen==PN_FMU_DETAIL);
-    assert(pn_font_manage_hit(&ui,100,1000)==PN_FMU_DEFAULT && pn_font_manage_hit(&ui,500,1000)==PN_FMU_DELETE && pn_font_manage_hit(&ui,300,1100)==PN_FMU_SYSTEM && pn_font_manage_hit(&ui,500,1100)==PN_FMU_BACK);
+    assert(pn_font_manage_hit(&ui,80,90)==PN_FMU_BACK && pn_font_manage_hit(&ui,100,1000)==PN_FMU_DEFAULT && pn_font_manage_hit(&ui,500,1000)==PN_FMU_DELETE && pn_font_manage_hit(&ui,300,1100)==PN_FMU_SYSTEM && pn_font_manage_hit(&ui,500,1100)==PN_FMU_BACK);
     /* 设为系统字体→记录指向该文件；再按恢复默认（未选择）。/ Set as system font → the record names this file; pressing again restores the default (unset). */
     {char chosen[1024],dir[1024];strcpy(dir,a);*strrchr(dir,'/')=0;
      assert(pn_font_preferences_system_path(&internal,state,&pool,dir,chosen,sizeof chosen)==PN_EMPTY);
@@ -67,7 +67,7 @@ int main(int argc,char **argv){
     assert(pn_font_manage_event(&ui,PN_FMU_DEFAULT,present,NULL)==PN_OK && ui.last==PN_OK);
     assert(global(&internal,state,&pool,&g) && g.primary.kind==PN_FONT_FILE && !strcmp(g.primary.path,a));
     /* 删除：取消回详情；他人持有READ时删除失败、文件保留。/ Delete: cancel returns to detail; deletion fails and keeps the file while another READ is held. */
-    assert(pn_font_manage_event(&ui,PN_FMU_DELETE,present,NULL)==PN_OK && ui.screen==PN_FMU_CONFIRMING && pn_font_manage_hit(&ui,500,1150)==PN_FMU_CONFIRM);
+    assert(pn_font_manage_event(&ui,PN_FMU_DELETE,present,NULL)==PN_OK && ui.screen==PN_FMU_CONFIRMING && pn_font_manage_hit(&ui,500,1150)==PN_FMU_CONFIRM && pn_font_manage_hit(&ui,80,90)==PN_FMU_CANCEL && pn_font_manage_hit(&ui,80,20)==-1);
     assert(pn_font_manage_event(&ui,PN_FMU_CANCEL,present,NULL)==PN_OK && ui.screen==PN_FMU_DETAIL);
     pn_media_lease_t reader_lease;assert(pn_media_acquire(&sd,PN_MEDIA_READ,&reader_lease)==PN_OK);
     assert(pn_font_manage_event(&ui,PN_FMU_DELETE,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_CONFIRM,present,NULL)==PN_BUSY && ui.screen==PN_FMU_LIST && access(a,F_OK)==0);
@@ -82,7 +82,7 @@ int main(int argc,char **argv){
     assert(pn_reader_app_step(&app,PN_APP_OPEN,2,present,NULL)==PN_OK && pn_reader_app_close(&app,3)==PN_OK && !pool.live);
     assert(global(&internal,state,&pool,&g) && !strcmp(g.primary.path,a));
     /* 列表顶部“重置”把阅读字体恢复为固件字体。/ The list-top reset restores the reading font to the firmware face. */
-    assert(pn_font_manage_open(&ui,&pool,&sd,fonts,&internal,state,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_RESET_READING,present,NULL)==PN_OK && ui.screen==PN_FMU_LIST);
+    assert(pn_font_manage_open(&ui,&pool,&sd,fonts,&internal,state,present,NULL)==PN_OK && pn_font_manage_hit(&ui,600,330)==PN_FMU_RESET_READING && pn_font_manage_hit(&ui,640,330)==-1 && pn_font_manage_event(&ui,PN_FMU_RESET_READING,present,NULL)==PN_OK && ui.screen==PN_FMU_LIST);
     assert(global(&internal,state,&pool,&g) && g.primary.kind==PN_FONT_RESIDENT && pn_font_manage_event(&ui,PN_FMU_RESET_READING,present,NULL)==PN_EMPTY);pn_font_manage_close(&ui);assert(!pool.live);
     /* 无内部存储：不能设默认。/ Without internal storage the default cannot be set. */
     assert(pn_font_manage_open(&ui,&pool,&sd,fonts,NULL,NULL,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_ROW,present,NULL)==PN_OK && pn_font_manage_event(&ui,PN_FMU_DEFAULT,present,NULL)==PN_UNSUPPORTED);pn_font_manage_close(&ui);
@@ -98,14 +98,12 @@ int main(int argc,char **argv){
      * V2 Fonts & UI tabbed mode: verify 2-tab hit boxes, 5-row list layout, switch request, and full-screen disjoint hit scan. */
     assert(pn_font_manage_open_tabbed(&ui,&pool,&sd,fonts,&internal,state,true,present,NULL)==PN_OK && ui.active && ui.presented && ui.screen==PN_FMU_LIST);
     assert(pn_font_manage_hit(&ui,186,162)==PN_FMU_TAB_FONTS && pn_font_manage_hit(&ui,496,162)==PN_FMU_TAB_APPEARANCE);
-    assert(pn_font_manage_hit(&ui,600,280)==PN_FMU_RESET_SYSTEM && pn_font_manage_hit(&ui,600,380)==PN_FMU_RESET_READING);
+    assert(pn_font_manage_hit(&ui,600,280)==-1 && pn_font_manage_hit(&ui,600,380)==-1);
     assert(pn_font_manage_hit(&ui,100,520)==PN_FMU_ROW && pn_font_manage_hit(&ui,100,620)==PN_FMU_ROW+1 && pn_font_manage_hit(&ui,100,720)==PN_FMU_ROW+2 && pn_font_manage_hit(&ui,100,820)==-1);
     {
         static const int fmu_cmds[]={
             PN_FMU_BACK,PN_FMU_TAB_FONTS,PN_FMU_TAB_APPEARANCE,
-            PN_FMU_RESET_SYSTEM,PN_FMU_RESET_READING,
             PN_FMU_ROW,PN_FMU_ROW+1,PN_FMU_ROW+2,
-            PN_FMU_PREVIOUS,PN_FMU_NEXT
         };
         enum { NF=(int)(sizeof fmu_cmds/sizeof fmu_cmds[0]) };
         int mx0[NF],mx1[NF],my0[NF],my1[NF];

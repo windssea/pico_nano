@@ -146,10 +146,10 @@ static void test_jump_input(pn_device_async_t *port){
 static void preview_back(void){
     for(int orientation=0;orientation<PN_ORIENT_COUNT;orientation++){
         pn_ui_set_orientation(orientation);
-        int x=70,y=40;
+        int x=70,y=orientation==PN_ORIENT_PORTRAIT?90:40;
         if(orientation==PN_ORIENT_LANDSCAPE_R)pn_orient_map_touch(orientation,643,70,&x,&y);
         if(orientation==PN_ORIENT_LANDSCAPE_L)pn_orient_map_touch(orientation,40,1145,&x,&y);
-        assert(x==70 && y==40 && pn_w_header_hit(x,y,false)==1);
+        assert(x==70 && y==(orientation==PN_ORIENT_PORTRAIT?90:40) && pn_w_settings_header_hit(x,y,false)==1);
         pn_device_async_t port={0};pn_async_init(&port.input);
         port.revision=26;pn_device_async_view(&port,PN_DASYNC_PREVIEW,false,0);
         pn_async_event_t e={.view=atomic_load(&port.input.view),.bytes=sizeof(pn_device_input_event_t)};
@@ -162,7 +162,7 @@ static void preview_back(void){
         for(int i=0;i<4;i++){
             pn_device_input_event_t sample;
             assert(pn_device_async_take(&port,&sample)==PN_OK);
-            assert(pn_tap_feed(&tap,sample.count,pn_w_header_hit(sample.x,sample.y,false),sample.valid,&selected)==(i==3));
+            assert(pn_tap_feed(&tap,sample.count,pn_w_settings_header_hit(sample.x,sample.y,false),sample.valid,&selected)==(i==3));
         }
         assert(selected==1);
         // 旧应用、多指和短按无效；长按返回仅在本预览有效。/ Reject old Apply, multitouch and short presses. Long Back belongs to this preview only.

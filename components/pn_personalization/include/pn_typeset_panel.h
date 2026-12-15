@@ -3,6 +3,12 @@
 #include "pn_font.h"
 #include "pn_style.h"
 
+/// 关闭时禁用全部微调，实线禁用线段与间隔。/ Disable all rows when off and dash controls for solid lines.
+static inline bool pn_typeset_guide_enabled(const pn_style_t *style,unsigned row){
+    unsigned mode=style->reading_line;
+    return mode!=0 && (row!=1 || mode==1 || mode==2);
+}
+
 enum {
     PN_TYPESET_TAB_BASIC = 0, ///< 基础排版分页（方向与核心参数）/ Basic typesetting tab (direction and core steppers)
     PN_TYPESET_TAB_STYLE = 1, ///< 样式与显示分页（字体、背景、辅助与栏位）/ Style and display tab (fonts, paper, guides and chrome)

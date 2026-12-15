@@ -58,18 +58,18 @@ static pn_status_t draw_keys_header(pn_font_t *font,pn_frame_t *f,unsigned tab){
 }
 
 /* ---------------- Tab 0: 屏下三键 (KEYS_TAB_KEYS) ---------------- */
-#define KT_KEY_MAP_TITLE_Y 248
-#define KT_KEY_MAP_Y 262
-#define KT_KEY_MAP_H 86
-#define KT_KEY2_SHORT_TITLE_Y 394
-#define KT_KEY2_SHORT_Y 408
-#define KT_KEY2_SHORT_H 86
-#define KT_KEY2_LONG_TITLE_Y 540
-#define KT_KEY2_LONG_Y 554
-#define KT_KEY2_LONG_H 86
-#define KT_TIP_CARD_Y 676
+#define KT_KEY_MAP_TITLE_Y 260
+#define KT_KEY_MAP_Y 280
+#define KT_KEY_MAP_H 96
+#define KT_KEY2_SHORT_TITLE_Y 434
+#define KT_KEY2_SHORT_Y 454
+#define KT_KEY2_SHORT_H 96
+#define KT_KEY2_LONG_TITLE_Y 608
+#define KT_KEY2_LONG_Y 628
+#define KT_KEY2_LONG_H 96
+#define KT_TIP_CARD_Y 770
 #define KT_TIP_CARD_H 248
-#define KT_MSG_Y 968
+#define KT_MSG_Y 1070
 
 static pn_status_t draw_keys_tip_summary(pn_font_t *font,pn_frame_t *f,const pn_gesture_prefs_t *g){
     int orig=font->pixels;
@@ -108,11 +108,11 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=pn_w_text_lines_ex(font,f,*u->message?u->message:tip,292,580,892,3,32,PN_UI_MUTED,false);
         pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
     }
-    if(s==PN_OK)s=pn_w_group(font,f,"KEY1 / KEY3（阅读翻页）",KT_KEY_MAP_TITLE_Y);
+    if(s==PN_OK)s=pn_w_group(font,f,"两侧翻页键（KEY1 / KEY3）",KT_KEY_MAP_TITLE_Y);
     if(s==PN_OK)s=pn_w_segments(font,f,key_map_names,key_map_notes,PN_KEY_MAP_COUNT,(int)(g->key_map<PN_KEY_MAP_COUNT?g->key_map:0u),KT_KEY_MAP_Y,KT_KEY_MAP_H);
-    if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键短按（阅读正文时）",KT_KEY2_SHORT_TITLE_Y);
+    if(s==PN_OK)s=pn_w_group(font,f,"中键短按",KT_KEY2_SHORT_TITLE_Y);
     if(s==PN_OK)s=pn_w_segments(font,f,key2_short_names,key2_short_notes,5,(int)(g->key2_short_action<5u?g->key2_short_action:0u),KT_KEY2_SHORT_Y,KT_KEY2_SHORT_H);
-    if(s==PN_OK)s=pn_w_group(font,f,"KEY2 中键长按（阅读正文时）",KT_KEY2_LONG_TITLE_Y);
+    if(s==PN_OK)s=pn_w_group(font,f,"中键长按",KT_KEY2_LONG_TITLE_Y);
     if(s==PN_OK)s=pn_w_segments(font,f,key2_long_names,key2_long_notes,PN_KEY2_LONG_COUNT,(int)(g->key2_long_action<PN_KEY2_LONG_COUNT?g->key2_long_action:0u),KT_KEY2_LONG_Y,KT_KEY2_LONG_H);
 
     // 底部紧凑机身三键示意 + 统一引导横条样式的作用范围提示卡。/ Compact device 3-key schematic + unified callout-style scope card.
@@ -513,9 +513,12 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
             return -1;
         }
         int c=pn_w_segments_hit(PN_LP_COUNT,HL_LP_Y,HL_LP_H,x,y);if(c>=0)return PN_SETUI_LP_MODE+(int)lp_mode_order[c];
-        if(y>=HL_AUTO_Y && y<HL_AUTO_Y+HL_AUTO_H){if(x>=40 && x<176)return PN_SETUI_AUTO_TURN_DEC;if(x>=508 && x<644)return PN_SETUI_AUTO_TURN_INC;}
+        if(y>=HL_AUTO_Y && y<HL_AUTO_Y+HL_AUTO_H){
+            if(x>=40 && x<176 && ui->gestures.auto_turn_sec>PN_AUTO_TURN_MIN_SEC)return PN_SETUI_AUTO_TURN_DEC;
+            if(x>=508 && x<644 && ui->gestures.auto_turn_sec<PN_AUTO_TURN_MAX_SEC)return PN_SETUI_AUTO_TURN_INC;
+        }
         if(y>=HL_SHAKE_Y && y<HL_SHAKE_Y+ROW_H && x>=32 && x<652)return PN_SETUI_SHAKE_TOGGLE;
-        c=pn_w_segments_hit(PN_SHAKE_SENS_COUNT,HL_SENS_Y,HL_SENS_H,x,y);if(c>=0)return PN_SETUI_SHAKE_SENS+c;
+        c=pn_w_segments_hit(PN_SHAKE_SENS_COUNT,HL_SENS_Y,HL_SENS_H,x,y);if(c>=0 && ui->gestures.shake_turn)return PN_SETUI_SHAKE_SENS+c;
         return -1;
     }
     return -1;

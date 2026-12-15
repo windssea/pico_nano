@@ -144,7 +144,7 @@ pn_status_t pn_layout_picker_event(pn_layout_picker_t *p,int cmd,pn_pool_t *pool
     return PN_OK;
 }
 int pn_layout_picker_hit(const pn_layout_picker_t *p,int x,int y){
-    if(pn_w_header_hit(x,y,false)==1)return PN_LPICK_BACK;
+    if(pn_w_settings_header_hit(x,y,false)==1)return PN_LPICK_BACK;
     if(!p->ready)return -1;
     bool land=pn_ui_landscape();
     int lw=pn_ui_width(),lh=pn_ui_height();

@@ -338,7 +338,7 @@ pn_status_t pn_device_async_take(pn_device_async_t *p,pn_device_input_event_t *e
     if(e.view!=atomic_load(&p->input.view) && !root){
         // 仍走正常按下/抬起判定；过期的调整、应用和无效触点不得重放。/ Keep normal tap validation. Never replay stale edits, Apply or invalid contacts.
         if(e.view && e.view==atomic_load(&p->preview_previous)){
-            if(event->kind==PN_DASYNC_TOUCH && event->valid && (!event->count || (event->count==1 && pn_w_header_hit(event->x,event->y,false)==1)))return PN_OK;
+            if(event->kind==PN_DASYNC_TOUCH && event->valid && (!event->count || (event->count==1 && pn_w_settings_header_hit(event->x,event->y,false)==1)))return PN_OK;
             if(event->kind==PN_DASYNC_KEY && event->key==PN_KEY_2 && event->key_event==PN_KEY_LONG)return PN_OK;
         }
         if(!e.navigation || !e.urgent || (event->kind==PN_DASYNC_KEY && (e.view&0xffffu)==PN_DASYNC_WALLPAPER))return PN_CANCELLED;

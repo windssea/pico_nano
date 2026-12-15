@@ -46,9 +46,9 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_event(&ui,PN_SUI_APPLY,2,present,&screen)==PN_BUSY && ui.active);
     screen.fail=false;screen.capture=true;assert(pn_style_ui_event(&ui,PN_SUI_RETRY,2,present,&screen)==PN_OK && ui.presented);
     /* 验证两分页全部可交互热区均被焦点扫描识别且严格两两不重叠。/ Verify all interactive hit rects on both tabs are discovered and strictly pairwise disjoint. */
-    assert_focus_disjoint(&ui,29);
+    assert_focus_disjoint(&ui,28);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB+1,2,present,&screen)==PN_OK && ui.tab==1);
-    assert_focus_disjoint(&ui,17);
+    assert_focus_disjoint(&ui,16);
     assert(pn_style_ui_event(&ui,PN_SUI_TAB,2,present,&screen)==PN_OK && ui.tab==0);
     /* 基础排版页（Tab 0）：5 行 × 2 列半宽卡片（阅读方向|字号、行距|段距、边距|边距详调、首行缩进|字间距、字重|清晰度）。
      * Basic tab (Tab 0): 5x2 half-width cards (Direction|Size, Line|Para, Margin|MarginDetails, Indent|Tracking, Weight|Clarity). */
@@ -56,7 +56,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
          {0,1,0},{1,0,1},{1,1,2},{2,0,5},{3,0,3},{3,1,4},{4,0,9},{4,1,10}
      };
      for(unsigned i=0;i<8;i++){
-         int left=32+grid[i].col*320,top=466+grid[i].row*126;
+         int left=32+grid[i].col*320,top=470+grid[i].row*126;
          /* 卡片上方标签区不误触发步进；中段数值区为防误触死区。/ Label band never triggers steppers; center value band is a dead zone. */
          assert(pn_style_ui_hit(&ui,left+40,top+20)==-1);
          assert(pn_style_ui_hit(&ui,left+150,top+72)==-1);
@@ -75,7 +75,7 @@ int main(void){char root[]="/tmp/pn-style-ui-XXXXXX";assert(mkdtemp(root));char 
     assert(pn_style_ui_hit(&ui,100,535)==PN_SUI_DIRECTION_H && pn_style_ui_hit(&ui,250,535)==PN_SUI_DIRECTION_V);
     assert(pn_style_ui_hit(&ui,500,775)==PN_SUI_MARGINS && pn_style_ui_hit(&ui,260,735)==-1 && pn_style_ui_hit(&ui,260,785)==PN_SUI_FIELD+11);
     assert(pn_style_ui_hit(&ui,180,420)==PN_SUI_TAB && pn_style_ui_hit(&ui,500,420)==PN_SUI_TAB+1);
-    assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==PN_SUI_USE_GLOBAL && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
+    assert(pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL && pn_style_ui_hit(&ui,600,90)==PN_SUI_RESET && pn_style_ui_hit(&ui,150,1150)==-1 && pn_style_ui_hit(&ui,291,1150)==-1 && pn_style_ui_hit(&ui,292,1150)==PN_SUI_APPLY && pn_style_ui_hit(&ui,300,1150)==PN_SUI_APPLY);
     assert(pn_style_ui_event(&ui,PN_SUI_MORE,2,present,&screen)==PN_OK && !ui.more && pn_style_ui_hit(&ui,100,60)==PN_SUI_CANCEL);
     assert(pn_style_ui_event(&ui,PN_SUI_BACK_MAIN,2,present,&screen)==PN_OK && !ui.more);
     assert(ui.draft.pixels==46 && ui.draft.line_percent==150 && ui.draft.gap_percent==45 && ui.draft.indent_em==0 && ui.draft.margin==48 && ui.draft.gl_before_clear==12 && ui.draft.tracking_percent==5 && ui.draft.weight==1 && ui.draft.clarity==1);

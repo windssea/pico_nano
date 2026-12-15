@@ -99,6 +99,12 @@ static bool is_system(const fm_t *f,const char *path){return f->system_known && 
 static int fm_default_card_y(const fm_t *f){return f->tabbed?256:184;}
 static int fm_list_row_y(const fm_t *f){return f->tabbed?508:434;}
 static size_t fm_list_rows(const fm_t *f){return pn_ui_landscape()?4u:(f->tabbed?5u:6u);}
+// 拖动按像素判断余量，分页列表按目录游标判断。/ Use pixel extent for scrolling and catalog cursors for paged lists.
+static bool can_page(const fm_t *f,int offset,bool next){
+    size_t rows=fm_list_rows(f);
+    if(f->motion.impl)return next?(size_t)offset+rows*PN_W_CARD_ROW_H<f->page.total*PN_W_CARD_ROW_H:offset>0;
+    return next?(f->page.more || f->page.count>rows):f->page.index!=0;
+}
 static pn_status_t load_page(fm_t *f,const char *cursor,bool previous){
     pn_catalog_page_t *next=pn_alloc_tagged(f->pool,PN_MEM_UI,sizeof *next);
     if(!next)return PN_NO_MEMORY;
@@ -381,8 +387,8 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
             s=pn_font_size(&f->ui,23);
             if(s==PN_OK)s=pn_w_text_ex(&f->ui,&f->canvas,count,228,PAGER_Y+46,228,PN_ALIGN_CENTER,4,false);
             if(s==PN_OK)s=pn_font_size(&f->ui,26);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"上一页",32,PAGER_Y,196,76,0u);
-            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"下一页",456,PAGER_Y,196,76,0u);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"上一页",32,PAGER_Y,196,76,can_page(f,f->render_offset,false)?0:PN_W_DISABLED);
+            if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"下一页",456,PAGER_Y,196,76,can_page(f,f->render_offset,true)?0:PN_W_DISABLED);
             pn_status_t restored=pn_font_size(&f->ui,original);if(s==PN_OK)s=restored;}
     }else if(screen==PN_FMU_DETAIL){
         pn_font_t *body=pn_font_asset_font(&f->asset);int original=f->ui.pixels;
@@ -400,7 +406,7 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
                 if(s==PN_OK)s=pn_w_button(&f->ui,&f->canvas,"返回",352,DETAIL_BACK_Y,300,96,0u);}
             pn_status_t again=pn_font_size(&f->ui,original);if(s==PN_OK)s=again;}
     }else{
-        s=pn_w_header(&f->ui,&f->canvas,"","删除字体？",NULL);
+        s=pn_w_header(&f->ui,&f->canvas,"< 返回","删除字体？",NULL);
         int original=f->ui.pixels;
         if(s==PN_OK)s=pn_font_size(&f->ui,36);
         if(s==PN_OK)s=pn_w_text_lines(&f->ui,&f->canvas,pn_brand_label(f->name),PN_UI_MARGIN,220,620,2,48,NULL);
@@ -570,7 +576,7 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
             if(f->tabbed){
                 int nav=pn_appearance_sidebar_hit(x,y);
                 if(nav>=0)return nav==PN_APPEARANCE_BACK?PN_FMU_BACK:nav;
-            }else if(pn_w_header_hit(x,y,false)==1)return PN_FMU_BACK;
+            }else if(pn_w_settings_header_hit(x,y,false)==1)return PN_FMU_BACK;
             font_columns_t cols=fm_land_columns(f);
             int card_y=fm_land_card_y(f);
             size_t rows=fm_list_rows(f),vis=f->page.count<rows?f->page.count:rows;
@@ -585,7 +591,7 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
             }
             return -1;
         }
-        if(pn_w_header_hit(x,y,false)==1)return ui->screen==PN_FMU_DETAIL?PN_FMU_BACK:PN_FMU_CANCEL;
+        if(pn_w_settings_header_hit(x,y,false)==1)return ui->screen==PN_FMU_DETAIL?PN_FMU_BACK:PN_FMU_CANCEL;
         if(y>=FM_LAND_DETAIL_BTN_Y && y<FM_LAND_DETAIL_BTN_Y+FM_LAND_DETAIL_BTN_H){
             if(ui->screen==PN_FMU_DETAIL){
                 int bx=32,bw=FM_LAND_DETAIL_BTN_W,bg=FM_LAND_DETAIL_BTN_GAP;
@@ -601,7 +607,7 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
         return -1;
     }
     if(ui->screen==PN_FMU_LIST){
-        if(pn_w_header_hit(x,y,false)==1)return PN_FMU_BACK;
+        if(pn_w_settings_header_hit(x,y,false)==1)return PN_FMU_BACK;
         if(f->tabbed){
             int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
             if(tab==0)return PN_FMU_TAB_FONTS;
@@ -610,11 +616,21 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
         if(x<32 || x>=652)return -1;
         int default_y=fm_default_card_y(f),list_y=fm_list_row_y(f);
         size_t rows=fm_list_rows(f),vis=f->page.count<rows?f->page.count:rows;
-        if(x>=RESET_X && y>=default_y && y<default_y+2*PN_W_CARD_ROW_H)return y<default_y+PN_W_CARD_ROW_H?PN_FMU_RESET_SYSTEM:PN_FMU_RESET_READING;
+        if(x>=RESET_X && x<RESET_X+100 && y>=default_y && y<default_y+2*PN_W_CARD_ROW_H){
+            int dy=(y-default_y)%PN_W_CARD_ROW_H;
+            if(dy<24 || dy>=76)return -1;
+            if(y<default_y+PN_W_CARD_ROW_H)return f->system_set && f->system.primary.kind==PN_FONT_FILE?PN_FMU_RESET_SYSTEM:-1;
+            return f->global_set && f->global.primary.kind==PN_FONT_FILE?PN_FMU_RESET_READING:-1;
+        }
         if(y>=list_y && y<list_y+(int)rows*PN_W_CARD_ROW_H){int row=(y-list_y+(f->motion.impl?pn_list_motion_stats(&f->motion).offset:0))/PN_W_CARD_ROW_H;return row<(int)(f->motion.impl?f->page.total:vis)?PN_FMU_ROW+row:-1;}
-        if(y>=PAGER_Y && y<PAGER_Y+76)return x<228?PN_FMU_PREVIOUS:x>=456?PN_FMU_NEXT:-1;
+        if(y>=PAGER_Y && y<PAGER_Y+76){
+            int offset=f->motion.impl?pn_list_motion_stats(&f->motion).offset:0;
+            if(x<228 && can_page(f,offset,false))return PN_FMU_PREVIOUS;
+            if(x>=456 && can_page(f,offset,true))return PN_FMU_NEXT;
+        }
         return -1;
     }
+    if(pn_w_settings_header_hit(x,y,false)==1)return ui->screen==PN_FMU_DETAIL?PN_FMU_BACK:PN_FMU_CANCEL;
     if(x<32 || x>=652)return -1;
     if(ui->screen==PN_FMU_DETAIL){
         if(y>=DETAIL_BUTTON_Y && y<DETAIL_BUTTON_Y+96)return x<332?PN_FMU_DEFAULT:x>=352 && !protected_font(f)?PN_FMU_DELETE:-1;

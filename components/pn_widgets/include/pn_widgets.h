@@ -194,7 +194,7 @@ pn_status_t pn_w_form_choice(pn_font_t *,pn_frame_t *,pn_w_form_row_t,const char
 int pn_w_form_choice_hit(pn_w_form_row_t,unsigned,int x,int y);
 #define PN_W_TABS_X PN_UI_MARGIN ///< 共享顶部分页签左边界 / Shared top tab bar left edge
 #define PN_W_TABS_W (PN_UI_WIDTH-2*PN_UI_MARGIN) ///< 共享顶部分页签总宽（620px）/ Shared top tab bar width (620 px)
-#define PN_W_TABS_Y 132 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
+#define PN_W_TABS_Y 138 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
 #define PN_W_TABS_H 74 ///< 共享顶部分页签视觉高度（74px，配合上下触控容差达82px）/ Shared top tab bar visual height (74 px; 82 px with vertical hit forgiveness)
 #define PN_W_TABS_HIT_PAD 4 ///< 共享顶部分页签上下触控容差（像素，上沿不越过顶栏）/ Vertical touch forgiveness for shared top tab bar (px, clamped below header)
 /// 共享顶部分页签（2或4页签）：圆角浅灰底槽、墨黑选中胶囊配加粗白字，disabled_mask按位灰化禁用项。
@@ -210,6 +210,8 @@ int pn_w_tabs_hit(unsigned count,int y,int height,int x,int hit_y);
 pn_status_t pn_w_callout(pn_font_t *font,pn_frame_t *frame,const char *text,int y,int height,unsigned max_lines);
 /// 顶栏命中：1返回，2右侧按钮，0空白。has_action为假时右侧不命中。/ Header hit test: 1 back, 2 the right button, 0 blank; no right-side hit when has_action is false.
 int pn_w_header_hit(int x,int y,bool has_action);
+/// 设置页头避开品牌带和标题，横屏沿用合并页头。/ Exclude status and title on portrait settings, preserve merged landscape headers.
+int pn_w_settings_header_hit(int x,int y,bool has_action);
 /// 小节标题（28px，下方细线）。baseline是文字基线。/ Section title (28 px with a rule below); baseline is the text baseline.
 pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int baseline);
 #define PN_ROW_CHEVRON 1u ///< 行尾画箭头 / Chevron at the end of the row
@@ -280,5 +282,5 @@ pn_status_t pn_w_settings_group(pn_font_t *,pn_frame_t *,const char *title,const
 /// 只匹配分类，返回由所在页面处理。/ Match only categories. The owning page handles back.
 int pn_w_settings_group_hit(unsigned count,unsigned disabled,int x,int y);
 
-/// 重置是次操作，横屏使用浅底。/ Use a subdued landscape header action for reset.
+/// 重置与其他次操作使用浅底。/ Use a subdued header button for secondary actions.
 pn_status_t pn_w_reset_header(pn_font_t *,pn_frame_t *,const char *back,const char *title,const char *reset);

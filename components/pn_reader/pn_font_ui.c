@@ -58,11 +58,15 @@ static pn_status_t font_card_box(pn_font_t *font,pn_frame_t *frame,const char *n
  pn_w_round_fill(frame,x+16,y+(height-46)/2,46,46,12,PN_UI_PAPER);
  pn_w_icon(frame,PN_ICON_FONT,x+25,y+(height-28)/2,28,PN_UI_MUTED);
  int top=y+(height-70)/2;
- int text_w=w-80-(details?76:24)-(active?46:0);if(text_w<120)text_w=120;
+ int text_w=w-80-(details?(frame->width==684?96:76):24)-(active?46:0);if(text_w<120)text_w=120;
  pn_status_t status=label(font,frame,pn_brand_label(name),x+80,top+32,text_w,height<76?26:30,PN_UI_INK,PN_ALIGN_LEFT);
  if(status==PN_OK)status=label(font,frame,note,x+80,top+62,text_w,21,PN_UI_MUTED,PN_ALIGN_LEFT);
- if(active){int ax=x+w-(details?110:40);pn_w_dot(frame,(float)ax,(float)(y+height/2),16.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,ax-11,y+height/2-11,22,PN_UI_PAPER);}
- if(details){pn_frame_rect(frame,x+w-68,y+18,1,height-36,PN_UI_RULE);pn_w_icon(frame,PN_ICON_CHEVRON,x+w-42,y+(height-26)/2,26,PN_UI_MUTED);}
+ if(active){int ax=x+w-(details?(frame->width==684?130:110):40);pn_w_dot(frame,(float)ax,(float)(y+height/2),16.0f,PN_UI_INK);pn_w_icon(frame,PN_ICON_CHECK,ax-11,y+height/2-11,22,PN_UI_PAPER);}
+ if(details){
+  int area=frame->width==684?88:68;
+  pn_frame_rect(frame,x+w-area,y+18,1,height-36,PN_UI_RULE);
+  pn_w_icon(frame,PN_ICON_CHEVRON,x+w-(area==88?57:42),y+(height-26)/2,26,PN_UI_MUTED);
+ }
  return status;
 }
 static pn_status_t font_card(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int y,int height,bool active,bool focus,bool details){
@@ -127,7 +131,7 @@ static pn_status_t paint(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_frame_
    status=font_card(font,frame,name,note,LIST_Y0+(int)i*LIST_PITCH,LIST_PITCH-8,active,s->focus_visible && i==u->selected,true);
   }
   if(status==PN_OK && !s->page.count)status=label(font,frame,"暂无外置字体，可在「传书 → 在线下载 → 字体」安装",32,LIST_Y0+64,620,24,PN_UI_MUTED,PN_ALIGN_LEFT);
-  if(status==PN_OK)status=label(font,frame,"点名称应用本书，点右侧查看详情",32,948,620,24,PN_UI_MUTED,PN_ALIGN_CENTER);
+  if(status==PN_OK)status=label(font,frame,"点名称立即应用到本书，点箭头查看详情",32,948,620,24,PN_UI_MUTED,PN_ALIGN_CENTER);
   snprintf(count,sizeof count,"%zu / %zu",s->page.total?s->page.index/PN_CATALOG_PAGE_DEFAULT+1:1,s->page.total?(s->page.total+PN_CATALOG_PAGE_DEFAULT-1)/PN_CATALOG_PAGE_DEFAULT:1);
   if(status==PN_OK)status=label(font,frame,count,228,PAGER_Y+54,228,28,PN_UI_INK,PN_ALIGN_CENTER);
   bool previous=s->page.index>0,next=s->page.more;
@@ -215,7 +219,7 @@ int pn_font_ui_hit(const pn_font_ui_t *u,int x,int y){
  if(!u || !u->impl || !u->active || x<0 || x>=uw || y<0 || y>=uh)return -1;
  if(u->preview)return PN_FUI_FORM;
  const ui_t *s=u->impl;
- int header=pn_w_header_hit(x,y,s->notice!=NULL && !s->success_notice);
+ int header=pn_w_settings_header_hit(x,y,s->notice!=NULL && !s->success_notice);
  if(header==1)return u->mode==0?PN_FUI_CANCEL:PN_FUI_BACK;
  if(header==2)return PN_FUI_RETRY;
  if(pn_ui_landscape()){
@@ -235,7 +239,7 @@ int pn_font_ui_hit(const pn_font_ui_t *u,int x,int y){
  if(u->mode==0){
   if(y>=INHERIT_Y && y<INHERIT_Y+DEFAULT_H)return PN_FUI_RESTORE_DEFAULT;
   if(y>=RESIDENT_Y && y<RESIDENT_Y+DEFAULT_H)return PN_FUI_RESIDENT;
-  if(y>=LIST_Y0 && y<LIST_Y0+LIST_ROWS*LIST_PITCH){unsigned row=(unsigned)(y-LIST_Y0)/LIST_PITCH;return row<s->page.count?(x>=564?PN_FUI_INFO:PN_FUI_ROW)+(int)row:-1;}
+  if(y>=LIST_Y0 && y<LIST_Y0+LIST_ROWS*LIST_PITCH){unsigned row=(unsigned)(y-LIST_Y0)/LIST_PITCH;return row<s->page.count && (y-LIST_Y0)%LIST_PITCH<LIST_PITCH-8?(x>=564?PN_FUI_INFO:PN_FUI_ROW)+(int)row:-1;}
   if(y>=PAGER_Y && y<PAGER_Y+88)return x<208 && s->page.index>0?PN_FUI_PREVIOUS:x>=476 && s->page.more?PN_FUI_NEXT:-1;
   return -1;
  }

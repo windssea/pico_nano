@@ -97,26 +97,23 @@ enum {
     PRESET_H = 56,
 
     /* 分类页签（基础排版 / 样式与显示，统一圆角雾面轨道风格）/ Category tab bar (unified rounded fog-track style) */
-    TAB_X = 32,
     TAB_Y = 388,
-    TAB_W = 620,
     TAB_H = 64,
-    TAB_HALF_W = 310,
 
     /* 分页 0：5×2 半宽卡片网格（10 张卡片：阅读方向+8 步进+独立边距详调入口）/ Tab 0: 5x2 half-width card grid (10 cards: direction + 8 steppers + margins detail) */
     STEP_GRID_X = 32,
-    STEP_GRID_Y = 466,
+    STEP_GRID_Y = 470,
     STEP_COL_PITCH = 320,
     STEP_ROW_PITCH = 126,
     STEP_CELL_W = 300,
-    STEP_CELL_H = 114,
-    STEP_BTN_Y_OFF = 44,
+    STEP_CELL_H = 112,
+    STEP_BTN_Y_OFF = 42,
     STEP_BTN_W = 74,
     STEP_BTN_H = 58,
     STEP_HIT_TOP_OFF = 40,
     STEP_HIT_SIDE_W = 92,
     DIR_SEG_X_OFF = 12,
-    DIR_SEG_Y_OFF = 44,
+    DIR_SEG_Y_OFF = 42,
     DIR_SEG_W = 276,
     DIR_SEG_H = 58,
     DIR_HIT_LEFT_MIN = 10,
@@ -557,8 +554,8 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
     static const char *const clarities[4]={"标准","清晰","锐利","黑白"};
     static const char *const gstyles[4]={"关闭","虚线","点线","实线"};
     unsigned tab=panel && panel->tab<PN_TYPESET_TAB_COUNT?panel->tab:PN_TYPESET_TAB_BASIC;
-    pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版",NULL);
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",480,100,172,PN_ALIGN_RIGHT,5,false);}
+    pn_status_t s=pn_w_reset_header(font,f,panel->book_scope?"< 返回":panel->from_home?"< 首页":"< 设置",panel->book_scope?"本书排版":"全局排版","恢复默认");
+    if(s==PN_OK)s=pn_font_size(font,24);
     // 顶部实时段落预览：标题完整显示，无内嵌遮挡按钮，轻点整卡进入 1:1 全屏预览。
     // Top live paragraph preview: full caption without embedded overlapping buttons; tap anywhere for 1:1 full-screen preview.
     pn_w_round_fill(f,PREVIEW_X+2,PREVIEW_Y+2,PREVIEW_W-4,PREVIEW_H,16,PN_UI_SELECT);
@@ -638,17 +635,6 @@ pn_status_t pn_typeset_panel_draw(pn_font_t *font,pn_frame_t *f,const pn_style_t
             if(basic_cells[i].kind==BASIC_KIND_DIRECTION)s=draw_direction_cell(font,f,st->vertical,x,y,selected);
             else if(basic_cells[i].kind==BASIC_KIND_MARGINS)s=draw_margins_detail_cell(font,f,st,x,y,selected);
             else s=draw_stepper_cell(font,f,i,vals[i],x,y,selected);
-        }
-        // 竖屏下分栏布局置灰并标注“横屏生效”，不遮挡本书排版底部按钮（APPLY_Y=1112）。
-        // In portrait, show column layout dimmed as "landscape only" without overlapping per-book Apply bar (APPLY_Y=1112).
-        if(s==PN_OK && !panel->book_scope){
-            pn_landscape_prefs_t lp=pn_landscape_prefs_active();
-            static const char *const cols[2]={"单栏","双栏"};
-            pn_w_round_fill(f,STEP_GRID_X,1102,PREVIEW_W,76,14,PN_UI_PAPER);
-            pn_w_round_stroke(f,STEP_GRID_X,1102,PREVIEW_W,76,14,1.0f,PN_UI_SELECT);
-            s=pn_font_size(font,22);
-            if(s==PN_OK)s=pn_w_text_ex(font,f,"分栏布局（横屏生效）",STEP_GRID_X+16,1148,260,PN_ALIGN_LEFT,PN_UI_DISABLED,false);
-            if(s==PN_OK)s=draw_land_seg(font,f,cols,2u,lp.columns==PN_LAND_COL_DUAL?1:0,STEP_GRID_X+300,1112,304,56,true);
         }
         return s;
     }
@@ -742,9 +728,8 @@ int pn_typeset_panel_hit(unsigned tab,int x,int y){
     int preset=pn_w_segments_hit(4,PRESET_Y,PRESET_H,x,y);
     if(preset==3)return PN_LPICK_OPEN;
     if(preset>=0)return PN_SETUI_GSTYLE_PRESET+preset;
-    if(y>=TAB_Y && y<TAB_Y+TAB_H){
-        return PN_SETUI_GSTYLE_TAB+(x<TAB_X+TAB_HALF_W?PN_TYPESET_TAB_BASIC:PN_TYPESET_TAB_STYLE);
-    }
+    int page=pn_w_tabs_hit(PN_TYPESET_TAB_COUNT,TAB_Y,TAB_H,x,y);
+    if(page>=0)return PN_SETUI_GSTYLE_TAB+page;
     if(tab==PN_TYPESET_TAB_BASIC){
         if(y<STEP_GRID_Y)return -1;
         unsigned row=(unsigned)(y-STEP_GRID_Y)/STEP_ROW_PITCH;

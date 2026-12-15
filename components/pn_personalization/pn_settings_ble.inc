@@ -848,7 +848,7 @@ static int ble_scan_hit(const su_t *u, int x, int y) {
         }
         return -1;
     }
-    if (pn_w_header_hit(x, y, false) == 1) return PN_SETUI_BACK;
+    if (pn_w_settings_header_hit(x, y, false) == 1) return PN_SETUI_BACK;
     uint8_t idx[PN_BT_MAX_SCAN];
     size_t total = ble_filtered_scan_indices(u, idx);
     unsigned pages = total ? (unsigned)((total + BLE_SCAN_PER_PAGE - 1u) / BLE_SCAN_PER_PAGE) : 1u;
@@ -892,7 +892,7 @@ static int ble_learn_hit(const su_t *u, int x, int y) {
     const pn_bt_learn_state_t *l = &ble->learn;
     if (u->ble_default_modal) return ble_confirm_modal_hit(x, y, PN_SETUI_BLE_LEARN_DEFAULT_CANCEL, PN_SETUI_BLE_LEARN_DEFAULT_OK);
     if (u->ble_discard_modal) return ble_confirm_modal_hit(x, y, PN_SETUI_BLE_LEARN_DEFAULT_CANCEL, PN_SETUI_BLE_LEARN_DISCARD_OK);
-    if (pn_w_header_hit(x, y, false) == 1) return PN_SETUI_BACK;
+    if (pn_w_settings_header_hit(x, y, false) == 1) return PN_SETUI_BACK;
     bool can_next = (l->phase == PN_BT_LEARN_BASELINE || l->step_index == 3u || l->step_index == 4u ||
                      (l->phase == PN_BT_LEARN_REVIEW && l->draft.count >= 2u));
     bool can_def = (l->peer_slot < PN_BT_MAX_PEERS && ble->has_learned_map[l->peer_slot]);

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as folder:
                     script+=',tap:130:250,tap:620:205' if land else ',tap:520:421,tap:180:560'
                 if change:
                     script+=',tap:850:180,tap:120:600,back' if land else ',tap:100:540,tap:100:1000,back' if route=='appearance' else ',tap:100:470,tap:100:1000,back'
-                script+=',tap:90:90' if land and route=='appearance' else ',tap:70:40'
+                script+=',tap:90:90' if land and route=='appearance' else ',tap:70:40' if land else ',tap:70:90'
                 if route!='appearance':
                     script+=',back'
                 env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_FRAME_DIR=str(frames),
