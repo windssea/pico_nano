@@ -8,6 +8,10 @@
  */
 #pragma once
 #include "pn_storage.h"
+#ifdef PN_DIAG_VOLATILE
+/// 私有诊断专用。单 owner 借用对齐内存至重启，容量耗尽拒绝写回。/ Private diagnostic only. Borrow aligned storage until restart, fail closed when full.
+pn_status_t pn_journal_diag_overlay(void *memory,size_t capacity);
+#endif
 #define PN_JOURNAL_LEGACY_SIZE 256
 #define PN_JOURNAL_PAYLOAD_MAX 320
 #define PN_JOURNAL_RECORD_MAX (20 + PN_JOURNAL_PAYLOAD_MAX)

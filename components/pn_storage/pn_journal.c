@@ -229,11 +229,68 @@ pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_co
     pn_status_t released=pn_media_release(media,&files.lease);
     return s==PN_OK?released:s;
 }
+#ifdef PN_DIAG_VOLATILE
+// 私有验收镜像的单 owner 日志副本，重启即丢弃。/ Single-owner journal overlay for private test images, discarded on reboot.
+typedef struct overlay_entry {
+    struct overlay_entry *next; ///< 下一条 / Next entry
+    size_t size; ///< 记录长度 / Record bytes
+    char path[PN_JOURNAL_PATH_MAX]; ///< 完整槽路径 / Exact slot path
+    uint8_t data[]; ///< 仅保留最后一次写入 / Latest write only
+} overlay_entry_t;
+static struct {
+    uint8_t *arena;
+    size_t used,capacity;
+    overlay_entry_t *head;
+} overlay;
+
+pn_status_t pn_journal_diag_overlay(void *memory,size_t capacity){
+    if(!memory || (uintptr_t)memory%_Alignof(overlay_entry_t) || !capacity || overlay.arena)return PN_INVALID;
+    overlay.arena=memory;overlay.capacity=capacity;
+    return PN_OK;
+}
+static bool shadow_path(const char *path){
+    return overlay.arena && !strncmp(path,"/data/progress/",sizeof("/data/progress/")-1);
+}
+static overlay_entry_t *shadow_entry(const char *path){
+    for(overlay_entry_t *e=overlay.head;e;e=e->next)if(!strcmp(path,e->path))return e;
+    return NULL;
+}
+static pn_status_t shadow_write(pn_journal_files_t *files,unsigned slot,const uint8_t *data,size_t n){
+    pn_status_t s=allowed(files,true);if(s!=PN_OK)return s;
+    const char *path=files->paths[slot];
+    overlay_entry_t *e=shadow_entry(path);
+    if(!e || n>e->size){
+        size_t align=_Alignof(overlay_entry_t),left=overlay.capacity-overlay.used;
+        if(left<sizeof *e || n>left-sizeof *e)return PN_LIMIT;
+        size_t size=(sizeof *e+n+align-1)/align*align;
+        if(size>left)return PN_LIMIT;
+        e=(overlay_entry_t *)(overlay.arena+overlay.used);overlay.used+=size;
+        e->next=overlay.head;overlay.head=e;strcpy(e->path,path);
+    }
+    memcpy(e->data,data,n);e->size=n;
+    return PN_OK;
+}
+#endif
 static pn_status_t file_read(void *ctx,unsigned slot,uint8_t *out,size_t cap,size_t *size){
+#ifdef PN_DIAG_VOLATILE
+    pn_journal_files_t *files=ctx;
+    if(shadow_path(files->paths[slot])){
+        pn_status_t s=allowed(files,false);if(s!=PN_OK)return s;
+        overlay_entry_t *e=shadow_entry(files->paths[slot]);
+        if(e){
+            if(e->size>cap)return PN_CORRUPT;
+            memcpy(out,e->data,e->size);*size=e->size;return PN_OK;
+        }
+    }
+#endif
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"storage.read");
     pn_status_t status=file_read_impl(ctx,slot,out,cap,size);pn_profile_end(&span,status);return status;
 }
 static pn_status_t file_write(void *ctx,unsigned slot,const uint8_t *data,size_t n){
+#ifdef PN_DIAG_VOLATILE
+    pn_journal_files_t *files=ctx;
+    if(shadow_path(files->paths[slot]))return shadow_write(files,slot,data,n);
+#endif
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"storage.sync");
     pn_status_t status=file_write_impl(ctx,slot,data,n);pn_profile_end(&span,status);return status;
 }

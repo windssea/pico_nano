@@ -5331,6 +5331,17 @@ static void device_task(void *arg){
             else if(mode==4 || mode==5){
                 cold_proof_next=false;
                 if(pn_hot_session_drop_for_switch(&hot_session)==PN_OK){
+#ifdef PN_DIAG_VOLATILE
+                    // 验收会话启动后仅对内部日志使用内存副本。TF 安装仍使用原事务。/ Shadow internal journals only. Keep the actual TF installation transaction.
+                    static bool shadowed;
+                    if(mode==4 && !shadowed && reading_stats.loaded){
+                        size_t bytes=96*1024;
+                        void *memory=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+                        shadowed=pn_journal_diag_overlay(memory,bytes)==PN_OK;
+                        if(!shadowed)heap_caps_free(memory);
+                    }
+                    ESP_LOGW(TAG,"Volatile journal until reboot=%d",shadowed);
+#endif
                     pn_epub_diag_pause_recents(mode==4);recent_loaded=false;last_read_known=false;
                     ESP_LOGI(TAG,"Archive recent writes paused=%d",mode==4);
                 }

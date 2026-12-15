@@ -11,3 +11,11 @@ if(PN_COUNTER_EVIDENCE_FILE)
     include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/pn_counter_evidence.cmake")
     pn_counter_evidence("${CMAKE_CURRENT_LIST_DIR}/pn_journal.c")
 endif()
+
+# 私有设备验收专用，默认关闭。/ Opt in only for private device acceptance runs.
+if(PN_DIAG_VOLATILE)
+    if(NOT CONFIG_PN_TEST_CONSOLE OR NOT PN_DIAG_IMAGE)
+        message(FATAL_ERROR "Volatile journals require a diagnostic image with console")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC PN_DIAG_VOLATILE=1)
+endif()

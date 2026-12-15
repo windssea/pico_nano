@@ -14,6 +14,12 @@ python3 tools/counter_evidence.py before/progress during/progress after/progress
 
 输出仅包含记录对的 SHA-256，每行一项，不能覆盖已有文件。按实际历史追加中间快照，不可为通过检查伪造记录。主机和专用诊断配置使用相同的 `-DPN_COUNTER_EVIDENCE_FILE=/absolute/path/to/private-pairs.txt`，独立构建目录并先在完整副本上验证。证据清单、私有镜像、构建日志和实际数据副本都只留在忽略目录。正式构建不得设置此参数。证据缺失、历史回退、旧槽变化或归档不一致时停止，保留全部原件。未核实 TF 数据和用户进度前不能将通过副本测试视为刷写许可。
 
+### 只读 TF 采集与隔离验收
+
+[只读探针](../tools/tf_readonly/README.md)在独立的纯 RAM 项目中运行，先检查设备身份、空闲状态和最新整片备份。采集过程禁止产品并发访问卡。探针结果不代表产品固件性能。
+
+私有诊断构建可显式增加 `-DPN_DIAG_VOLATILE=ON`。仅在确认统计恢复完成、首页空闲且热会话已释放后，用控制台 `cache 4` 激活。确认串口出现 `Volatile journal until reboot=1` 后才开始隔离测试。它借用 96 KiB PSRAM 保存 `/data/progress/` 下通过普通日志接口写入的测试记录，读取优先查副本，空间不足返回错误，不落盘。`cache 5` 只恢复最近列表更新策略，内存副本一直持续到重启。TF 传输、可再生缓存、启动阶段统计恢复和绕过日志接口的文件操作不在保护范围内。禁止用此模式代替持久化验收，结束后重启并核验数据，不能作为正式镜像。
+
 ## 正式发布交接与本机收尾
 
 每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
