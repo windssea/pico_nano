@@ -34,6 +34,8 @@ void pn_identity_cache_forget(pn_identity_cache_t *cache,const char *path);
 typedef struct {void *impl;} pn_identity_cache_job_t;
 /// 打开书并开始计算，记下开始时的大小与修改时间。/ Open the book and start computing, noting its size and modification time at the start.
 pn_status_t pn_identity_cache_job_begin(pn_identity_cache_job_t *job,pn_pool_t *pool,pn_media_t *media,const char *path);
+/// 在首次推进前启用可选来源证明，目录参数保持到任务关闭。/ Enable optional proof before stepping. Directory arguments outlive the job.
+pn_status_t pn_identity_cache_job_proof(pn_identity_cache_job_t *,pn_media_t *,const char *,const char *);
 /// 推进至多32KiB；硬件小块软预算可提前让出。BUSY未完，OK时已写入cache。/ Advance at most 32 KiB; the hardware small-buffer soft budget may yield earlier. BUSY means unfinished; OK means the entry is in the cache.
 pn_status_t pn_identity_cache_job_step(pn_identity_cache_job_t *job,pn_identity_cache_t *cache);
 /// 当前任务路径；无任务或关闭后为NULL。/ Current job path; NULL without a job or after close.

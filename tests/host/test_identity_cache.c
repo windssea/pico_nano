@@ -1,7 +1,10 @@
 /* 书籍身份预计算缓存：分步摘要等于完整检查身份，命中条件、淘汰、保存读回、损坏与改写。
  * Precomputed book-identity cache: stepped digests equal full inspection identities, hit conditions, eviction, save/load, damage and rewrites. */
+#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
 #include "pn_identity_cache.h"
 #include "pn_text_file.h"
+#include "pn_source_blocks.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,6 +46,22 @@ int main(int argc,char **argv){
     static pn_identity_cache_t loaded;assert(pn_identity_cache_load(&loaded,cache_file)==PN_OK && loaded.count==1 && pn_identity_cache_find(&loaded,book,size,mtime,&found));
     {FILE *f=fopen(cache_file,"r+b");assert(f);assert(!fseek(f,30,SEEK_SET));fputc(0x5a,f);assert(!fclose(f));}
     assert(pn_identity_cache_load(&loaded,cache_file)==PN_CORRUPT && !loaded.count);
+    char isolated[512];snprintf(isolated,sizeof isolated,"%s/proof-XXXXXX",dir);assert(mkdtemp(isolated));
+    pn_media_t state;pn_media_init(&state);assert(!pn_media_attach(&state,5));
+    for(unsigned attempt=0;attempt<2;attempt++){
+        assert(!pn_identity_cache_job_begin(&job,&pool,&media,book));
+        assert(!pn_identity_cache_job_proof(&job,&state,isolated,isolated));
+        assert(pn_identity_cache_job_step(&job,&cache)==PN_BUSY);
+        if(!attempt){
+            media.usb_pending=true;assert(pn_identity_cache_job_step(&job,&cache)==PN_CANCELLED);media.usb_pending=false;
+        }else{
+            while((s=pn_identity_cache_job_step(&job,&cache))==PN_BUSY){}
+            assert(s==PN_OK);
+        }
+        pn_identity_cache_job_close(&job);
+        assert(!pn_media_active(&state) && !pn_media_active(&media) && !pool.used);
+        assert(pn_source_blocks_hint(isolated,isolated,&expected)==(attempt==1));
+    }
     // 满时淘汰最旧；同路径更新不重复。/ Evict the oldest when full; updating a path never duplicates it.
     pn_book_id_t fake={{0}};for(unsigned i=0;i<PN_IDENTITY_CACHE_MAX+3;i++){char p[64];snprintf(p,sizeof p,"/x/%u",i);fake.sha256[0]=(uint8_t)i;pn_identity_cache_put(&cache,p,i,i,&fake);}
     assert(cache.count==PN_IDENTITY_CACHE_MAX && !pn_identity_cache_find(&cache,book,size,mtime,&found));

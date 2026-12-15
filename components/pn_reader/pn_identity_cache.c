@@ -5,6 +5,7 @@
  */
 #include "pn_identity_cache.h"
 #include "pn_crc32.h"
+#include "pn_source_blocks.h"
 #include "pn_text_file.h"
 #include <stdio.h>
 #include <string.h>
@@ -78,10 +79,24 @@ bool pn_identity_cache_stat(const char *path,uint64_t *size,int64_t *mtime){
 
 typedef struct {
     pn_pool_t *pool;pn_media_t *media;pn_media_lease_t lease;pn_text_file_t file;pn_text_source_t source;
+    pn_source_blocks_t blocks; ///< 与完整 SHA 共享读取 / Share reads with complete SHA
+    pn_media_t *state;pn_media_lease_t trust; ///< 仅保存时持有写租约 / Write lease only during persistence
+    const char *tf,*root; ///< 借用目录 / Borrowed directories
     pn_identity_job_t hash;uint64_t size;int64_t mtime;char path[1024];
 } job_t;
 /// 身份任务按偏移读取，直接转给已打开的文件源。/ The identity job reads by offset, forwarded to the opened file source.
-static pn_status_t read_book(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){job_t *j=ctx;return j->source.read_at(j->source.ctx,offset,out,cap,n);}
+static pn_status_t read_book(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){job_t *j=ctx;
+    pn_status_t s=j->source.read_at(j->source.ctx,offset,out,cap,n);
+    if(s==PN_OK)pn_source_blocks_feed(&j->blocks,offset,out,*n);
+    return s;
+}
+pn_status_t pn_identity_cache_job_proof(pn_identity_cache_job_t *job,pn_media_t *state,const char *tf,const char *root){
+    job_t *j=job?job->impl:NULL;if(!j || !state || !tf || !root)return PN_INVALID;
+    pn_text_source_t unused;
+    pn_status_t s=pn_source_blocks_capture(&j->blocks,j->pool,j->media,&j->lease,&j->source,&unused);
+    if(s==PN_OK){j->tf=tf;j->root=root;j->state=state;}
+    return s;
+}
 static pn_status_t job_begin(pn_identity_cache_job_t *out,pn_pool_t *pool,pn_media_t *media,const char *path,bool cold_only){
     if(!out || !pool || !media || !path || strlen(path)>=1024)return PN_INVALID;
     if(out->impl)return PN_BUSY;
@@ -114,6 +129,8 @@ pn_status_t pn_identity_cache_warm_begin(pn_identity_warm_t *warm,pn_identity_ca
 pn_status_t pn_identity_cache_job_step(pn_identity_cache_job_t *job,pn_identity_cache_t *cache){
     if(!job || !job->impl || !cache)return PN_INVALID;
     job_t *j=job->impl;pn_status_t s=pn_media_validate(j->media,&j->lease);if(s!=PN_OK)return s;
+    if(j->media->usb_pending)return PN_CANCELLED;
+    if(j->trust.ticket)return pn_source_blocks_store(&j->blocks,j->state,&j->trust,j->tf,j->root);
     pn_book_id_t id;s=pn_identity_job_step(&j->hash,&id);if(s!=PN_OK)return s;
     // 计算期间文件被改写则不记：大小/修改时间须与开始时一致。/ Skip the record if the file changed meanwhile: size/mtime must equal those at the start.
     uint64_t size;int64_t mtime;if(!pn_identity_cache_stat(j->path,&size,&mtime) || size!=j->size || mtime!=j->mtime)return PN_STALE_JOB;
@@ -122,6 +139,12 @@ pn_status_t pn_identity_cache_job_step(pn_identity_cache_job_t *job,pn_identity_
     // 重启复核相同书不重写内部表；完整证明仍只在RAM中本代生效。/ Revalidating an unchanged book after boot does not rewrite the internal table; proof remains RAM-only for this generation.
     pn_book_id_t previous;
     if(!pn_identity_cache_find(cache,j->path,j->size,j->mtime,&previous) || memcmp(&previous,&id,sizeof id))pn_identity_cache_put(cache,j->path,j->size,j->mtime,&id);
+    if(j->blocks.impl){
+        pn_source_blocks_finish(&j->blocks,&id);
+        if(!pn_source_blocks_dirty(&j->blocks))return PN_EMPTY;
+        s=pn_media_acquire(j->state,PN_MEDIA_WRITE,&j->trust);
+        return s==PN_OK?PN_BUSY:s;
+    }
     return PN_OK;
 }
 const char *pn_identity_cache_job_path(const pn_identity_cache_job_t *job){
@@ -129,7 +152,9 @@ const char *pn_identity_cache_job_path(const pn_identity_cache_job_t *job){
 }
 void pn_identity_cache_job_close(pn_identity_cache_job_t *job){
     if(!job || !job->impl)return;
-    job_t *j=job->impl;pn_identity_job_close(&j->hash);(void)pn_text_file_close(&j->file);
+    job_t *j=job->impl;pn_source_blocks_close(&j->blocks);
+    if(j->trust.ticket)(void)pn_media_release(j->state,&j->trust);
+    pn_identity_job_close(&j->hash);(void)pn_text_file_close(&j->file);
     if(j->lease.ticket)(void)pn_media_release(j->media,&j->lease);
     pn_free(j);job->impl=NULL;
 }

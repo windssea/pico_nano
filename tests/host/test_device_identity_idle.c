@@ -37,8 +37,9 @@ int main(void){
     shelf_page=pn_alloc(&pool,sizeof *shelf_page);recent_snapshot=pn_alloc(&pool,sizeof *recent_snapshot);assert(shelf_page && recent_snapshot);
     memset(shelf_page,0,sizeof *shelf_page);memset(recent_snapshot,0,sizeof *recent_snapshot);
     shelf_page->count=1;shelf_page->items[0].identified=true;strcpy(shelf_page->items[0].path,first);shelf_page->items[0].format=PN_BOOK_EPUB;
+    pn_w_set_charging(true);assert(!setenv("PN_READING_CACHE",folder,1));
     data_ready=identity_cache_loaded=home_mode=shelf_draw_valid=panel_known=true;last_input=0;uint64_t now=1000;cached(first);recent_path(first);
-    assert(!tick_identity(now) && !identity_job.impl && hint_calls==1 && stat_calls==2);
+    assert(!tick_identity(now) && !identity_job.impl && hint_calls==1 && stat_calls==1);
     size_t used=pool.used;unsigned stats=stat_calls,hints=hint_calls;
     for(unsigned i=0;i<1000;i++){now+=250;assert(!tick_identity(now) && !identity_job.impl);}
     assert(stat_calls==stats && hint_calls==hints && pool.used==used && !pn_media_active(&sd_media));
@@ -59,7 +60,7 @@ int main(void){
     pn_identity_cache_forget(&identity_cache,second);identity_cache.dirty=false;hints_present=false;
     assert(pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease)==PN_OK);now+=250;assert(!tick_identity(now) && !identity_job.impl && !identity_warm.count);
     assert(pn_media_release(&sd_media,&lease)==PN_OK);now+=250;assert(tick_identity(now) && identity_job.impl && identity_warm.count==1);
-    unsigned count=identity_cache.count;assert(pn_identity_cache_job_step(&identity_job,&identity_cache)==PN_BUSY && identity_cache.count==count);identity_job_stop();
+    assert(prebuilding);unsigned count=identity_cache.count;assert(pn_identity_cache_job_step(&identity_job,&identity_cache)==PN_BUSY && identity_cache.count==count);pn_w_set_charging(false);assert(!tick_identity(now+1) && !identity_job.impl && !prebuilding);pn_w_set_charging(true);
     // 取消不能变成完成；撤销取消后不需要新输入即可重试。
     // Cancellation is not completion; retry without requiring a fresh input once cancellation clears.
     assert(pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease)==PN_OK && pn_media_release(&sd_media,&lease)==PN_OK);
@@ -67,7 +68,7 @@ int main(void){
     now+=250;assert(tick_identity(now) && identity_job.impl);identity_job_stop();
     // 建表类别也覆盖BUSY和失败：不把失败路径永久绑定到整次开机。
     // Identity-only work retries BUSY/failure after context changes, never blacklisting a path for the whole boot.
-    home_mode=false;recent_snapshot->count=0;strcpy(selected_path,second);selected_format=PN_BOOK_TXT;selected_identified=false;
+    home_mode=false;recent_snapshot->count=0;shelf_page->count=0;strcpy(selected_path,second);selected_format=PN_BOOK_TXT;selected_identified=false;
     last_input=now;forced_status=PN_BUSY;now+=1000;assert(!tick_identity(now) && !identity_job.impl);forced_status=PN_OK;
     now+=250;assert(tick_identity(now) && identity_job.impl);identity_job_stop();
     last_input=now;forced_status=PN_IO;now+=1000;assert(!tick_identity(now));stats=stat_calls;

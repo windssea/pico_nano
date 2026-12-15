@@ -2150,6 +2150,17 @@ static pn_identity_cache_t identity_cache;
 static bool identity_cache_loaded;
 static pn_identity_warm_t identity_warm; ///< 最近两书的非证明调度状态 / Non-proof scheduling state for two recent books
 static pn_identity_cache_job_t identity_job;
+static bool prebuilding; ///< 插电预建占有当前任务 / Powered prebuild owns the current job
+static bool prebuild_power(void){
+    return pn_w_status_snapshot().charging;
+}
+static bool prebuild_begin(pn_book_format_t format){
+    if(format!=PN_BOOK_EPUB)return true;
+    if(!prebuild_power() || pn_identity_cache_job_proof(&identity_job,&data_media,pn_page_index_tf_directory(),"/data/progress")!=PN_OK){
+        pn_identity_cache_job_close(&identity_job);return false;
+    }
+    prebuilding=true;return true;
+}
 static uint64_t identity_next_scan;
 static pn_identity_idle_probe_t identity_idle_probe PN_EXT_BSS; ///< 文件访问前的有界空闲探测去重 / Bounded idle-probe deduplication before file access
 #if defined(ESP_PLATFORM) && defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
@@ -2189,7 +2200,7 @@ static void idle_power_trace(uint64_t now,unsigned rounds,bool reading){
 #endif
 }
 
-static void identity_job_stop(void){pn_identity_cache_job_close(&identity_job);}
+static void identity_job_stop(void){prebuilding=false;pn_identity_cache_job_close(&identity_job);}
 static void identity_cache_ready(void){
     if(identity_cache_loaded || !data_ready)return;
     pn_status_t s=pn_identity_cache_load(&identity_cache,IDENTITY_CACHE_FILE);identity_cache_loaded=true;
@@ -2246,12 +2257,16 @@ static void identity_trust_selected(void){
 /// Start one reclaimable identity job; cache hits, unsupported formats and the failed path return false.
 static bool identity_precompute_start(const char *path,pn_book_format_t format){
     if(!path || !*path || (format!=PN_BOOK_TXT && !pn_book_is_archive(format)))return false;
-    if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,false))return false;
+    if(!pn_identity_idle_probe(&identity_idle_probe,&sd_media,path,last_input,format==PN_BOOK_EPUB))return false;
     uint64_t size;int64_t mtime;pn_book_id_t id;
-    // 大归档首开应同步捕获块证明，不预先单独扫描整包。/ Capture block proofs on first open instead of a separate large-archive pass.
-    if(!identity_probe_stat(path,&size,&mtime) || (pn_book_is_archive(format) && size>=64u*1024u*1024u) || pn_identity_cache_find(&identity_cache,path,size,mtime,&id))return false;
+    if(!identity_probe_stat(path,&size,&mtime) || (format==PN_BOOK_CBZ && size>=64u*1024u*1024u))return false;
+    bool known=pn_identity_cache_find(&identity_cache,path,size,mtime,&id);
+    if(format==PN_BOOK_EPUB){
+        if(!prebuild_power() || (known && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id)))return false;
+    }else if(known)return false;
     pn_status_t s=pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,path);
-    if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,false);return false;}
+    if(s!=PN_OK){if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,format==PN_BOOK_EPUB);return false;}
+    if(!prebuild_begin(format))return false;
     pn_device_power_busy(PN_POWER_PRODUCT,true);return true;
 }
 /// 百分比只用来避开重复的首页预读，打开时以内部进度及完整源为准。/ Use preview progress only to schedule work; opening uses the journal and authenticated source.
@@ -2267,24 +2282,33 @@ static bool identity_warm_start(const char *path,pn_book_format_t format){
     if(pn_book_is_archive(format)){
         uint64_t size;int64_t mtime;pn_book_id_t id;
         // 仅选择调度入口；点击后仍完整验证表及实际依赖块，坏提示沿原整书扫描。/ Choose only the scheduling entry; opening still authenticates the table and all used blocks, with full-scan fallback for bad hints.
-        if(identity_probe_stat(path,&size,&mtime) && (size>=64u*1024u*1024u ||
+        if(identity_probe_stat(path,&size,&mtime) && (!prebuild_power() ||
            (pn_identity_cache_find(&identity_cache,path,size,mtime,&id) && identity_probe_hint(pn_page_index_tf_directory(),"/data/progress",&id))))return false;
     }
     pn_status_t s=pn_identity_cache_warm_begin(&identity_warm,&identity_job,&pool,&sd_media,path,last_input);
-    if(s==PN_OK){pn_device_power_busy(PN_POWER_PRODUCT,true);ESP_LOGI(TAG,"Recent book full verification started");return true;}
+    if(s==PN_OK){if(!prebuild_begin(format))return false;pn_device_power_busy(PN_POWER_PRODUCT,true);ESP_LOGI(TAG,"Recent book full verification started");return true;}
     if(s==PN_BUSY || s==PN_CANCELLED)pn_identity_idle_probe_retry(&identity_idle_probe,path,true);
     return false;
 }
 /// 最近两书在首页安静800ms后复核；原未知书焦点300ms、整页2秒的轮转门保留。
 /// Reverify two recent home books after 800 quiet ms; keep the unknown-book focus 300 ms/bulk two-second rotation gates.
 static bool tick_identity(uint64_t now){
+    static bool powered;
+    bool supply=prebuild_power();
+    if(powered!=supply){
+        powered=supply;identity_idle_probe=(pn_identity_idle_probe_t){0};identity_warm=(pn_identity_warm_t){0};
+    }
+    if(prebuilding && (!supply || sd_media.usb_pending || !sd_media.available || last_input!=identity_idle_probe.activity)){
+        identity_job_stop();return false;
+    }
     if(!data_ready || !sd_media.available || !shelf_page || now<last_input || now-last_input<300)return false;
     identity_cache_ready();if(!identity_cache_loaded)return false;
     if(identity_job.impl){
         pn_device_power_busy(PN_POWER_PRODUCT,true);
         uint64_t began=now_ms();unsigned steps=0;pn_status_t s;
         do{s=pn_identity_cache_job_step(&identity_job,&identity_cache);}while(s==PN_BUSY && ++steps<32u && now_ms()-began<8u);
-        if(s==PN_BUSY || s==PN_CANCELLED)return true;
+        if(s==PN_BUSY)return true;
+        if(s==PN_CANCELLED && !prebuilding)return true;
         identity_job_stop();
         if(s==PN_OK)identity_cache_store();else ESP_LOGW(TAG,"Identity precompute stopped: %d",(int)s);
         return true;
@@ -2310,7 +2334,7 @@ static bool tick_identity(uint64_t now){
     identity_cache_store();
     for(size_t i=0;i<shelf_page->count;i++){
         const pn_catalog_item_t *item=&shelf_page->items[i];
-        if(item->identified)continue;
+        if(item->identified && !(supply && item->format==PN_BOOK_EPUB))continue;
         if(identity_precompute_start(item->path,item->format))return true;
     }
     return false;
@@ -5200,6 +5224,8 @@ static void device_task(void *arg){
             if(!index_wait_loaded && pn_settings_load_index(&data_media,"/data/progress",&index_wait)==PN_OK)index_wait_loaded=true;
          }} // 读取失败限频重试，不能每10ms重复访问存储。/ Rate-limit failed loads instead of repeating storage reads every 10 ms.
         input.config=(pn_reader_input_config_t){.left_hand=(input_flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(input_flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(input_flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=(input_flags&PN_INPUT_NO_KEYS)!=0,.vertical_turn=vertical_turn,.full_screen=reader_bars_hidden(),.vertical_layout=vlayout,.left_bar=lbar,.right_bar=rbar,.use_gestures=true,.gestures=gesture_prefs};
+        if(prebuilding && (available!=PN_EMPTY || locked || opening || reader_active() || !shelf_mode || !prebuild_power() ||
+           transfer.impl || online_assets.impl || usb.open || ota_busy() || sd_media.usb_pending))identity_job_stop();
         if(!transfer.impl && !online_assets.impl && !usb.open && !ota.impl && now-last_card>=250){last_card=now;
             if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){if(reader_active()){if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);(void)stop_reader();}else (void)pn_media_detach(&sd_media);system_font_release();selected_path[0]=0;pn_reader_input_cancel(&input);message("卡已移除","保留上次阅读位置\n插卡后点下方重试");}}
         if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || read_pico_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);
