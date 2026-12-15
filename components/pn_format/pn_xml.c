@@ -34,7 +34,7 @@ static void *xml_realloc(void *p,size_t n){
 /* 命名空间分配失败后底层可能报未绑定前缀；保留真实内存失败，取消/介质/IO优先。
  * A failed namespace allocation may surface as an unbound prefix; retain the allocation error, with cancellation/media/IO taking precedence. */
 static pn_status_t xml_allocation_status(pn_status_t s,bool failed){return failed && s!=PN_CANCELLED && s!=PN_STALE_MEDIA && s!=PN_STALE_JOB && s!=PN_IO?PN_NO_MEMORY:s;}
-typedef struct {XML_Parser parser;const pn_xml_hooks_t *hooks;void *ctx;pn_status_t status;unsigned depth,namespaces;} xml_owner_t;
+typedef struct {XML_Parser parser;const pn_xml_hooks_t *hooks;void *ctx;pn_status_t status;unsigned depth,namespaces;bool *declared;} xml_owner_t;
 static void fail(xml_owner_t *owner,pn_status_t status){
     if(owner->status==PN_OK && status!=PN_OK){owner->status=status;XML_StopParser(owner->parser,XML_FALSE);}
 }
@@ -59,12 +59,16 @@ static int XMLCALL external(XML_Parser parser,const char *context,const char *ba
 }
 static void XMLCALL namespace_start(void *ctx,const char *prefix,const char *uri){
     xml_owner_t *o=ctx;
+    if(!prefix && o->declared)*o->declared=true;
     if(++o->namespaces>64 || (prefix && strlen(prefix)>255) || (uri && strlen(uri)>1023))fail(o,PN_LIMIT);
 }
 typedef struct {
     xml_owner_t owner;pn_pool_t *pool;pn_xml_input_t input;pn_xml_hooks_t hooks;
     uint64_t total,limit;uint8_t buffer[4096];bool allocation_failed;
 } xml_job_t;
+void pn_xml_watch_default(pn_xml_job_t *job,bool *declared){
+    if(job && job->impl)((xml_job_t *)job->impl)->owner.declared=declared;
+}
 void pn_xml_job_close(pn_xml_job_t *job){
     if(!job || !job->impl)return;
     xml_job_t *j=job->impl;job->impl=NULL;pn_pool_t *previous=current_pool;current_pool=j->pool;

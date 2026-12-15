@@ -29,7 +29,7 @@ typedef struct {
     epub_t *book;unsigned depth,tags[PN_XML_DEPTH_MAX+1];bool container;
     unsigned sections;char uid[PN_EPUB_ID_MAX],toc[PN_EPUB_ID_MAX],cover[PN_EPUB_ID_MAX];
     char *capture;size_t capture_size,capture_length;unsigned capture_depth;
-    char layout[32];bool root;
+    char layout[32];bool root,typo,declared;
 } parse_t;
 static const char *attr(const char *const *attrs,const char *name){
     for(size_t i=0;attrs[i];i+=2)if(!strcmp(attrs[i],name))return attrs[i+1];
@@ -76,8 +76,16 @@ static pn_status_t add_item(parse_t *p,const char *const *attrs){
     pn_status_t status=pn_resource_resolve(b->info.package_path,href,path,fragment);
     if(status!=PN_OK)return status;
     if(*fragment)return PN_UNSUPPORTED;
-    uint32_t index;status=pn_zip_find(b->zip,path,&index);if(status!=PN_OK)return status==PN_EMPTY?PN_CORRUPT:status;
-    pn_zip_info_t info;status=pn_zip_info(b->zip,index,&info);if(status!=PN_OK)return status;
+    uint32_t index=UINT32_MAX;status=pn_zip_find(b->zip,path,&index);
+    pn_zip_info_t info={0};
+    if(status==PN_EMPTY){
+        if(pn_epub_content_media(media_type(type)))return PN_MISSING_CONTENT;
+        if(strcmp(type,"text/css") && strcmp(type,"application/vnd.adobe-page-template+xml"))return PN_CORRUPT;
+        index=UINT32_MAX;
+    }else{
+        if(status!=PN_OK)return status;
+        status=pn_zip_info(b->zip,index,&info);if(status!=PN_OK)return status;
+    }
     if(info.directory)return PN_CORRUPT;
     if(b->info.manifest_count==b->item_capacity){
         void *next=grow(b,b->items,b->info.manifest_count,sizeof *b->items,&b->item_capacity);if(!next)return PN_NO_MEMORY;b->items=next;
@@ -109,10 +117,13 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     if(p->depth==1){
         if(p->container){if(strcmp(name,OCF "container"))return PN_CORRUPT;p->tags[1]=CONTAINER;}
         else{
-            if(strcmp(name,OPF "package"))return PN_CORRUPT;
+            const char *alias=attr(attrs,"mlns");
+            p->typo=!strcmp(name,"package") && !p->declared && alias && !strcmp(alias,"http://www.idpf.org/2007/opf");
+            if(!p->typo && (strcmp(name,OPF "package") || alias))return PN_CORRUPT;
             const char *version=attr(attrs,"version");if(!version)return PN_CORRUPT;
             if(!strcmp(version,"2.0"))b->info.version=2;else if(!strcmp(version,"3.0") || !strcmp(version,"3.1"))b->info.version=3;else return PN_UNSUPPORTED;
-            pn_status_t status=copy(p->uid,sizeof p->uid,attr(attrs,"unique-identifier"));if(status!=PN_OK)return status;
+            const char *uid=attr(attrs,"unique-identifier");
+            if(uid && *uid){pn_status_t status=copy(p->uid,sizeof p->uid,uid);if(status!=PN_OK)return status;}
             p->tags[1]=PACKAGE;
         }
         p->root=true;return PN_OK;
@@ -129,6 +140,14 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
             }
         }
         return PN_OK;
+    }
+    // 只补无前缀的OPF元素，不改属性或其他命名空间。/ Qualify only bare OPF elements, never attributes or other namespaces.
+    char qualified[48];
+    if(p->typo){
+        if(p->declared)return PN_CORRUPT;
+        if(!strchr(name,'|') && strlen(name)<=sizeof qualified-sizeof OPF){
+            strcpy(qualified,OPF);strcat(qualified,name);name=qualified;
+        }
     }
     unsigned section=0;
     if(parent==PACKAGE){
@@ -153,7 +172,7 @@ static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
         else if(!strcmp(name,DC "creator"))capture(p,b->info.creator,sizeof b->info.creator);
         else if(!strcmp(name,DC "language"))capture(p,b->info.language,sizeof b->info.language);
         else if(!strcmp(name,DC "identifier")){
-            const char *id=attr(attrs,"id");if(id && !strcmp(id,p->uid))capture(p,b->info.identifier,sizeof b->info.identifier);
+            const char *id=attr(attrs,"id");if(*p->uid && id && !strcmp(id,p->uid))capture(p,b->info.identifier,sizeof b->info.identifier);
         }else if(!strcmp(name,OPF "meta")){
             const char *key=attr(attrs,"name"),*property=attr(attrs,"property");
             if(key && !strcmp(key,"cover")){pn_status_t status=copy(p->cover,sizeof p->cover,attr(attrs,"content"));if(status!=PN_OK)return status;}
@@ -181,13 +200,6 @@ static pn_status_t end(void *ctx,const char *name){
 static pn_status_t stream_read(void *ctx,uint8_t *out,size_t cap,size_t *n){
     pn_zip_stream_t *stream=ctx;pn_status_t status=pn_zip_stream_read(stream,out,cap,n);
     return status==PN_EMPTY && !pn_zip_stream_verified(stream)?PN_CORRUPT:status;
-}
-static pn_status_t parse_xml(parse_t *p,const char *path,const uint8_t salt[16]){
-    uint32_t index;pn_status_t status=pn_zip_find(p->book->zip,path,&index);if(status!=PN_OK)return status==PN_EMPTY?PN_CORRUPT:status;
-    pn_zip_stream_t stream={0};status=pn_zip_stream_open(p->book->zip,index,&stream);
-    if(status==PN_OK){pn_xml_input_t input={&stream,stream_read};pn_xml_hooks_t hooks={start,end,text};
-        status=pn_xml_parse(p->book->pool,&input,&hooks,p,32u*1024u*1024u,salt);}
-    pn_zip_stream_close(&stream);return status;
 }
 static void sift(item_t **items,size_t root,size_t count){
     while(root<count/2){
@@ -232,9 +244,17 @@ static item_t *find(epub_t *b,const char *id){
     return NULL;
 }
 static pn_status_t resolve_model(parse_t *p){
-    epub_t *b=p->book;if(!p->root || p->sections!=7 || !b->info.manifest_count || !b->info.spine_count || !*b->info.title || !*b->info.identifier)return PN_CORRUPT;
+    epub_t *b=p->book;if(!p->root || p->sections!=7 || !b->info.manifest_count || !b->info.spine_count || !*b->info.title)return PN_CORRUPT;
     sort_ids(b->items,b->info.manifest_count);
     for(size_t i=1;i<b->info.manifest_count;i++)if(!strcmp(b->items[i-1]->id,b->items[i]->id))return PN_CORRUPT;
+    // 查重后去掉缺失样式，避免无效索引进入快照。/ Drop absent styles after duplicate checks, before snapshotting.
+    size_t kept=0;
+    for(size_t i=0;i<b->info.manifest_count;i++){
+        item_t *item=b->items[i];
+        if(item->index==UINT32_MAX)pn_free(item);
+        else b->items[kept++]=item;
+    }
+    b->info.manifest_count=kept;
     size_t linear=0;
     for(size_t i=0;i<b->info.spine_count;i++){
         spine_t *spine=&b->spine[i];spine->item=find(b,spine->idref);if(!spine->item)return PN_CORRUPT;
@@ -265,10 +285,10 @@ static pn_status_t mimetype(pn_zip_t *zip){
     pn_zip_info_t info;status=pn_zip_info(zip,index,&info);if(status!=PN_OK)return status;
     const char expected[]="application/epub+zip";
     // 部分打包器压缩mimetype或写数据描述符；ZIP层已验证方法/描述符/长度，仍完整校验实际内容与CRC。/ Some packagers compress mimetype or add a descriptor; ZIP has verified method/descriptor/sizes, and content/CRC are still fully checked.
-    if(info.directory || info.unpacked!=sizeof expected-1)return PN_CORRUPT;
+    if(info.directory || (info.unpacked!=sizeof expected-1 && info.unpacked!=sizeof expected+1))return PN_CORRUPT;
     pn_zip_stream_t stream={0};status=pn_zip_stream_open(zip,index,&stream);uint8_t value[32];size_t used=0;
     while(status==PN_OK){size_t n=0;status=pn_zip_stream_read(&stream,value+used,sizeof value-used,&n);used+=n;}
-    if(status==PN_EMPTY)status=pn_zip_stream_verified(&stream) && used==sizeof expected-1 && !memcmp(value,expected,sizeof expected-1)?PN_OK:PN_CORRUPT;
+    if(status==PN_EMPTY)status=pn_zip_stream_verified(&stream) && used==info.unpacked && (used==sizeof expected-1 || !memcmp(value+sizeof expected-1,"\r\n",2)) && !memcmp(value,expected,sizeof expected-1)?PN_OK:PN_CORRUPT;
     pn_zip_stream_close(&stream);return status;
 }
 void pn_epub_close(pn_epub_t *epub){
@@ -334,42 +354,22 @@ static pn_status_t encryption_text(void *ctx,const char *bytes,size_t n){
     return PN_OK;
 }
 static const pn_xml_hooks_t encryption_hooks={encryption_start,encryption_end,encryption_text};
-static pn_status_t pn_epub_open_impl(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]){
-    if(!epub || epub->impl || !pool || !zip || !zip->impl || !salt)return PN_INVALID;
-    pn_status_t status=mimetype(zip);if(status!=PN_OK)return status;
-    epub_t *b=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *b);if(!b)return PN_NO_MEMORY;memset(b,0,sizeof *b);b->pool=pool;b->zip=zip;
-    parse_t *p=pn_alloc_tagged(pool,PN_MEM_DOCUMENT,sizeof *p);if(!p){pn_free(b);return PN_NO_MEMORY;}
-    *p=(parse_t){.book=b,.container=true};status=parse_xml(p,"META-INF/container.xml",salt);
-    if(status==PN_OK && (!p->root || !*b->info.package_path))status=PN_CORRUPT;
-    if(status==PN_OK){*p=(parse_t){.book=b};status=parse_xml(p,b->info.package_path,salt);}
-    if(status==PN_OK)status=resolve_model(p);
-    if(status==PN_OK){
-        uint32_t index;status=pn_zip_find(zip,ENCRYPTION_PATH,&index);
-        if(status==PN_OK){
-            pn_zip_stream_t stream={0};status=pn_zip_stream_open(zip,index,&stream);
-            if(status==PN_OK){encryption_t enc={.book=b};pn_xml_input_t in={&stream,stream_read};
-                status=pn_xml_parse(pool,&in,&encryption_hooks,&enc,65536,salt);}
-            pn_zip_stream_close(&stream);
-        }else if(status==PN_EMPTY)status=PN_OK;
-    }
-    if(status==PN_OK)status=index_spine(b);
-    if(status==PN_OK){pn_zip_info_t current;status=pn_zip_info(zip,0,&current);}
-    pn_free(p);
-    if(status!=PN_OK){pn_epub_t partial={.impl=b};pn_epub_close(&partial);return status;}
-    epub->impl=b;return PN_OK;
-}
 pn_status_t pn_epub_open(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]){
     pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.publication");
-    pn_status_t status=pn_epub_open_impl(epub,pool,zip,salt);pn_profile_end(&span,status);return status;
+    if(!epub || epub->impl){pn_profile_end(&span,PN_INVALID);return PN_INVALID;}
+    pn_epub_job_t job={0};pn_status_t status=pn_epub_job_begin(&job,pool,zip,salt);
+    if(status==PN_OK)do{status=pn_epub_job_step(&job,epub);}while(status==PN_BUSY && job.impl);
+    pn_epub_job_close(&job);pn_profile_end(&span,status);return status;
 }
-typedef enum {EJOB_MIME,EJOB_CONTAINER_OPEN,EJOB_CONTAINER_XML,EJOB_PACKAGE_OPEN,EJOB_PACKAGE_XML,EJOB_RESOLVE,EJOB_ENCRYPTION_OPEN,EJOB_ENCRYPTION_XML,EJOB_INDEX,EJOB_VERIFY} epub_job_phase_t;
+typedef enum {EJOB_MIME,EJOB_CONTAINER_OPEN,EJOB_CONTAINER_XML,EJOB_PACKAGE_OPEN,EJOB_PACKAGE_XML,EJOB_RESOLVE,EJOB_ENCRYPTION_OPEN,EJOB_ENCRYPTION_XML,EJOB_HASH,EJOB_INDEX,EJOB_VERIFY} epub_job_phase_t;
 typedef struct {
     epub_t *book;parse_t *parse;pn_xml_job_t xml;pn_zip_stream_t stream;
-    uint8_t salt[16];epub_job_phase_t phase;encryption_t encryption;
+    uint8_t salt[16];epub_job_phase_t phase;encryption_t encryption;pn_identity_job_t hash;
 } epub_job_t;
 void pn_epub_job_close(pn_epub_job_t *job){
     if(!job || !job->impl)return;
     epub_job_t *j=job->impl;job->impl=NULL;pn_xml_job_close(&j->xml);pn_zip_stream_close(&j->stream);
+    pn_identity_job_close(&j->hash);
     pn_epub_t partial={.impl=j->book};pn_epub_close(&partial);pn_free(j->parse);pn_free(j);
 }
 pn_status_t pn_epub_job_begin(pn_epub_job_t *job,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]){
@@ -389,7 +389,8 @@ static pn_status_t epub_job_xml_open(epub_job_t *j,const char *path){
     uint32_t index;pn_status_t s=pn_zip_find(j->book->zip,path,&index);if(s==PN_EMPTY)s=PN_CORRUPT;
     if(s==PN_OK)s=pn_zip_stream_open(j->book->zip,index,&j->stream);
     if(s==PN_OK){pn_xml_input_t input={&j->stream,stream_read};pn_xml_hooks_t hooks={start,end,text};
-        s=pn_xml_job_begin(&j->xml,j->book->pool,&input,&hooks,j->parse,32u*1024u*1024u,j->salt);}
+        s=pn_xml_job_begin(&j->xml,j->book->pool,&input,&hooks,j->parse,32u*1024u*1024u,j->salt);
+        if(s==PN_OK && !j->parse->container)pn_xml_watch_default(&j->xml,&j->parse->declared);}
     return s;
 }
 pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
@@ -419,7 +420,12 @@ pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
     case EJOB_RESOLVE:s=resolve_model(j->parse);if(s==PN_OK)j->phase=EJOB_ENCRYPTION_OPEN;break;
     case EJOB_ENCRYPTION_OPEN:{
         uint32_t index;s=pn_zip_find(j->book->zip,ENCRYPTION_PATH,&index);
-        if(s==PN_EMPTY){s=PN_OK;j->phase=EJOB_INDEX;break;}
+        if(s==PN_EMPTY){
+            if(*j->book->info.identifier){s=PN_OK;j->phase=EJOB_INDEX;}
+            else{s=pn_zip_identity_begin(j->book->zip,&j->hash);j->phase=EJOB_HASH;}
+            break;
+        }
+        if(s==PN_OK && !*j->book->info.identifier)s=PN_UNSUPPORTED;
         if(s==PN_OK)s=pn_zip_stream_open(j->book->zip,index,&j->stream);
         if(s==PN_OK){pn_xml_input_t in={&j->stream,stream_read};j->encryption.book=j->book;
             s=pn_xml_job_begin(&j->xml,j->book->pool,&in,&encryption_hooks,&j->encryption,65536,j->salt);}
@@ -432,6 +438,19 @@ pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
         pn_zip_stream_close(&j->stream);
         if(s==PN_OK)j->phase=EJOB_INDEX;
         break;
+    case EJOB_HASH:{
+        pn_book_id_t id;s=pn_identity_job_step(&j->hash,&id);
+        if(s==PN_BUSY || s==PN_CANCELLED)return s;
+        if(s==PN_OK){
+            static const char hex[]="0123456789abcdef";
+            char *dst=j->book->info.identifier;strcpy(dst,"sha256:");dst+=7;
+            for(size_t i=0;i<sizeof id.sha256;i++){
+                *dst++=hex[id.sha256[i]>>4];*dst++=hex[id.sha256[i]&15];
+            }
+            *dst=0;j->phase=EJOB_INDEX;
+        }
+        break;
+    }
     case EJOB_INDEX:s=index_spine(j->book);if(s==PN_OK)j->phase=EJOB_VERIFY;break;
     case EJOB_VERIFY:{
         pn_zip_info_t current;s=pn_zip_info(j->book->zip,0,&current);

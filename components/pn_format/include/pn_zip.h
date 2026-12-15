@@ -8,6 +8,7 @@
  */
 #pragma once
 #include "pn_text.h"
+#include "pn_identity.h"
 #include "pn_alloc.h"
 #include "pn_format_io.h"
 #define PN_ZIP_PATH_MAX 1024
@@ -60,6 +61,8 @@ pn_status_t pn_zip_close(pn_zip_t *zip);
 size_t pn_zip_count(const pn_zip_t *zip);
 /// 只验证源的介质代次，不为句柄校验读取条目名称。/ Validate source media generation without reading entry names for a handle check.
 pn_status_t pn_zip_validate(pn_zip_t *zip);
+/// 对完整原始文件分步计算身份，ZIP须保活。/ Hash the complete original file incrementally while the ZIP stays alive.
+pn_status_t pn_zip_identity_begin(pn_zip_t *,pn_identity_job_t *);
 /// 精确查找，EMPTY为不存在；错误不改index。/ Exact lookup, EMPTY if absent; preserve index on errors.
 pn_status_t pn_zip_find(pn_zip_t *zip,const char *path,uint32_t *index);
 /// 返回当前代条目，错误不改输出。/ Get current-generation entry, preserving output on errors.

@@ -40,8 +40,8 @@ typedef struct {
  const pn_device_transfer_install_sink_t *install; ///< 已提交书籍身份出口 / Committed-book identity outlet
  uint8_t bytes[PN_UPLOAD_CHUNK+1];
 } http_t;
-static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式","摘要或文件格式校验失败","读写失败，请重新查询后续传"};
-static const unsigned statuses[]={200,400,409,404,413,503,503,409,409,422,422,503};
+static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式或加密方式","文件格式错误、损坏或摘要不符","读写失败，请重新查询后续传","缺少正文文件，请换完整版本"};
+static const unsigned statuses[]={200,400,409,404,413,503,503,409,409,422,422,503,422};
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}
 static void lock(http_t *s){xSemaphoreTake(s->auth,portMAX_DELAY);}
 static void unlock(http_t *s){xSemaphoreGive(s->auth);}
@@ -153,7 +153,7 @@ static pn_upload_kind_t resource_route(const char *uri,const char **query){
 static const char *kind_name(pn_upload_kind_t value){return value==PN_UPLOAD_BOOK?"book":value==PN_UPLOAD_FONT?"font":value==PN_UPLOAD_COVER?"cover":value==PN_UPLOAD_WALLPAPER?"wallpaper":value==PN_UPLOAD_BACKGROUND?"background":value==PN_UPLOAD_BANNER?"banner":value==PN_UPLOAD_MASK?"mask":value==PN_UPLOAD_DICT?"dict":"";}
 static esp_err_t execute(http_t *s,httpd_req_t *r,pn_transfer_command_t *command,unsigned success){
  pn_transfer_reply_t reply;pn_status_t status=pn_transfer_worker_execute(s->worker,command,&reply);
- if(status!=PN_OK)return error(r,status<=PN_IO?statuses[status]:503,status<=PN_IO?messages[status]:"传输服务不可用");
+ if(status!=PN_OK)return error(r,status<=PN_MISSING_CONTENT?statuses[status]:503,status<=PN_MISSING_CONTENT?messages[status]:"传输服务不可用");
  // 安装事务已确认后才通知主任务；只复制身份，不在此写内部存储。/ Notify the main task only after the install commits; copy identity only, never write internal storage here.
  if(command->operation==PN_TRANSFER_COMPLETE && reply.request.has_digest){
   const pn_device_transfer_install_sink_t *sink=NULL;lock(s);sink=s->install;unlock(s);

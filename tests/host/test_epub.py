@@ -1,5 +1,6 @@
 """构造EPUB验证同源出版物结构及拒绝路径。 / Construct EPUBs to verify shared publication structure and rejection paths."""
 import json
+import hashlib
 import os
 import pathlib
 import re
@@ -64,6 +65,43 @@ with tempfile.TemporaryDirectory() as folder:
         write(opf=font_opf, extra={"OPS/Assets/letter.ttf": b"fixture", "META-INF/encryption.xml": description})
         run(success)
     protected(enc, True)
+    mime = b'application/epub+zip'
+    typo = package.replace('xmlns:o=', 'mlns=').replace('<o:', '<').replace('</o:', '</')
+    empty = package.replace('urn:test:1', '   ')
+    combined = typo.replace('id="uid"', 'id="other"')
+    def verify(opf, suffix=b'', ok=True, fallback=False, extra=None):
+        write(opf=opf,mimetype=mime+suffix,extra=extra)
+        result=run(ok)
+        if ok:
+            expected='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest() if fallback else 'urn:test:1'
+            assert json.loads(result.stdout)['identifier']==expected
+        if len(sys.argv)>2:
+            job=subprocess.run([sys.argv[2],str(path)],capture_output=True,check=True,timeout=20)
+            assert (b'publication status=0 ' in job.stdout)==ok,job.stdout
+            with tempfile.TemporaryDirectory() as root:
+                upload=subprocess.run([sys.argv[3],root,str(path),'1','trial.epub'],capture_output=True,timeout=20)
+                target=pathlib.Path(root)/'piconano/books/trial.epub'
+                assert (upload.returncode==0)==ok and target.exists()==ok,upload.stdout
+                if ok: assert target.read_bytes()==path.read_bytes()
+    verify(package)
+    verify(package,b'\r\n')
+    verify(typo)
+    for opf in (empty, package.replace(' unique-identifier="uid"',''), package.replace('unique-identifier="uid"','unique-identifier=""'),
+                package.replace('id="uid"','id="other"'),package.replace('<d:identifier id="uid">urn:test:1</d:identifier>','')):
+        verify(opf,fallback=True)
+    verify(combined,b'\r\n',fallback=True)
+    verify(combined,b'\r\n',fallback=True,extra={'OPS/changed':b'2'})
+    verify(package.replace('</o:manifest>','<o:item id="style" href="absent.css" media-type="text/css"/></o:manifest>'))
+    verify(package.replace('Text/a.xhtml','missing.xhtml'),ok=False)
+    verify(font_opf.replace('urn:test:1',''),ok=False,extra={'OPS/Assets/letter.ttf':b'fixture','META-INF/encryption.xml':enc})
+    for suffix in (b'\r',b'\n',b'  ',b'\r\n\r\n',b'\0\0'):verify(package,suffix,False)
+    for bad in (typo.replace('mlns=', 'miss='),typo.replace('http://www.idpf.org/2007/opf','urn:wrong'),
+                typo.replace('mlns=', 'xmlns="" mlns='),typo.replace('mlns=', 'xmlns="urn:bad" mlns='),
+                typo.replace('<manifest>', '<manifest xmlns="">')):
+        verify(bad,ok=False)
+    write(mimetype=mime+b'\r\n')
+    path.write_bytes(path.read_bytes().replace(mime+b'\r\n',mime+b'  ',1))
+    run(False)
     protected(enc.replace("OPS/Assets/letter.ttf", "OPS/Text/a.xhtml"), False)
     protected(enc.replace("OPS/Assets/letter.ttf", "OPS/Assets/unknown.ttf"), False)
     protected(enc.replace("http://www.idpf.org/2008/embedding", "urn:example:other"), False)
@@ -93,7 +131,6 @@ with tempfile.TemporaryDirectory() as folder:
                     package.replace('Text/a.xhtml', '../../escape.xhtml'),
                     package.replace('Text/a.xhtml', 'https://example.invalid/book'),
                     package.replace('application/xhtml+xml', 'application/pdf'),
-                    package.replace('urn:test:1', ''),
                     package.replace('http://www.idpf.org/2007/opf', 'urn:wrong'),
                     package.replace('version="2.0"', 'version="9.0"'),
                     "<!DOCTYPE o:package [<!ENTITY custom 'bad'>]>" + package]:

@@ -2122,7 +2122,11 @@ static void reader_open_result(pn_status_t status){
     if(opening_request_timed){uint64_t end=pn_profile_time();pn_profile_observe(&pool,selected_format==PN_BOOK_TXT?"txt.open.request":"epub.open.request",status,end>=opening_requested_us?end-opening_requested_us:0,NULL);opening_request_timed=false;}
     if(status==PN_CANCELLED){pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);if(stop_reader())show_shelf("",false);pn_cancel_leave(&shield);return;}
     if(status==PN_STALE_JOB){if(stop_reader()){recent_mode=false;selected_identified=false;selected_path[0]=0;message("书籍内容已改变","从全部书架重新选择\n历史记录仍保留");}return;}
-    if(status!=PN_OK){ESP_LOGE(TAG,"Reader open/present failed: %d",(int)status);if(stop_reader())message("打开书籍失败","检查书籍或字体后重试");return;}
+    if(status!=PN_OK){ESP_LOGE(TAG,"Reader open/present failed: %d",(int)status);if(stop_reader())message("打开书籍失败",
+        status==PN_MISSING_CONTENT?"缺少正文文件，请换完整版本":
+        status==PN_CORRUPT?"书籍格式错误或文件损坏":
+        status==PN_UNSUPPORTED?"不支持此格式或加密方式":
+        status==PN_LIMIT?"书籍超出处理上限":"检查书籍或字体后重试");return;}
     locked=false;status_page=false;shelf_mode=false;
     // 首屏及模型均已确认；输入不再等待下轮主循环或近期记录IO。 / Both first screen and model are confirmed; input no longer waits for another loop or recent-record IO.
     if(opening){pn_device_async_first_complete(&async_port,true);opening=false;pn_device_async_view(&async_port,15,true,input_flags);last_input=now_ms();ESP_LOGI(TAG,"Reader input ready t=%llu",(unsigned long long)last_input);}

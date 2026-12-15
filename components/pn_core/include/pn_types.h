@@ -23,7 +23,8 @@ typedef enum {
     PN_CANCELLED, ///< 已取消 / Cancelled
     PN_UNSUPPORTED, ///< 不支持 / Unsupported
     PN_CORRUPT, ///< 内容损坏 / Corrupt content
-    PN_IO ///< 输入输出失败 / I/O failure
+    PN_IO, ///< 输入输出失败 / I/O failure
+    PN_MISSING_CONTENT ///< 正文资源缺失 / Missing content resource
 } pn_status_t;
 
 typedef struct {

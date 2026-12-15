@@ -83,8 +83,9 @@ static pn_status_t zip_job_sort(zip_job_t *j,bool hash){
 static pn_status_t zip_job_extra(zip_job_t *j,zip_job_phase_t next){
     if(!j->extra_left){j->phase=next;return PN_BUSY;}
     if(j->extra_left<4)return PN_CORRUPT;
-    pn_status_t status=zip_job_read(j,j->extra_pos,j->buffer,4);if(status!=PN_OK)return status;
-    uint32_t step;status=extra_field(j->buffer,j->extra_left,&step);if(status!=PN_OK)return status;
+    bool padding=next==ZJ_LOCAL_SIZE && j->extra_left==20 && u16(j->local_head+28)==20 && !(u16(j->local_head+6)&8);
+    pn_status_t status=zip_job_read(j,j->extra_pos,j->buffer,padding?20:4);if(status!=PN_OK)return status;
+    uint32_t step;status=extra_field(j->buffer,j->extra_left,&step,padding);if(status!=PN_OK)return status;
     j->extra_pos+=step;j->extra_left=(uint16_t)(j->extra_left-step);return PN_BUSY;
 }
 static pn_status_t zip_job_advance(zip_job_t *j){

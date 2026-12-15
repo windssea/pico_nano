@@ -45,6 +45,11 @@ static uint16_t u16(const uint8_t *p){return (uint16_t)(p[0]|((uint16_t)p[1]<<8)
 static uint32_t u32(const uint8_t *p){return (uint32_t)u16(p)|((uint32_t)u16(p+2)<<16);}
 static pn_status_t current(archive_t *a){pn_status_t status=pn_cancel_checkpoint();return status!=PN_OK?status:a->source.validate?a->source.validate(a->source.ctx):PN_OK;}
 pn_status_t pn_zip_validate(pn_zip_t *zip){return !zip || !zip->impl?PN_INVALID:current(zip->impl);}
+pn_status_t pn_zip_identity_begin(pn_zip_t *zip,pn_identity_job_t *job){
+    pn_status_t s=pn_zip_validate(zip);if(s!=PN_OK)return s;
+    archive_t *a=zip->impl;
+    return pn_identity_job_begin(job,a->pool,a->source.ctx,a->source.size,a->source.read_at);
+}
 pn_status_t pn_zip_source_range(pn_zip_t *zip,uint32_t index,uint64_t *offset,uint64_t *length){
     if(!zip || !zip->impl || !offset || !length)return PN_INVALID;
     archive_t *a=zip->impl;pn_status_t s=current(a);if(s!=PN_OK)return s;
@@ -81,13 +86,19 @@ static pn_status_t safe_path(const char *s,size_t n){
     pn_text_char_t c;pn_status_t status;while((status=pn_text_next(&decoder,&c))==PN_OK){}return status==PN_EMPTY?PN_OK:status;
 }
 static pn_status_t name_at(archive_t *a,const entry_t *e,char *name){pn_status_t status=read_at(a,e->name_pos,(uint8_t *)name,e->name_length);if(status==PN_OK)name[e->name_length]=0;return status;}
-static pn_status_t extra_field(const uint8_t *h,uint16_t remaining,uint32_t *step){
+static pn_status_t extra_field(const uint8_t *h,uint16_t remaining,uint32_t *step,bool local_padding){
     if(remaining<4 || u16(h+2)>remaining-4)return PN_CORRUPT;
-    if(u16(h)==1)return PN_UNSUPPORTED;
+    // 仅允许ZIP32本地头唯一的全零占位；真实大小仍逐项核对。/ Only a sole zero-filled ZIP32 local placeholder; actual sizes still checked.
+    if(u16(h)==1 && !(local_padding && remaining==20 && u16(h+2)==16 && !memcmp(h+4,(uint8_t[16]){0},16)))return PN_UNSUPPORTED;
     *step=4u+u16(h+2);return PN_OK;
 }
-static pn_status_t extras(archive_t *a,uint32_t pos,uint16_t size){
-    while(size){uint8_t h[4];if(size<4)return PN_CORRUPT;pn_status_t status=read_at(a,pos,h,4);if(status!=PN_OK)return status;uint32_t step;status=extra_field(h,size,&step);if(status!=PN_OK)return status;pos+=step;size=(uint16_t)(size-step);}
+static pn_status_t extras(archive_t *a,uint32_t pos,uint16_t size,bool local_padding){
+    while(size){
+        uint8_t h[20];if(size<4)return PN_CORRUPT;
+        pn_status_t status=read_at(a,pos,h,local_padding && size==20?20:4);if(status!=PN_OK)return status;
+        uint32_t step;status=extra_field(h,size,&step,local_padding);if(status!=PN_OK)return status;
+        pos+=step;size=(uint16_t)(size-step);local_padding=false;
+    }
     return PN_OK;
 }
 static pn_status_t local_fields(archive_t *a,entry_t *e,const uint8_t *h,uint16_t *extra,uint64_t *data,uint64_t *end){
@@ -108,7 +119,7 @@ static pn_status_t local_header(archive_t *a,entry_t *e,const char *expected){
     uint16_t extra;uint64_t data,end;status=local_fields(a,e,h,&extra,&data,&end);if(status!=PN_OK)return status;
     char name[PN_ZIP_PATH_MAX];status=read_at(a,e->local+30,(uint8_t *)name,e->name_length);if(status!=PN_OK)return status;
     if(memcmp(name,expected,e->name_length))return PN_CORRUPT;
-    status=extras(a,e->local+30+e->name_length,extra);if(status!=PN_OK)return status;
+    status=extras(a,e->local+30+e->name_length,extra,!(e->flags&8));if(status!=PN_OK)return status;
     status=local_sizes(e,h);if(status!=PN_OK)return status;
     if(e->flags&8){
         uint8_t descriptor[16];if(a->directory-end<12)return PN_CORRUPT;
@@ -176,7 +187,7 @@ static pn_status_t zip_begin(archive_t **out,pn_pool_t *pool,const pn_text_sourc
         entry_t *e=&a->entries[i];uint32_t length;status=central_fields(e,h,cursor,eocd,&total,&length);if(status!=PN_OK)goto failed;
         char name[PN_ZIP_PATH_MAX];status=name_at(a,e,name);if(status!=PN_OK)goto failed;
         status=central_name(e,name);if(status!=PN_OK)goto failed;
-        status=extras(a,e->name_pos+e->name_length,u16(h+30));if(status!=PN_OK)goto failed;cursor+=length;
+        status=extras(a,e->name_pos+e->name_length,u16(h+30),false);if(status!=PN_OK)goto failed;cursor+=length;
     }
     if(cursor!=eocd){status=PN_CORRUPT;goto failed;}
     if(a->count)sort_entries(a->entries,a->count,by_offset);

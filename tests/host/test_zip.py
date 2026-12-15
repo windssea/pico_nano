@@ -34,6 +34,17 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_bytes(data)
         result = subprocess.run([binary, str(path), "mimetype"], capture_output=True, timeout=10)
         assert result.returncode != 0 and b"used=0 live=0" in result.stderr, result.stderr
+    # 只接受本地头全零占位，拒绝矛盾大小和真正的ZIP64。/ Local zero padding only, no size conflicts or actual ZIP64.
+    padded=raw[:38]+struct.pack('<HHQQ',1,16,0,0)+raw[38:]
+    struct.pack_into('<H',padded,28,20)
+    struct.pack_into('<I',padded,len(padded)-6,central+20)
+    path.write_bytes(padded)
+    result=subprocess.run([binary,str(path),'mimetype'],capture_output=True,timeout=10)
+    assert result.returncode==0 and result.stdout==b'application/epub+zip',result.stderr
+    for pos,value in [(42,1),(50,1),(18,0xffffffff),(22,21),(4,45)]:
+        bad=bytearray(padded)
+        struct.pack_into('<I',bad,pos,value)
+        rejected(bad)
     # 旧打包器把冗余选项位写到所有条目，实际数据仍是stored/deflate。/ Legacy packers repeat option bits while payloads remain stored/deflate.
     for method in [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED]:
         buf = io.BytesIO()
