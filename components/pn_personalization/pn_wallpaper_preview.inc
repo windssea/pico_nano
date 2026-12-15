@@ -10,7 +10,8 @@ static bool preview_path(const char *dir,const char *source,unsigned kind,char *
 static bool preview_header(uint8_t *h,const char *source,const pn_wallpaper_transform_t *t,unsigned kind,const pn_frame_t *frame,const pn_book_id_t *id){
     struct stat info;pn_book_id_t path;
     if(stat(source,&info) || !S_ISREG(info.st_mode) || info.st_size<0 || pn_identity_bytes((const uint8_t *)source,strlen(source),&path)!=PN_OK)return false;
-    memset(h,0,PREVIEW_HEADER);memcpy(h,"PNIP",4);h[4]=1;h[5]=(uint8_t)kind;h[6]=kind==1?0:1;
+    // 预览裁切的边界取整有变化，缩略图沿用原格式。/ Crop endpoint rounding changed in full previews; thumbnails keep their original format.
+    memset(h,0,PREVIEW_HEADER);memcpy(h,"PNIP",4);h[4]=kind==1?1:2;h[5]=(uint8_t)kind;h[6]=kind==1?0:1;
     mput(h+8,(unsigned)frame->width,2);mput(h+10,(unsigned)frame->height,2);mput(h+12,(uint64_t)info.st_size,8);mput(h+20,(uint64_t)(int64_t)info.st_mtime,8);
     if(t){h[28]=(uint8_t)t->fit;h[29]=t->rotation;h[30]=(uint8_t)t->shift;}
     memcpy(h+32,path.sha256,32);if(id)memcpy(h+64,id->sha256,32);return true;
@@ -104,3 +105,6 @@ pn_status_t pn_wallpaper_prepare_cached(pn_pool_t *pool,pn_media_t *media,const 
 pn_status_t pn_wallpaper_mask_prepare_cached(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,pn_wallpaper_transform_t transform,size_t budget,pn_frame_t *gray,pn_frame_t *alpha,const char *cache_dir){return prepare_cached(pool,media,lease,path,transform,budget,gray,alpha,cache_dir,NULL,NULL);}
 
 pn_status_t pn_wallpaper_prepare_identified(pn_pool_t *p,pn_media_t *m,const pn_media_lease_t *l,const char *path,pn_wallpaper_transform_t t,size_t budget,pn_frame_t *out,const char *dir,const pn_book_id_t *expected,pn_book_id_t *id){return prepare_cached(p,m,l,path,t,budget,out,NULL,dir,expected,id);}
+pn_status_t pn_wallpaper_mask_prepare_identified(pn_pool_t *p,pn_media_t *m,const pn_media_lease_t *l,const char *path,pn_wallpaper_transform_t t,size_t budget,pn_frame_t *gray,pn_frame_t *alpha,const char *dir,pn_book_id_t *id){
+    return prepare_cached(p,m,l,path,t,budget,gray,alpha,dir,NULL,id);
+}

@@ -1,6 +1,7 @@
 /* 壁纸设置页：列表/预览/调整/应用/重开/失败路径。/ Wallpaper settings: list/preview/adjust/apply/reopen/failure paths. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_wallpaper_ui.h"
+#include "pn_orientation.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <assert.h>
@@ -151,6 +152,38 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK && ui.screen==PN_WUI_PREVIEW);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK && ui.screen==PN_WUI_LIST && pn_wallpaper_ui_hit(&ui,186,162)==PN_WUI_TAB_LOCK);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_TAB_LOCK,present,NULL)==PN_OK && ui.request==PN_WUI_TAB_LOCK && !ui.active);
+    pn_wallpaper_ui_close(&ui);
+    // 旧遮罩先由两个方向继承；本方向提交和取消都不改变另一侧。/ Both directions inherit the legacy mask until independently applied; cancelling changes neither.
+    pn_wallpaper_store_t old_masks;
+    pn_lock_selection_t old_mask={.mode=PN_LOCK_MASK,.transform={PN_WALLPAPER_COVER,1,2}};
+    snprintf(old_mask.source,sizeof old_mask.source,"%s/b-photo.png",images);
+    assert(pn_wallpaper_mask_store_init(&store,&old_masks)==PN_OK);
+    assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&lease)==PN_OK);
+    assert(pn_wallpaper_save(&old_masks,&lease,&old_mask,NULL)==PN_OK);
+    assert(pn_media_release(&internal,&lease)==PN_OK);
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_MASK,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    for(int angle=0;angle<4;angle++){
+        int command=pn_wallpaper_ui_hit(&ui,820+angle*95,209);
+        assert(command==PN_WUI_ANGLE+angle && pn_wallpaper_ui_event(&ui,command,present,NULL)==PN_OK);
+    }
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ANGLE+2,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_APPLY,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==2 && mcur.transform.shift==0);
+    pn_wallpaper_ui_close(&ui);
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.mode==PN_LOCK_MASK && mcur.transform.rotation==2);
+    pn_wallpaper_ui_close(&ui);
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.mode==PN_LOCK_DEFAULT);
     pn_wallpaper_ui_close(&ui);
     /* 打开时每个分配点失败都完全回收。/ Every allocation failure while opening fully recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));assert(pn_wallpaper_ui_open(&ui,&probe,&sd,images,&store,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_wallpaper_ui_close(&ui);

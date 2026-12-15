@@ -273,7 +273,7 @@ static pn_status_t draw_style_cell(pn_font_t *font,pn_frame_t *f,unsigned index,
 /* 横屏排版面板常量（1216×684 左右分栏，左实时4组合预览+预设/分页，右3×3+2正交主控）。
  * Landscape typesetting panel constants (1216x684 split: left 4-combo live preview/presets/tabs, right orthogonal toggles + 3x3 grid). */
 enum {
-    LP_PREV_X = 32, LP_PREV_Y = 138, LP_PREV_W = 440, LP_PREV_H = 304, LP_PREV_HEAD_Y = 178,
+    LP_PREV_X = 32, LP_PREV_Y = 100, LP_PREV_W = 440, LP_PREV_H = 342, LP_PREV_HEAD_Y = 140,
     LP_PRESET_Y = 454, LP_PRESET_H = 52,
     LP_TAB_Y = 518, LP_TAB_H = 58,
     LP_FOOT_Y = 588, LP_FOOT_H = 76,
@@ -321,8 +321,9 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
     pn_w_round_fill(f,LP_PREV_X,LP_PREV_Y,LP_PREV_W,LP_PREV_H,16,PN_UI_PAPER);
     pn_w_round_stroke(f,LP_PREV_X,LP_PREV_Y,LP_PREV_W,LP_PREV_H,16,1.5f,9);
     pn_status_t s=pn_font_size(font,20);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?panel->book_scope:"全局排版预览",LP_PREV_X+14,LP_PREV_Y+28,296,PN_ALIGN_LEFT,5,true);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,"全屏预览 >",LP_PREV_X+316,LP_PREV_Y+28,110,PN_ALIGN_RIGHT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,panel->book_scope?panel->book_scope:"全局排版预览",LP_PREV_X+14,LP_PREV_Y+28,268,PN_ALIGN_LEFT,5,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,"全屏预览",LP_PREV_X+290,LP_PREV_Y+28,108,PN_ALIGN_RIGHT,PN_UI_INK,true);
+    pn_w_icon(f,PN_ICON_CHEVRON,LP_PREV_X+406,LP_PREV_Y+11,20,PN_UI_INK);
     pn_frame_rect(f,LP_PREV_X+14,LP_PREV_HEAD_Y,LP_PREV_W-28,1,PN_UI_SELECT);
     if(s!=PN_OK)return s;
     if(panel->notice && *panel->notice){
@@ -343,8 +344,8 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
     s=pn_font_size(sample,px);
     if(s==PN_OK)s=pn_font_weight(sample,st->weight);
     if(s==PN_OK)s=pn_font_clarity(sample,st->clarity);
-    const char *txt_a="字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。";
-    const char *txt_b="山高月小，水落石出。开卷有益，静以修身，淡泊明志。";
+    const char *txt_a=dual && !st->vertical?"字与字之间留一点距离\n让阅读回到舒适的节奏":"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。";
+    const char *txt_b=st->vertical?"山高月小，水落石出。开卷有益，静以修身，淡泊明志。":"山高月小 水落石出\n开卷有益 静以修身";
     if(s==PN_OK && st->vertical){
         if(dual){
             int g=preview_gutter_px(lp.gutter_px),pw=(bw-g)/2;
@@ -404,15 +405,16 @@ static pn_status_t draw_land_stepper(pn_font_t *font,pn_frame_t *f,unsigned inde
 }
 
 static pn_status_t draw_land_margins(pn_font_t *font,pn_frame_t *f,const pn_style_t *st,int x,int y,bool selected){
-    char summary[48];
-    snprintf(summary,sizeof summary,"上%d 下%d 左%d",pn_style_margin_top(st),pn_style_margin_bottom(st),pn_style_margin_left(st));
+    char vertical[32],horizontal[32];
+    snprintf(vertical,sizeof vertical,"上 %d  下 %d",pn_style_margin_top(st),pn_style_margin_bottom(st));
+    snprintf(horizontal,sizeof horizontal,"左 %d  右 %d",pn_style_margin_left(st),pn_style_margin_right(st));
     pn_w_round_fill(f,x+2,y+2,LP_GRID_CELL_W-4,LP_GRID_CELL_H,14,PN_UI_SELECT);
     pn_w_round_fill(f,x,y,LP_GRID_CELL_W,LP_GRID_CELL_H,14,PN_UI_PAPER);
     pn_w_round_stroke(f,x,y,LP_GRID_CELL_W,LP_GRID_CELL_H,14,selected?2.5f:1.5f,selected?PN_UI_INK:9);
     pn_status_t s=pn_font_size(font,20);
     if(s==PN_OK)s=pn_w_text_ex(font,f,"边距详调",x+12,y+28,LP_GRID_CELL_W-44,PN_ALIGN_LEFT,4,false);
-    if(s==PN_OK)s=pn_font_size(font,20);
-    if(s==PN_OK)s=pn_w_text_ex(font,f,summary,x+12,y+74,LP_GRID_CELL_W-44,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,vertical,x+12,y+59,LP_GRID_CELL_W-44,PN_ALIGN_LEFT,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,horizontal,x+12,y+88,LP_GRID_CELL_W-44,PN_ALIGN_LEFT,PN_UI_INK,true);
     pn_w_icon(f,PN_ICON_CHEVRON,x+LP_GRID_CELL_W-32,y+41,20,6);
     return s;
 }
@@ -447,8 +449,7 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     unsigned tab=panel && panel->tab<PN_TYPESET_TAB_COUNT?panel->tab:PN_TYPESET_TAB_BASIC;
     pn_landscape_prefs_t lp=pn_landscape_prefs_active();
     bool dual=lp.columns==PN_LAND_COL_DUAL;
-    pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版",NULL);
-    if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,f,"恢复默认",f->width-204,100,172,PN_ALIGN_RIGHT,5,false);}
+    pn_status_t s=pn_w_header(font,f,panel->book_scope?"< 返回":"< 设置",panel->book_scope?"本书排版":"全局排版","恢复默认");
     if(s==PN_OK)s=draw_landscape_preview(font,f,st,panel);
     int chosen=st->pixels==44 && st->line_percent==145 && st->gap_percent==40 && st->margin==32?0:st->pixels==36 && st->line_percent==125 && st->gap_percent==20 && st->margin==24?1:st->pixels==56 && st->line_percent==160 && st->gap_percent==40 && st->margin==32?2:-1;
     if(st->indent_em!=2)chosen=-1;
@@ -466,7 +467,7 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
     if(tab==PN_TYPESET_TAB_BASIC){
         // 顶部并排两张正交主控卡：阅读方向（横排/竖排）与分栏布局（单栏/双栏）。
         // Top orthogonal toggle cards side-by-side: Reading Direction (Horizontal/Vertical) and Column Layout (Single/Dual).
-        int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP,ty=LP_PREV_Y;
+        int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP,ty=138;
         pn_w_round_fill(f,lx+2,ty+2,LP_TOG_W-4,LP_TOG_H,14,PN_UI_SELECT);
         pn_w_round_fill(f,lx,ty,LP_TOG_W,LP_TOG_H,14,PN_UI_PAPER);
         pn_w_round_stroke(f,lx,ty,LP_TOG_W,LP_TOG_H,14,1.5f,9);
@@ -695,7 +696,7 @@ static int landscape_panel_hit(unsigned tab,int x,int y){
     if(x<LP_RIGHT_X || x>=LP_RIGHT_X+LP_RIGHT_W)return -1;
     if(tab==PN_TYPESET_TAB_BASIC){
         int lx=LP_RIGHT_X,rx=LP_RIGHT_X+LP_TOG_W+LP_TOG_GAP;
-        if(y>=LP_PREV_Y+36 && y<LP_PREV_Y+LP_TOG_H){
+        if(y>=174 && y<242){
             if(x>=lx && x<lx+LP_TOG_W)return x<lx+LP_TOG_W/2?PN_SETUI_DIRECTION_H:PN_SETUI_DIRECTION_V;
             if(x>=rx && x<rx+LP_TOG_W)return x<rx+LP_TOG_W/2?PN_SETUI_COLUMN_SINGLE:PN_SETUI_COLUMN_DUAL;
             return -1;

@@ -77,6 +77,8 @@ pn_status_t pn_wallpaper_mask_prepare(pn_pool_t *pool,pn_media_t *media,const pn
 pn_status_t pn_wallpaper_prepare_cached(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,const char *cache_dir);
 /// 完整源摘要绑定的原生预览；expected可空，成功才输出身份。/ Native preview bound to a full source digest; expected may be NULL, identity is output only on success.
 pn_status_t pn_wallpaper_prepare_identified(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,const char *,const pn_book_id_t *expected,pn_book_id_t *identity);
+/// 生成遮罩两平面并返回原图身份，供应用时验证。/ Prepare both mask planes and return the source identity for apply-time verification.
+pn_status_t pn_wallpaper_mask_prepare_identified(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,pn_frame_t *,const char *,pn_book_id_t *);
 /// 缓存完整原生灰度/透明平面，不降低遮罩画质。/ Cache native gray/alpha planes without reducing mask quality.
 pn_status_t pn_wallpaper_mask_prepare_cached(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,pn_wallpaper_transform_t,size_t,pn_frame_t *,pn_frame_t *,const char *cache_dir);
 /// 144x256的16灰阶缩略缓存；路径/size/mtime/算法作变化探测，整CRC；不是源身份或应用校验。失败像素不可呈现。/ 144x256 16-gray thumbnail cache, keyed by path/size/mtime/algorithm with full CRC; never source identity/application validation. Do not present failed pixels.
@@ -117,6 +119,14 @@ pn_status_t pn_wallpaper_store_init(pn_wallpaper_store_t *store,pn_media_t *medi
 /// 从壁纸存储目录派生独立的阅读遮罩 A/B 槽（mask.a/mask.b），使壁纸与遮罩互不覆盖。
 /// Derive independent A/B reading-mask slots (mask.a/mask.b) in the same directory so lock wallpaper and reading mask never overwrite each other.
 pn_status_t pn_wallpaper_mask_store_init(const pn_wallpaper_store_t *lock_store,pn_wallpaper_store_t *mask_store);
+/// 横屏左右手共用一份记录。/ Both landscape handedness options use one record.
+pn_status_t pn_wallpaper_mask_direction_store(const pn_wallpaper_store_t *,bool landscape,pn_wallpaper_store_t *);
+/// 仅当本方向无记录时继承旧遮罩；显式关闭不继承。/ Inherit the legacy mask only when the direction has no record; explicit off wins.
+pn_status_t pn_wallpaper_mask_load(const pn_wallpaper_store_t *,const pn_media_lease_t *,bool landscape,pn_lock_selection_t *);
+/// 替换旧版壁纸槽之前保存其中的遮罩。/ Preserve a legacy mask before replacing the old wallpaper slots.
+pn_status_t pn_wallpaper_preserve_legacy_mask(const pn_wallpaper_store_t *,const pn_media_lease_t *);
+/// 更新引用旧路径的横竖遮罩，new_path 为 NULL 表示关闭。/ Update both masks referencing the old path; NULL new_path disables them.
+pn_status_t pn_wallpaper_mask_relocate(const pn_wallpaper_store_t *,const pn_media_lease_t *,const char *old_path,const char *new_path);
 
 enum {
     PN_WALLPAPER_ROTATE_WALL=1, ///< 锁屏壁纸随机轮播 / Random lock wallpaper rotation
@@ -139,7 +149,7 @@ pn_status_t pn_wallpaper_save(const pn_wallpaper_store_t *store,const pn_media_l
 
 /// 将已预览的16灰阶/16级透明度平面写入内部缓存；调用方持源READ和缓存WRITE租约，源元数据须与预览一致。
 /// Cache previewed sixteen-gray/sixteen-alpha planes internally; caller holds source READ and cache WRITE leases and verifies source metadata against the preview.
-pn_status_t pn_wallpaper_mask_cache_save(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,const pn_lock_selection_t *selection,const pn_frame_t *gray,const pn_frame_t *alpha);
+pn_status_t pn_wallpaper_mask_cache_save(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,const pn_lock_selection_t *selection,const pn_book_id_t *identity,const pn_frame_t *gray,const pn_frame_t *alpha);
 
 /// 按选择绘制锁屏；custom/book时frame须已含位图，只叠加提示带。font为常驻UI字体，hint为一行提示文本。
 /// book模式由调用方先把封面画入frame；取不到封面时调用方应改用默认选择，本函数不检查frame内容。

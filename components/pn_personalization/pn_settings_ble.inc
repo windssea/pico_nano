@@ -314,9 +314,7 @@ static pn_status_t draw_ble_tab(su_t *u) {
         if (s == PN_OK) s = pn_font_size(font, 20);
         if (s == PN_OK) s = pn_w_text_lines_ex(font, f, msg, 50, 564, 528, 2u, 30, 4, false);
 
-        pn_w_round_fill(f, 620, 220, 4, 18, 2, PN_UI_INK);
-        if (s == PN_OK) s = pn_font_size(font, 22);
-        if (s == PN_OK) s = pn_w_text_ex(font, f, "已配对设备", 634, 237, 540, PN_ALIGN_LEFT, PN_UI_MUTED, true);
+        if(s==PN_OK)s=pn_w_group_in(font,f,"已配对设备",620,564,237);
         int row_h = 70, list_y = 250, list_h = (int)(count ? count : 1u) * row_h;
         pn_w_round_fill(f, 620, list_y, 564, list_h, PN_UI_CARD_RADIUS, PN_UI_PAPER);
         pn_w_round_stroke(f, 620, list_y, 564, list_h, PN_UI_CARD_RADIUS, 1.5f, PN_UI_CARD_STROKE);
@@ -592,9 +590,9 @@ static pn_status_t draw_ble_learn(su_t *u) {
 
     char title[80];
     if (l->peer_slot < PN_BT_MAX_PEERS && ble->peers[l->peer_slot].name[0]) {
-        snprintf(title, sizeof(title), "%s · 按键配置", ble->peers[l->peer_slot].name);
+        snprintf(title, sizeof(title), "按键配置 · %s", ble->peers[l->peer_slot].name);
     } else {
-        snprintf(title, sizeof(title), "翻页器 · 按键配置");
+        snprintf(title, sizeof(title), "翻页器按键配置");
     }
     pn_status_t s = pn_w_header(font, f, "< 返回", title, NULL);
 
@@ -858,7 +856,7 @@ static int ble_scan_hit(const su_t *u, int x, int y) {
     size_t start = (size_t)u->ble_scan_page * BLE_SCAN_PER_PAGE;
     if (pn_ui_landscape()) {
         if (x >= 32 && x < 472) {
-            if (y >= 244 && y < 304) return PN_SETUI_BLE_SCAN_FILTER + seg_hit_in(x, 32, 440, 2u);
+            if (y >= 244 && y < 304) return PN_SETUI_BLE_SCAN_FILTER + pn_w_segments_hit_in(2u,32,244,440,60,x,y);
             if (y >= 322 && y < 396) return ble->state == PN_BT_SCANNING ? PN_SETUI_BLE_SCAN_STOP : PN_SETUI_BLE_SCAN;
         }
         if (x >= 496 && x < 1184) {
@@ -902,7 +900,7 @@ static int ble_learn_hit(const su_t *u, int x, int y) {
     if (pn_ui_landscape()) {
         if (x < 612 || x >= 1184) return -1;
         if ((l->step_index == 3u || l->step_index == 4u) && y >= 368 && y < 422 && x >= 630 && x < 1166) {
-            return PN_SETUI_BLE_LEARN_OPT + seg_hit_in(x, 626, 544, BLE_LEARN_OPT_COUNT);
+            return PN_SETUI_BLE_LEARN_OPT + pn_w_segments_hit_in(BLE_LEARN_OPT_COUNT,626,368,544,54,x,y);
         }
         if (y >= 452 && y < 522) {
             if (x < 888) return PN_SETUI_BLE_LEARN_RETRY;

@@ -39,6 +39,9 @@
 #define PN_SETUI_COLUMNS 19 ///< 加0或1选择3或4列 / Plus zero or one for three or four columns
 #define PN_SETUI_HOME 25 ///< 底栏首页请求 / Bottom-bar home request
 #define PN_SETUI_STYLE_PAPER 980 ///< 纸页书架 / Paper shelf
+#define PN_SETUI_SHELF_CORNERS 1075 ///< 直角或圆角 / Square or rounded corners
+#define PN_SETUI_SHELF_TITLE 1077 ///< 隐藏或显示书名 / Hide or show titles
+#define PN_SETUI_SHELF_RESET 1079 ///< 恢复当前横屏样式默认 / Restore current landscape style defaults
 #define PN_SETUI_STYLE 21 ///< 加0至3选择书架样式 / Plus zero through three for a shelf style
 #define PN_SETUI_TURN 26 ///< 加0直接（优化消残影）、加1水波纹翻页 / Plus 0 direct (anti-ghost), plus 1 ripple turns
 #define PN_SETUI_TURN_CRISP 122 ///< 高清无闪翻页（完整48相GL16+静默白推）/ Flash-free crisp turns (full 48-phase GL16 + white-push)

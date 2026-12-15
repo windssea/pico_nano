@@ -32,6 +32,16 @@ with tempfile.TemporaryDirectory() as folder:
     out=run('settings,tap:100:550,tap:496:162,tap:186:162,back,back,quit','--font-dir',str(fonts))
     assert 'settings closed request=3' in out and 'font_manage command=11 status=0' in out and 'font_manage command=1 status=0 screen=0 active=0' in out,out
     assert 'settings closed request=0' in out.split('font_manage command=1 ')[1],out
+    # 横屏四分类直达；快捷菜单和界面样式独立保存，字体与书库可往返。/ Four landscape categories; shortcuts and display choices save independently, with a direct route back to Fonts.
+    land=('--orientation','landscape-r','--font-dir',str(fonts))
+    out=run('settings,tap:800:190,tap:130:262,tap:1090:175,tap:1090:254,tap:130:337,tap:500:355,tap:160:240,tap:400:460,back,tap:130:412,tap:130:183,tap:100:90,back',*land)
+    assert 'font_manage command=1081 status=0' in out and 'settings command=1082 status=0' in out,out
+    assert 'settings command=902 status=0' in out and 'settings command=905 status=0' in out,out
+    assert 'settings command=1200 status=0' in out and 'settings command=1083 status=0' in out,out
+    assert 'settings command=1080 status=0' in out and 'font_manage command=1 status=0' in out,out
+    for handedness in ('landscape-r','landscape-l'):
+        out=run('settings,tap:100:194,tap:1100:45,tap:850:45,tap:60:46,back,quit','--orientation',handedness)
+        assert out.count('settings command=56 status=0')==1,out
     # V2 锁屏与唤醒双页签：点「锁屏与唤醒」默认直达右侧「壁纸与遮罩」页签，顶栏切左 Tab 0 进入「锁屏与唤醒」参数页，再切回 Tab 1，返回回到设置首页。
     # V2 Lock & Wake 2-tab handoff: defaults to Wallpaper & Mask tab, switches left to Lock & Wake and back, Back returns to Settings root.
     out=run('settings,tap:100:638,tap:186:162,tap:496:162,back,back,quit','--wallpaper-dir',str(wallpapers))

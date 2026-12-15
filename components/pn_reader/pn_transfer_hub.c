@@ -26,8 +26,7 @@
 #define L_FORMAT_H 228
 static pn_status_t render_landscape(pn_font_t *font,pn_frame_t *frame,const pn_transfer_hub_info_t *info){
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
-    pn_status_t s=pn_w_status(font,frame);
-    if(s==PN_OK){s=pn_font_size(font,36);if(s==PN_OK)s=pn_w_text_ex(font,frame,"传书",PN_UI_MARGIN,102,320,PN_ALIGN_LEFT,PN_UI_INK,true);}
+    pn_status_t s=pn_w_header(font,frame,"","传书",NULL);
     // 左栏：传输方式（4 行卡片）+ 简短说明 / Left column: Transfer channels (4-row card) + note
     pn_w_round_fill(frame,L_LEFT_X,L_CARD_Y-32,4,18,2,PN_UI_INK);
     if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"传输方式",L_LEFT_X+12,L_CARD_Y-14,260,PN_ALIGN_LEFT,PN_UI_MUTED,true);}

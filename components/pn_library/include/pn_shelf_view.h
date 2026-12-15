@@ -96,6 +96,7 @@ typedef struct {
     bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
+    uint8_t landscape_appearance; ///< 当前样式的横屏网格覆盖 / Landscape grid overrides for the current style
     uint8_t sort; ///< pn_shelf_sort_t排列方式 / pn_shelf_sort_t library sort order
     const pn_catalog_folder_t *folder_choices; ///< 目录弹窗打开时借用目录列表 / Borrowed folder list while the picker is open.
     size_t folder_count,folder_selected,folder_focus,folder_page; ///< 列表长度、当前筛选、焦点与页码 / List length, active filter, focus and page index.
@@ -124,6 +125,8 @@ void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,ui
 void pn_shelf_prepare_home_spines(pn_catalog_page_t *);
 size_t pn_shelf_capacity(const pn_shelf_options_t *options);
 void pn_shelf_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,int x,int y,int w,int h);
+/// 使用实际横屏封面装饰绘制设置小样。/ Draw settings samples with the actual landscape cover decoration.
+void pn_shelf_land_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,uint8_t overrides,int x,int y,int w,int h);
 /// 带选项的绘制与命中（options可为NULL）。list_mode下每页5行，条目序号按行计。
 /// Drawing and hit testing with options (may be NULL). In list mode a page has five rows and item numbers count rows.
 pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options);

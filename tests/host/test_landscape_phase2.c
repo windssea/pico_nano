@@ -210,7 +210,8 @@ static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
     // Reading stats view in landscape
     pn_stats_view_t sv = {.summary = opt.reading, .date_label = "2026年12月11日", .current_title = "都市逍遥邪医"};
     assert(pn_stats_view_render(&sv, font, &frame) == PN_OK);
-    assert(pn_stats_view_hit(60, 80) == PN_STATS_BACK);
+    assert(pn_stats_view_hit(60, 46) == PN_STATS_BACK);
+    assert(pn_stats_view_hit(60, 80) == -1);
 
     pn_free(px);
     free(covers);
@@ -449,6 +450,38 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     make_catalog_page(page, 12, 0, 24);
     assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
     dump_pgm_if_requested("04b_shelf_6col.pgm", &frame);
+
+    // 每个分类共用封面行和命中；无书名时搁板与页脚留白不可开书。
+    // All three categories share cover rows and hit geometry; ledges and pager gaps never open books.
+    static const unsigned styles[]={PN_SHELF_DEFAULT,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_PAPER};
+    for(unsigned cols=5;cols<=6;cols++){
+        lp.shelf_columns=(uint8_t)cols;pn_landscape_prefs_set_active(&lp);
+        make_catalog_page(page,cols*2,0,24);
+        opt.landscape_appearance=0;
+        int w=cols==5?128:114,h=cols==5?166:154;
+        int left=(32+(1152/(int)cols-w)/2)&~1;
+        for(unsigned tab=0;tab<3;tab++){
+            opt.recent=tab==1;opt.favorites=tab==2;
+            for(unsigned i=0;i<sizeof styles/sizeof *styles;i++){
+                opt.style=styles[i];
+                bool title=opt.style==PN_SHELF_DEFAULT || opt.style==PN_SHELF_PAPER;
+                assert(pn_shelf_render_ex(page,font,&frame,-1,opt.recent,true,NULL,&opt)==PN_OK);
+                assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==(title?0:-1));
+                assert(pn_shelf_hit_ex(page,left,130+h+22,&opt)==(title?0:-1));
+                assert(pn_shelf_hit_ex(page,left+w/2,130+h+16,&opt)==0);
+                assert(pn_shelf_hit_ex(page,left+w/2,340+h+16,&opt)==(int)cols);
+                assert(pn_shelf_hit_ex(page,left+w/2,548,&opt)==-1);
+                assert(pn_shelf_hit_ex(page,32,235,&opt)==-1);
+                if(opt.style==PN_SHELF_WOOD)assert(pn_frame_get(&frame,left+w/2,130+h+22)==4);
+                if(opt.style==PN_SHELF_PAPER)assert(pn_frame_get(&frame,left+w+5,200)==9);
+            }
+        }
+        opt.style=PN_SHELF_DEFAULT;opt.landscape_appearance=4;
+        assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==-1);
+        opt.style=PN_SHELF_MINIMAL;opt.landscape_appearance=8;
+        assert(pn_shelf_hit_ex(page,left-16,130+h+24,&opt)==0);
+    }
+    opt.recent=false;opt.favorites=false;opt.landscape_appearance=0;
 
     // 3. 2-col list mode (6/page)
     opt.list_mode = true;
@@ -1147,7 +1180,7 @@ static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char
     assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
     assert(pn_book_actions_hit(&ba, 400, 560) == PN_BA_CANCEL);
     assert(pn_book_actions_hit(&ba, 760, 560) == PN_BA_CONFIRM);
-    assert(pn_book_actions_hit(&ba, 80, 90) == PN_BA_CANCEL);
+    assert(pn_book_actions_hit(&ba, 80, 46) == PN_BA_CANCEL);
     ba.deleting = true;
     assert(pn_book_actions_render(&ba, font, &frame) == PN_OK);
     assert(pn_book_actions_hit(&ba, 400, 560) == -1);
@@ -1182,7 +1215,7 @@ static void test_v141_batch2_popups(pn_pool_t *pool, pn_font_t *font, const char
     assert(pn_excerpts_ui_open(&exui, pool, &media, ex_state, recent) == PN_OK);
     assert(exui.mode == PN_EXUI_LIST && pn_excerpts_ui_total_count(&exui) == 1u);
     assert(pn_excerpts_ui_render(&exui, font, &frame) == PN_OK);
-    assert(pn_excerpts_ui_hit(&exui, 1100, 90) == PN_EXUI_OPEN_SEARCH);
+    assert(pn_excerpts_ui_hit(&exui, 846, 45) == PN_EXUI_OPEN_SEARCH);
     assert(pn_excerpts_ui_hit(&exui, 200, 220) == PN_EXUI_ROW_BASE);
 
     assert(pn_excerpts_ui_event(&exui, PN_EXUI_OPEN_SEARCH) == PN_OK && exui.mode == PN_EXUI_SEARCH);

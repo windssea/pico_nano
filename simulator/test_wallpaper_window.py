@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert subprocess.run([sys.argv[1],'--wallpaper-dir',str(images)],env=dict(os.environ,SDL_VIDEODRIVER='dummy'),capture_output=True).returncode==2
     # PNG透明遮罩独立于锁屏壁纸：阅读中锁屏叠加遮罩，非阅读页锁屏或原图缺失时仍保留已选自定义壁纸。
     # PNG masks are independent of the lock wallpaper: applied while locking from reading, while non-reading locks or missing mask sources preserve the chosen lock wallpaper.
-    out=run('wallpaper,tap:330:240,tap:100:440,tap:100:800,enter,back,lock,enter,tap:100:500,lock,next,enter,back,quit',*opts)
+    out=run('wallpaper,tap:330:240,tap:100:440,tap:500:875,enter,back,lock,enter,tap:100:500,lock,next,enter,back,quit',*opts)
     assert 'wallpaper_ui command=14 status=0 screen=0 active=1' in out and 'wallpaper_ui command=11 status=0 screen=0 active=1' in out,out
     assert 'lock_preview status=0 mode=1 cached=0' in out and 'lock_mask status=0' in out and 'lock_preview status=0 mode=4 cached=0' in out and 'lock_preview wake status=0' in out,out
     # 锁前/锁后正文像素必须逐字节相同，只有锁屏帧在左侧叠加不透明遮罩。 / Reading pixels before/after lock must match bytewise; only the lock frame contains the opaque left mask.
@@ -65,10 +65,27 @@ with tempfile.TemporaryDirectory() as folder:
     pages=[p.read_bytes().split(b'255\n',1)[1] for p in sorted(captures.glob('frame-*.pgm'))]
     probe=10*684+10
     assert any(pages[i-1]==pages[i+1] and pages[i-1][probe]==255 and pages[i][probe]<100 for i in range(1,len(pages)-1)),(len(pages),out)
-    latest_mask=max((p.read_bytes() for p in store.glob('mask.[ab]')),key=lambda b:int.from_bytes(b[12:20],'little'))
+    latest_mask=max((p.read_bytes() for p in store.glob('mask_port.[ab]')),key=lambda b:int.from_bytes(b[12:20],'little'))
     assert latest_mask[:6]==b'PNWP\x03\x00' and latest_mask[6]==4 and latest_mask[11]==0 and len(latest_mask)<2048
     latest_lock=max((p.read_bytes() for p in store.glob('lock.[ab]')),key=lambda b:int.from_bytes(b[12:20],'little'))
     assert latest_lock[6]==1
+    # 横屏四角度直选、点击旋转后裁切重新居中，左右横屏共享；取消与关闭只作用于当前方向。
+    # Landscape angle selection recenters crop, both handedness options share it, and cancel/disable affect only that direction.
+    portrait_snapshot=latest_mask
+    right=(*opts,'--orientation','landscape-r')
+    left=(*opts,'--orientation','landscape-l')
+    pick='wallpaper,tap:290:165,tap:120:300,'
+    out=run(pick+'tap:1100:272,tap:1150:330,tap:850:210,tap:940:210,tap:1030:210,tap:1130:210,tap:848:44,back,quit',*right)
+    for command in (27,28,29,30,32,9):
+        assert f'wallpaper_ui command={command} status=0 screen=1 active=1' in out,out
+    land_record=store/'mask_land.a'
+    before=land_record.read_bytes()
+    assert before[6:10]==bytes([4,1,3,0])
+    out=run(pick+'tap:940:210,back,back,quit',*left)
+    assert 'wallpaper_ui command=12 status=0 screen=0 active=1' in out and land_record.read_bytes()==before,out
+    out=run('wallpaper,tap:290:165,tap:740:165,back,quit',*left)
+    assert 'wallpaper_ui command=4 status=0 screen=0 active=1' in out and (store/'mask_land.b').read_bytes()[6]==0,out
+    assert max((p.read_bytes() for p in store.glob('mask_port.[ab]')),key=lambda b:int.from_bytes(b[12:20],'little'))==portrait_snapshot
     next(images.glob('*.png')).unlink()
     out=run('tap:100:500,lock,enter,back,quit',*opts)
     assert 'lock_mask status=11' in out and 'lock_preview status=0 mode=1 cached=0' in out,out

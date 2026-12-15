@@ -74,5 +74,27 @@ with tempfile.TemporaryDirectory() as folder:
     out=run("tap:170:100,tap:72:100,tap:170:100,back,quit")
     assert "library tools_hidden=0 status=0" in out and out.count("index open status=0")==1, out
 
+    # 横屏样式覆盖跨进程保留，书名扩展命中随实际显示切换。/ Landscape overrides survive restarts and the caption hit area follows visibility.
+    land_state = root / "land-state"
+    land_state.mkdir()
+
+    def landscape(script):
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", PN_SIM_LIBRARY_SCRIPT="library," + script)
+        result = subprocess.run(
+            [sys.argv[1], "--orientation", "landscape-r", "--library", str(books), "--state-dir", str(land_state)],
+            env=env, capture_output=True, text=True, timeout=120,
+        )
+        assert result.returncode == 0 and "used=0 live=0" in result.stdout, (result.stdout, result.stderr)
+        return result.stdout
+
+    settings = "settings,tap:800:190,"
+    out = landscape(settings + "tap:1050:222,tap:650:455,tap:650:530,tap:540:340,tap:1060:530,tap:360:340,back,back,tap:51:312,library-next,quit")
+    for command in (1072, 1075, 1077, 1078):
+        assert f"settings command={command} status=0" in out, out
+    assert "library_open name=" not in out and "library_page first=book12.txt" in out, out
+    out = landscape("tap:51:312,tap:120:200,back," + settings + "tap:540:340,back,back,tap:51:312,back,quit")
+    assert out.count("library_open name=book00.txt") == 2, out
+    out = landscape(settings + "tap:360:340,tap:1080:612,back,back,tap:51:312,back,quit")
+    assert "settings command=1079 status=0" in out and "library_open name=book00.txt" in out, out
 
 print("shelf appearance: persistence, dense shelf identities, menus, bidirectional paging and list density passed")

@@ -85,6 +85,7 @@ typedef struct {
     const char *reading_font; ///< 当前全局阅读字体完整路径，可NULL / Active global reading font full path, nullable
     const char *lock_wallpaper; ///< 当前自定义锁屏壁纸原图路径，可NULL / Active custom lock wallpaper source path, nullable
     const char *lock_mask; ///< 当前阅读/锁屏遮罩原图路径，可NULL / Active lock/reading mask source path, nullable
+    const char *lock_mask_landscape; ///< 横屏阅读遮罩原图路径，可NULL / Active landscape mask source path, nullable
     const char *home_banner; ///< 当前主页顶部背景文件名，可NULL / Active Home top banner filename, nullable
     const char *reading_bg; ///< 当前全局阅读背景文件名，可NULL / Active global reading background filename, nullable
 } pn_fm_usage_t;

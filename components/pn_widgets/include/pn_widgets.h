@@ -141,6 +141,7 @@ pn_status_t pn_w_tabbar_icons(pn_font_t *font,pn_frame_t *frame,const char *cons
 int pn_w_tabbar_hit(unsigned count,int y,int height,int x,int hit_y);
 
 #define PN_W_HEADER_H 128 ///< 页面顶栏高度（含分隔线）/ Page header height including its rule
+#define PN_W_LAND_HEADER_H 80 ///< 横屏状态与标题共行高度 / Shared landscape status and title row height
 #define PN_W_ROW_H 88 ///< 列表行高度 / List row height
 /// 页面顶栏：左侧“< 返回”文字，居中标题，右侧可选的圆角主按钮；底部细线。字号由本函数设定并在返回前还原。
 /// Page header: "< back" text on the left, a centered title and an optional rounded primary button on the right; a thin rule below. The font size is set here and restored on return.
@@ -183,6 +184,14 @@ pn_status_t pn_w_segments_ex(pn_font_t *font,pn_frame_t *frame,const char *const
 int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y);
 /// 指定横向区域的分段命中：格序号，空白-1。/ Segment hit inside explicit `(track_x, track_w)`: cell index, or -1.
 int pn_w_segments_hit_in(unsigned count,int track_x,int y,int track_w,int height,int x,int hit_y);
+typedef struct {
+    int x,y,w,h; ///< 表单行矩形 / Form row rectangle
+    int label_w; ///< 左侧标签列宽 / Left label column width
+} pn_w_form_row_t;
+/// 绘制单行标签和分段选项，文字基线居中。/ Draw a form label and segmented choice on one centered baseline.
+pn_status_t pn_w_form_choice(pn_font_t *,pn_frame_t *,pn_w_form_row_t,const char *,const char *const *,unsigned,int);
+/// 仅控制区接受点按，按绘制边界分段。/ Accept taps inside the control using the drawn segment boundaries.
+int pn_w_form_choice_hit(pn_w_form_row_t,unsigned,int x,int y);
 #define PN_W_TABS_X PN_UI_MARGIN ///< 共享顶部分页签左边界 / Shared top tab bar left edge
 #define PN_W_TABS_W (PN_UI_WIDTH-2*PN_UI_MARGIN) ///< 共享顶部分页签总宽（620px）/ Shared top tab bar width (620 px)
 #define PN_W_TABS_Y 132 ///< 共享顶部分页签默认顶边（紧随顶栏细线下方）/ Default top Y of shared top tab bar below header rule
@@ -207,6 +216,7 @@ pn_status_t pn_w_section(pn_font_t *font,pn_frame_t *frame,const char *title,int
 #define PN_ROW_ON 2u ///< 行尾画“开”的开关 / A toggle in the on position
 #define PN_ROW_OFF 4u ///< 行尾画“关”的开关 / A toggle in the off position
 #define PN_ROW_ROOT_TEXT 8u ///< 一级设置与传书行使用同一字号 / Shared label and subtitle sizes on Settings and Transfer
+#define PN_ROW_BADGE 16u ///< 将行末值绘成状态徽章并为其留宽 / Draw the trailing value as a badge and reserve its width
 #define PN_W_ROOT_LABEL_PX 27 ///< 一级菜单主文字 / Root menu label size
 #define PN_W_ROOT_NOTE_PX 21 ///< 一级菜单副文字 / Root menu subtitle size
 #define PN_W_ROOT_CARD_Y 182 ///< 首个菜单卡片顶边 / Top of the first root menu card
@@ -246,6 +256,8 @@ void pn_w_icon_list(pn_frame_t *frame,int x,int y,int size); ///< 列表 / List 
 #define PN_W_CARD_ROW_H 100 ///< 卡片行高度 / Card row height
 /// 分组标题（卡片上方的小字）。/ Group title, small text above a card.
 pn_status_t pn_w_group(pn_font_t *font,pn_frame_t *frame,const char *title,int baseline);
+/// 在指定栏内绘制同样的分组标题。/ Draw the same section heading inside a specific column.
+pn_status_t pn_w_group_in(pn_font_t *,pn_frame_t *,const char *,int x,int width,int baseline);
 /// 画rows行高的白底圆角卡片和清晰边框，y为卡片上沿；再逐行调用pn_w_card_row。
 /// Draw a white rounded card with a clear border for rows rows; y is its top; follow with pn_w_card_row per row.
 void pn_w_card(pn_frame_t *frame,int y,int rows);

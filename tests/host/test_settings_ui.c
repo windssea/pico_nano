@@ -218,18 +218,25 @@ int main(int argc,char **argv){
     // v3只承载水波纹；v2带样式3或v3不带都是损坏的混合。/ v3 carries only ripple; v2 with style 3 or v3 without it are inconsistent mixes.
     uint8_t mixed[6]={'P','N','I','P',3,0};assert(pn_journal_save(&io,mixed,6)==PN_OK && pn_input_prefs_load(&io,&flags)==PN_UNSUPPORTED);mixed[4]=2;mixed[5]=0xc0;assert(pn_journal_save(&io,mixed,6)==PN_OK && pn_input_prefs_load(&io,&flags)==PN_UNSUPPORTED);
     /* 外观记录：默认、非法密度、CRC回退、未来版本和错误不改输出。/ Appearance records: defaults, invalid density, CRC fallback, future versions and output preservation on errors. */
-    {pn_journal_files_t sf;pn_journal_io_t sio;pn_shelf_prefs_t prefs=pn_shelf_prefs_default(),out={4,PN_SHELF_SPINES,0};
+    {pn_journal_files_t sf;pn_journal_io_t sio;pn_shelf_prefs_t prefs=pn_shelf_prefs_default(),out={.columns=4,.style=PN_SHELF_SPINES};
      assert(pn_shelf_prefs_files(&sf,&media,&lease,root,&sio)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_EMPTY && out.columns==4);
      assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);prefs.columns=2;assert(pn_shelf_prefs_save(&sio,&prefs)==PN_INVALID);
-     prefs=(pn_shelf_prefs_t){4,PN_SHELF_WOOD,0};assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
+     prefs=(pn_shelf_prefs_t){.columns=4,.style=PN_SHELF_WOOD};assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
      FILE *bad=fopen(sf.paths[1],"r+b");assert(bad && !fseek(bad,-1,SEEK_END));int byte=fgetc(bad);assert(byte>=0 && !fseek(bad,-1,SEEK_END) && fputc(byte^1,bad)>=0 && !fclose(bad));
      assert(pn_shelf_prefs_load(&sio,&out)==PN_OK && out.columns==3 && out.style==PN_SHELF_DEFAULT);
-     uint8_t unknown[8]={'P','N','S','H',3,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
+     uint8_t unknown[8]={'P','N','S','H',4,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
      unknown[4]=1;unknown[5]=7;assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_CORRUPT && out.columns==3);
      uint8_t legacy[8]={'P','N','S','H',1,4,3,0};
      assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
      assert(out.columns==4 && out.style==PN_SHELF_PAPER && !out.tools_hidden);
      legacy[4]=2;assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK && out.style==PN_SHELF_SPINES);
+     assert(pn_shelf_appearance(PN_SHELF_DEFAULT,out.landscape_appearance[PN_SHELF_DEFAULT]).title);
+     prefs=out;prefs.landscape_appearance[PN_SHELF_DEFAULT]=4;prefs.landscape_appearance[PN_SHELF_PAPER]=2;
+     assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
+     pn_shelf_appearance_t changed=pn_shelf_appearance(PN_SHELF_DEFAULT,out.landscape_appearance[PN_SHELF_DEFAULT]);
+     assert(changed.rounded && !changed.title);
+     changed=pn_shelf_appearance(PN_SHELF_PAPER,out.landscape_appearance[PN_SHELF_PAPER]);
+     assert(changed.rounded && changed.title && !pn_shelf_appearance(PN_SHELF_WOOD,8).title);
      prefs=pn_shelf_prefs_default();assert(prefs.tools_hidden && pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
     }
     assert(pn_input_prefs_save(&io,0)==PN_OK);assert(pn_media_release(&media,&lease)==PN_OK);

@@ -6,8 +6,23 @@
 #include "pn_shelf_prefs.h"
 #include <stdio.h>
 #include <string.h>
-pn_shelf_prefs_t pn_shelf_prefs_default(void){return (pn_shelf_prefs_t){3,PN_SHELF_DEFAULT,1};}
-static bool valid(const pn_shelf_prefs_t *p){return p && (p->columns==3 || p->columns==4) && p->style<PN_SHELF_STYLE_COUNT && p->tools_hidden<=1;}
+pn_shelf_prefs_t pn_shelf_prefs_default(void){return (pn_shelf_prefs_t){.columns=3,.style=PN_SHELF_DEFAULT,.tools_hidden=1};}
+pn_shelf_appearance_t pn_shelf_appearance(unsigned style,uint8_t overrides){
+    unsigned corners=overrides&3u,title=(overrides>>2)&3u;
+    return (pn_shelf_appearance_t){
+        .rounded=corners?corners==2:style==PN_SHELF_DEFAULT,
+        .title=style!=PN_SHELF_WOOD && style!=PN_SHELF_SPINES &&
+               (title?title==2:style==PN_SHELF_DEFAULT || style==PN_SHELF_PAPER)
+    };
+}
+static bool valid(const pn_shelf_prefs_t *p){
+    if(!p || (p->columns!=3 && p->columns!=4) || p->style>=PN_SHELF_STYLE_COUNT || p->tools_hidden>1)return false;
+    for(unsigned i=0;i<PN_SHELF_STYLE_COUNT;i++){
+        uint8_t a=p->landscape_appearance[i];
+        if((a&3u)>2u || (a>>2)>2u)return false;
+    }
+    return true;
+}
 pn_status_t pn_shelf_prefs_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,pn_journal_io_t *io){
     if(!root || !*root)return PN_INVALID;
     char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];int n=snprintf(a,sizeof a,"%s/shelf.a",root);
@@ -18,20 +33,24 @@ pn_status_t pn_shelf_prefs_files(pn_journal_files_t *f,pn_media_t *m,const pn_me
 pn_status_t pn_shelf_prefs_load(const pn_journal_io_t *io,pn_shelf_prefs_t *out){
     if(!io || !out)return PN_INVALID;
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
-    if(r.size!=8 || memcmp(r.payload,"PNSH",4))return PN_CORRUPT;
-    if(r.payload[4]!=1 && r.payload[4]!=2)return PN_UNSUPPORTED;
+    if(r.size<8 || memcmp(r.payload,"PNSH",4))return PN_CORRUPT;
+    if(r.payload[4]<1 || r.payload[4]>3)return PN_UNSUPPORTED;
+    if(r.size!=(r.payload[4]==3?8u+PN_SHELF_STYLE_COUNT:8u))return PN_CORRUPT;
     if(r.payload[4]==1 && r.payload[7])return PN_UNSUPPORTED;
-    pn_shelf_prefs_t p={r.payload[5],r.payload[6],r.payload[7]};if(r.payload[4]==1){
+    pn_shelf_prefs_t p={.columns=r.payload[5],.style=r.payload[6],.tools_hidden=r.payload[7]};if(r.payload[4]==1){
         // 第 1 版的编号 3 属于纸页，第 2 版的编号 3 属于书脊。/ Style 3 means paper in v1 and spines in v2.
         if(p.style>3)return PN_CORRUPT;
         if(p.style==3)p.style=PN_SHELF_PAPER;
     }
+    if(r.payload[4]==3)memcpy(p.landscape_appearance,r.payload+8,sizeof p.landscape_appearance);
     if(!valid(&p))return PN_CORRUPT;
     *out=p;return PN_OK;
 }
 pn_status_t pn_shelf_prefs_save(const pn_journal_io_t *io,const pn_shelf_prefs_t *p){
     if(!io || !valid(p))return PN_INVALID;
-    uint8_t data[8]={'P','N','S','H',2,p->columns,p->style,p->tools_hidden};return pn_journal_save(io,data,sizeof data);
+    uint8_t data[8+PN_SHELF_STYLE_COUNT]={'P','N','S','H',3,p->columns,p->style,p->tools_hidden};
+    memcpy(data+8,p->landscape_appearance,sizeof p->landscape_appearance);
+    return pn_journal_save(io,data,sizeof data);
 }
 pn_status_t pn_shelf_toggle_tools(pn_media_t *media,const char *root,pn_shelf_prefs_t *prefs){
     if(!media || !root || !prefs)return PN_INVALID;

@@ -66,6 +66,7 @@
 #include "pn_wallpaper.h"
 #include "pn_wallpaper_ui.h"
 #include "pn_bookmark_lock.h"
+#include "pn_appearance_nav.h"
 #include "pn_font_manage.h"
 #include "pn_network_store.h"
 #include "pn_settings_ui.h"
@@ -199,7 +200,7 @@ static bool status_bar_loaded;
 static pn_gesture_prefs_t gesture_prefs; ///< 屏幕手势、触控区、三键与自动翻页偏好 / Screen gestures, tap zones, 3-key and auto-turn prefs
 static bool gesture_prefs_loaded;
 static pn_auto_turn_t auto_turn; ///< 自动翻页定时器状态机 / Auto page-turn timer state machine
-static pn_shelf_prefs_t shelf_prefs={3,PN_SHELF_DEFAULT,1}; ///< 已保存书架外观 / Saved shelf appearance
+static pn_shelf_prefs_t shelf_prefs={.columns=3,.style=PN_SHELF_DEFAULT,.tools_hidden=1}; ///< 已保存书架外观 / Saved shelf appearance
 static pn_shelf_sort_t shelf_sort=PN_SHELF_SORT_NAME; ///< 已保存书库排序方式 / Saved library sort order
 static bool shelf_sort_loaded; ///< 已尝试加载书库排序偏好 / Whether shelf sort preference has been loaded
 static pn_home_prefs_t home_prefs PN_EXT_BSS; ///< 主页左上角文案与顶部背景偏好 / Home top-left motto and top banner preferences
@@ -1251,10 +1252,10 @@ static void show_lock(const char *hint){
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
     uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;uint32_t seed=0;
     pn_status_t status=pn_frame_bind(&frame,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height())?PN_OK:PN_NO_MEMORY;
-    if(status==PN_OK && mount_wallpaper()){pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease;
+    if(status==PN_OK && mount_wallpaper()){pn_wallpaper_store_t store;pn_media_lease_t lease;
         if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
             pn_status_t loaded=pn_wallpaper_load(&store,&lease,&selection,&frame);
-            pn_status_t mask_loaded=pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK?pn_wallpaper_load(&mask_store,&lease,&mask_sel,NULL):PN_EMPTY;
+            pn_status_t mask_loaded=pn_wallpaper_mask_load(&store,&lease,pn_ui_landscape(),&mask_sel);
             (void)pn_wallpaper_rotation_load(&store,&lease,&rotation);
             (void)pn_media_release(&wallpaper_media,&lease);
             // 方向切换导致 /wallpaper 中缓存的锁屏几何不匹配（PN_STALE_JOB）时，按新方向重生成或回退安全默认锁屏。
@@ -1272,9 +1273,8 @@ static void show_lock(const char *hint){
                 }
             }
             if(loaded!=PN_OK){if(loaded!=PN_EMPTY)ESP_LOGW(TAG,"Wallpaper record unusable: %d; default lock screen",(int)loaded);selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}
-            if(mask_loaded!=PN_OK){mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
-                if(mask_loaded==PN_EMPTY && selection.mode==PN_LOCK_MASK){mask_sel=selection;selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
-            else if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}}
+            if(mask_loaded!=PN_OK)mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};
+            if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};}}
     if(rotation)esp_fill_random(&seed,sizeof seed);
     pn_status_t rotated=PN_EMPTY,fixed=PN_EMPTY;
     if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
@@ -1492,7 +1492,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1561,7 +1561,7 @@ static uint64_t home_reading_key(uint64_t h,const pn_reading_summary_t *reading)
 static uint64_t shelf_render_key(void){
     uint64_t h=0x504e4d454e5531ull; // "PNMENU1"
     h=menu_hash(h,home_mode);h=menu_hash(h,entertainment);h=menu_hash(h,recent_mode);h=menu_hash(h,fav_mode);h=menu_hash(h,list_mode);h=menu_hash(h,search_mode);
-    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
+    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,shelf_prefs.landscape_appearance[shelf_prefs.style]);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
     h=menu_hash_text(h,search_query);h=menu_hash(h,menu_font_epoch);h=menu_hash(h,home_prefs.ui_depth);h=menu_hash(h,home_prefs.ui_size);h=menu_hash_text(h,home_prefs.header);
     if(shelf_page && shelf_page->face_count){
         for(size_t slot=0;slot<shelf_page->face_count;slot++){
@@ -2961,7 +2961,9 @@ static void end_fonts(void){
     int req=font_manage.request;
     pn_font_manage_close(&font_manage);
     int parent=settings_parent;settings_parent=0;
-    if(req==PN_FMU_TAB_APPEARANCE){
+    if(req>=PN_APPEARANCE_NAV+PN_APPEARANCE_DISPLAY && req<PN_APPEARANCE_NAV+PN_APPEARANCE_COUNT){
+        begin_settings_at(PN_SETUI_APPEARANCE,(uint8_t)(req-PN_APPEARANCE_NAV));
+    }else if(req==PN_FMU_TAB_APPEARANCE){
         begin_settings_at(PN_SETUI_APPEARANCE,0);
     }else if(parent){
         begin_settings();
@@ -3453,9 +3455,9 @@ static void file_manager_close(void){
 }
 /// 收集当前正在使用的资源路径，供文件管理界面标注“使用中”。/ Collect active resource paths so the file manager can badge in-use items.
 static void file_manager_usage(pn_fm_usage_t *u,char sys_font[PN_FONT_REFERENCE_PATH_MAX],char read_font[PN_FONT_REFERENCE_PATH_MAX],
-    char lock_wp[PN_WALLPAPER_PATH_MAX],char lock_mk[PN_WALLPAPER_PATH_MAX],char reading_bg[PN_BACKGROUND_NAME_MAX]){
+    char lock_wp[PN_WALLPAPER_PATH_MAX],char lock_mk[PN_WALLPAPER_PATH_MAX*2],char reading_bg[PN_BACKGROUND_NAME_MAX]){
     memset(u,0,sizeof *u);
-    sys_font[0]=read_font[0]=lock_wp[0]=lock_mk[0]=reading_bg[0]=0;
+    sys_font[0]=read_font[0]=lock_wp[0]=lock_mk[0]=lock_mk[PN_WALLPAPER_PATH_MAX]=reading_bg[0]=0;
     if(*selected_path)u->current_book=selected_path;
     else if(last_read_known && *last_read_book.path)u->current_book=last_read_book.path;
     home_prefs_ensure();
@@ -3480,12 +3482,17 @@ static void file_manager_usage(pn_fm_usage_t *u,char sys_font[PN_FONT_REFERENCE_
         }
     }
     if(mount_wallpaper()){
-        pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+        pn_wallpaper_store_t store;pn_media_lease_t lease={0};
         if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
             pn_lock_selection_t sel={0};
             if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && *sel.source){snprintf(lock_wp,PN_WALLPAPER_PATH_MAX,"%s",sel.source);u->lock_wallpaper=lock_wp;}
-            memset(&sel,0,sizeof sel);
-            if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && *sel.source){snprintf(lock_mk,PN_WALLPAPER_PATH_MAX,"%s",sel.source);u->lock_mask=lock_mk;}
+            for(unsigned land=0;land<2;land++){
+                if(pn_wallpaper_mask_load(&store,&lease,land!=0,&sel)==PN_OK && sel.mode==PN_LOCK_MASK){
+                    char *path=lock_mk+land*PN_WALLPAPER_PATH_MAX;
+                    snprintf(path,PN_WALLPAPER_PATH_MAX,"%s",sel.source);
+                    if(land)u->lock_mask_landscape=path;else u->lock_mask=path;
+                }
+            }
             (void)pn_media_release(&wallpaper_media,&lease);
         }
     }
@@ -3510,10 +3517,10 @@ static pn_status_t file_manager_refresh(void){
         else if(file_manager->view==PN_FM_VIEW_EXT_BROWSE)st=pn_file_manager_scan_browse(file_manager,&sd_media,&lease);
         else if(file_manager->view==PN_FM_VIEW_EXT_LIST)st=PN_OK;
         else if(file_manager->view==PN_FM_VIEW_LIST || file_manager->view==PN_FM_VIEW_ACTIONS){
-            char *bufs=pn_alloc_tagged(&pool,PN_MEM_UI,PN_FONT_REFERENCE_PATH_MAX*2u+PN_WALLPAPER_PATH_MAX*2u+PN_BACKGROUND_NAME_MAX);
+            char *bufs=pn_alloc_tagged(&pool,PN_MEM_UI,PN_FONT_REFERENCE_PATH_MAX*2u+PN_WALLPAPER_PATH_MAX*3u+PN_BACKGROUND_NAME_MAX);
             if(bufs){
                 pn_fm_usage_t u;
-                char *sf=bufs,*rf=sf+PN_FONT_REFERENCE_PATH_MAX,*lw=rf+PN_FONT_REFERENCE_PATH_MAX,*lm=lw+PN_WALLPAPER_PATH_MAX,*rb=lm+PN_WALLPAPER_PATH_MAX;
+                char *sf=bufs,*rf=sf+PN_FONT_REFERENCE_PATH_MAX,*lw=rf+PN_FONT_REFERENCE_PATH_MAX,*lm=lw+PN_WALLPAPER_PATH_MAX,*rb=lm+2u*PN_WALLPAPER_PATH_MAX;
                 file_manager_usage(&u,sf,rf,lw,lm,rb);
                 st=pn_file_manager_scan(file_manager,&sd_media,&lease,&u);
                 pn_free(bufs);
@@ -3581,16 +3588,14 @@ static void file_manager_compat_after_delete(unsigned cat,const char *full_path,
             home_banner_release();pn_menu_cache_invalidate(&menu_cache);
         }
         if(mount_wallpaper()){
-            pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+            pn_wallpaper_store_t store;pn_media_lease_t lease={0};
             if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&lease)==PN_OK){
                 pn_lock_selection_t sel={0};
                 if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && !strcmp(sel.source,full_path)){
                     pn_lock_selection_t def={.mode=PN_LOCK_DEFAULT};(void)pn_wallpaper_save(&store,&lease,&def,NULL);
                 }
-                memset(&sel,0,sizeof sel);
-                if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && !strcmp(sel.source,full_path)){
-                    pn_lock_selection_t def={.mode=PN_LOCK_DEFAULT};(void)pn_wallpaper_save(&mask_store,&lease,&def,NULL);pn_wallpaper_mask_close(&lock_mask);
-                }
+                (void)pn_wallpaper_mask_relocate(&store,&lease,full_path,NULL);
+                pn_wallpaper_mask_close(&lock_mask);
                 (void)pn_media_release(&wallpaper_media,&lease);
             }
         }
@@ -3628,18 +3633,15 @@ static void file_manager_compat_after_move(unsigned cat,const char *name,const c
             home_banner_release();
         }
         if(mount_wallpaper()){
-            pn_wallpaper_store_t store,mask_store;pn_media_lease_t lease={0};
+            pn_wallpaper_store_t store;pn_media_lease_t lease={0};
             if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&lease)==PN_OK){
                 pn_lock_selection_t sel={0};
                 if(pn_wallpaper_load(&store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_CUSTOM && !strcmp(sel.source,old_path)){
                     snprintf(sel.source,sizeof sel.source,"%s",new_path);
                     (void)pn_wallpaper_save(&store,&lease,&sel,NULL);
                 }
-                memset(&sel,0,sizeof sel);
-                if(pn_wallpaper_mask_store_init(&store,&mask_store)==PN_OK && pn_wallpaper_load(&mask_store,&lease,&sel,NULL)==PN_OK && sel.mode==PN_LOCK_MASK && !strcmp(sel.source,old_path)){
-                    snprintf(sel.source,sizeof sel.source,"%s",new_path);
-                    (void)pn_wallpaper_save(&mask_store,&lease,&sel,NULL);pn_wallpaper_mask_close(&lock_mask);
-                }
+                (void)pn_wallpaper_mask_relocate(&store,&lease,old_path,new_path);
+                pn_wallpaper_mask_close(&lock_mask);
                 (void)pn_media_release(&wallpaper_media,&lease);
             }
         }

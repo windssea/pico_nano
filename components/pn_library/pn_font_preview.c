@@ -7,10 +7,13 @@
  */
 #include "pn_brand.h"
 #include "pn_font_preview.h"
+#include "pn_widgets.h"
 #include <stdio.h>
 #include <inttypes.h>
 #include <string.h>
 static const char sample[]="字体预览，阅读从容。\n春风又绿江南岸，明月何时照我还。\nABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789，。！？：；（）【】\n篇 旐 旓 䌽";
+/* 横屏样张按短行展示，以正文字号保留数字和标点。/ Use shorter landscape specimen lines so numerals and punctuation stay visible at the body size. */
+static const char landscape_sample[]="字体预览，阅读从容。\n春风又绿江南岸。\nABCDEFGHIJKLM  abcdefg\nNOPQRSTUVWXYZ  nopqrs\n0123456789，。！？";
 const char *pn_font_preview_text(void){return sample;}
 static pn_status_t read_string(void *ctx,uint64_t at,uint8_t *out,size_t cap,size_t *n){const char *s=ctx;size_t length=strlen(s);if(at>length)return PN_INVALID;size_t count=length-(size_t)at;if(count>cap)count=cap;memcpy(out,s+at,count);*n=count;return PN_OK;}
 // 行首禁则标点：放不下时悬挂进右侧页边，不独占新行。/ Line-start-forbidden punctuation hangs into the right margin when it does not fit instead of starting a new line alone.
@@ -54,7 +57,7 @@ pn_status_t pn_font_preview_draw_bounded(pn_font_t *ui,pn_font_t *body,const pn_
     if(!memchr(info->family,0,sizeof info->family) || !memchr(info->style,0,sizeof info->style))return PN_INVALID;
     pn_frame_clear(frame,15);
     if(land){
-        pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,20,1152,64);if(status!=PN_OK)return status;pn_frame_rect(frame,32,96,1152,1,8);
+        pn_status_t status=pn_w_header(ui,frame,"< 返回","字体预览",NULL);if(status!=PN_OK)return status;
         int original=body->pixels;status=pn_font_size(body,ui->pixels);
         if(status==PN_OK)status=draw_string(ui,body,frame,*info->family?pn_brand_label(info->family):"未提供名称",32,120,460,96);
         pn_status_t restored=pn_font_size(body,original);if(status==PN_OK)status=restored;if(status!=PN_OK)return status;
@@ -64,7 +67,7 @@ pn_status_t pn_font_preview_draw_bounded(pn_font_t *ui,pn_font_t *body,const pn_
         snprintf(label,sizeof label,"文件 %llu 字节",(unsigned long long)bytes);status=draw_string(ui,NULL,frame,label,32,348,460,56);if(status!=PN_OK)return status;
         snprintf(label,sizeof label,"样例检测：缺字 %u / %u",missing,checked);status=draw_string(ui,NULL,frame,label,32,408,460,56);if(status!=PN_OK)return status;
         pn_frame_rect(frame,516,116,1,bottom-132,10);
-        status=draw_string(body,NULL,frame,sample,540,120,644,bottom-136);
+        status=draw_string(body,NULL,frame,landscape_sample,540,120,644,bottom-136);
         return status;
     }pn_status_t status=draw_string(ui,NULL,frame,"字体预览",32,24,620,72);if(status!=PN_OK)return status;pn_frame_rect(frame,32,110,620,1,8);
     int original=body->pixels;status=pn_font_size(body,ui->pixels);

@@ -43,7 +43,7 @@ pn_status_t pn_book_actions_render(const pn_book_actions_t *a,pn_font_t *font,pn
             // 横屏删除确认整页：居中说明后果，取消在左、删除在右（描边非黑底，规范11.2）。
             // Landscape full-page delete confirmation: centered consequence copy, Cancel left and stroked Delete right (spec 11.2).
             pn_frame_clear(frame,PN_UI_PAPER);
-            s=pn_w_header(font,frame,"",a->history?"删除阅读记录":"删除图书",NULL);
+            s=pn_w_header(font,frame,"< 返回",a->history?"删除阅读记录":"删除图书",NULL);
             pn_w_icon(frame,PN_ICON_TRASH,(1216-72)/2,158,72,PN_UI_INK);
             if(s==PN_OK)s=pn_font_size(font,32);
             if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,frame,title,228,268,760,2,42,PN_UI_INK,true,NULL);

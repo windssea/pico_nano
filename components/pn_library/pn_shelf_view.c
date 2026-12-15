@@ -292,6 +292,51 @@ static void progress_bar(pn_frame_t *frame,int x,int y,int w,unsigned basis,uint
 static void frame_cover(pn_frame_t *frame,int x,int y,int w,int h,int radius){
     pn_w_mask_corners(frame,x,y,w,h,radius,PN_UI_PAPER);pn_w_round_stroke(frame,x,y,w,h,radius,2.0f,PN_UI_STROKE);
 }
+static void land_cover_back(pn_frame_t *frame,grid_box_t b,unsigned style,int radius){
+    if(style==PN_SHELF_DEFAULT)pn_w_round_fill(frame,b.x+2,b.y+4,b.w-4,b.h,radius,PN_UI_SELECT);
+    if(style==PN_SHELF_PAPER){
+        pn_frame_rect(frame,b.x+4,b.y+4,b.w+1,b.h+1,10);
+        pn_frame_rect(frame,b.x+6,b.y+6,b.w+2,b.h+2,13);
+        pn_frame_rect(frame,b.x+7,b.y+b.h+5,b.w-1,1,9);
+        pn_frame_rect(frame,b.x+b.w+5,b.y+8,1,b.h-3,9);
+    }
+}
+static void land_cover_front(pn_frame_t *frame,grid_box_t b,unsigned style,int radius,bool placeholder){
+    if(placeholder){
+        pn_frame_rect(frame,b.x,b.y,b.w,b.h,14);
+        int icon=b.w/3;
+        pn_w_icon(frame,PN_ICON_SHELF,b.x+(b.w-icon)/2,b.y+(b.h-icon)/2,icon,7);
+    }
+    if(radius)frame_cover(frame,b.x,b.y,b.w,b.h,radius);
+    else{
+        pn_frame_rect(frame,b.x,b.y,b.w,1,PN_UI_STROKE);
+        pn_frame_rect(frame,b.x,b.y+b.h-1,b.w,1,PN_UI_STROKE);
+        pn_frame_rect(frame,b.x,b.y,1,b.h,PN_UI_STROKE);
+        pn_frame_rect(frame,b.x+b.w-1,b.y,1,b.h,PN_UI_STROKE);
+    }
+    if(style==PN_SHELF_WOOD)style_cover(frame,style,b.x,b.y,b.w,b.h);
+}
+void pn_shelf_land_style_preview(pn_frame_t *f,unsigned style,unsigned columns,uint8_t overrides,int x,int y,int w,int h){
+    if(!f || !f->pixels || w<64 || h<40)return;
+    columns=columns==6?6u:5u;
+    if(style==PN_SHELF_SPINES){binding_preview(f,columns,x,y,w,h);return;}
+    pn_shelf_appearance_t appearance=pn_shelf_appearance(style,overrides);
+    int pitch=w/(int)columns,bw=pitch-(appearance.title?10:8);
+    int rows=h>=90?2:1,row_h=h/rows,bh=bw*4/3;
+    if(bh>row_h-(appearance.title?17:9))bh=row_h-(appearance.title?17:9);
+    int radius=appearance.rounded?4:0;
+    if(bw<12 || bh<18)return;
+    for(int row=0;row<rows;row++){
+        int top=y+row*row_h;
+        if(style==PN_SHELF_WOOD)ledge(f,x,top+bh,w);
+        for(unsigned i=0;i<columns;i++){
+            grid_box_t b={x+(int)i*pitch+2,top,bw,bh};
+            land_cover_back(f,b,style,radius);
+            land_cover_front(f,b,style,radius,true);
+            if(appearance.title)pn_frame_rect(f,b.x+2,b.y+b.h+11,b.w-4,2,PN_UI_INK);
+        }
+    }
+}
 static pn_status_t monogram_cover(pn_font_t *font,pn_frame_t *frame,int x,int y,int w,int h,const char *title,unsigned style);
 static pn_status_t cover_or_placeholder(pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,size_t slot,const pn_catalog_item_t *item,int x,int y,int w,int h,bool large,int radius){
     pn_frame_t cover;pn_status_t s=PN_OK;char title[PN_CATALOG_NAME_MAX];title_of(item,covers,slot,title,sizeof title);
@@ -810,9 +855,19 @@ static grid_box_t land_grid_box(size_t i,const pn_shelf_options_t *o){
     unsigned cols=columns_of(o);
     int usable=1216-64,pitch=usable/(int)cols;
     int w=cols>=6u?114:128,h=cols>=6u?154:166;
+    if(!pn_shelf_appearance(o->style,o->landscape_appearance).title){w+=16;h+=22;}
     int x0=32+(int)(i%cols)*pitch+(pitch-w)/2;
     int y0=130+(int)(i/cols)*210;
     return (grid_box_t){x0&~1,y0,w&~1,h};
+}
+static grid_box_t land_grid_title(grid_box_t cover){
+    return (grid_box_t){cover.x-24,cover.y+cover.h+9,cover.w+48,29};
+}
+static grid_box_t land_grid_focus(grid_box_t cover){
+    return (grid_box_t){cover.x-4,cover.y-4,cover.w+8,cover.h+4};
+}
+static bool grid_contains(grid_box_t b,int x,int y){
+    return x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h;
 }
 static grid_box_t land_list_box(size_t i){
     return (grid_box_t){32+(int)(i%2u)*588,132+(int)(i/2u)*136,564,124};
@@ -1111,6 +1166,8 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
 static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options){
     bool list=options->list_mode;
     bool spines=!list && options->style==PN_SHELF_SPINES;
+    pn_shelf_appearance_t appearance=pn_shelf_appearance(options->style,options->landscape_appearance);
+    int radius=appearance.rounded?8:0;
     size_t visible=pn_shelf_capacity(options);
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
     pn_status_t s=pn_w_status(font,frame);
@@ -1177,15 +1234,16 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
         if(!list && options->style==PN_SHELF_WOOD && count){
             for(size_t first=0;first<count;first+=columns_of(options)){
                 grid_box_t b=land_grid_box(first,options);
-                ledge(frame,28,b.y+b.h+2,1160);
+                ledge(frame,28,b.y+b.h,1160);
             }
         }
         for(size_t i=0;i<count && s==PN_OK;i++){
             const pn_catalog_item_t *item=&page->items[i];if(strnlen(item->name,sizeof item->name)>=sizeof item->name)return PN_INVALID;
             bool favorite=pn_favorites_contains(options->favorite_items,item->path);
             bool read_done=pn_read_marks_is_read(options->read_marks,item->path,item->identified || item->has_progress,item->progress);
-            char title[PN_CATALOG_NAME_MAX],meta[128],base[64];title_of(item,covers,i,title,sizeof title);meta_of(item,base,sizeof base);
+            char title[PN_CATALOG_NAME_MAX];title_of(item,covers,i,title,sizeof title);
             if(list){
+                char meta[128],base[64];meta_of(item,base,sizeof base);
                 grid_box_t b=land_list_box(i);
                 pn_w_card_rect(frame,b.x,b.y,b.w,b.h);
                 if((int)i==selected)pn_w_round_stroke(frame,b.x,b.y,b.w,b.h,18,2.5f,PN_UI_INK);
@@ -1199,19 +1257,31 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
             }else{
                 grid_box_t b=land_grid_box(i,options);
                 pn_frame_t cover;
-                pn_w_round_fill(frame,b.x+2,b.y+4,b.w-4,b.h,8,PN_UI_SELECT);
-                if(pn_shelf_cover_frame(covers,i,&cover) || pn_builtin_cover_frame(title,&cover)==PN_OK)blit_scaled(frame,&cover,b.x,b.y,b.w,b.h);
-                else s=monogram_cover(font,frame,b.x,b.y,b.w,b.h,title,options->style);
-                frame_cover(frame,b.x,b.y,b.w,b.h,8);
-                style_cover(frame,options->style,b.x,b.y,b.w,b.h);
+                bool has_cover=pn_shelf_cover_frame(covers,i,&cover) || pn_builtin_cover_frame(title,&cover)==PN_OK;
+                land_cover_back(frame,b,options->style,radius);
+                if(has_cover)blit_scaled(frame,&cover,b.x,b.y,b.w,b.h);
+                land_cover_front(frame,b,options->style,radius,!has_cover);
                 if(s==PN_OK && favorite)favorite_badge(frame,b.x+8,b.y+8,24);
-                if(s==PN_OK && read_done)s=read_badge(font,frame,b.x,b.y,b.w);
+                if(s==PN_OK && read_done){
+                    if(options->style==PN_SHELF_WOOD){
+                        int x=b.x+b.w-32,y=b.y+8;
+                        pn_w_round_fill(frame,x,y,24,24,6,PN_UI_PAPER);
+                        pn_w_icon(frame,PN_ICON_CHECK,x+4,y+4,16,PN_UI_INK);
+                    }else s=read_badge(font,frame,b.x,b.y,b.w);
+                }
                 if((item->identified || item->has_progress) && item->progress<=10000){
                     pn_frame_rect(frame,b.x+8,b.y+b.h-9,b.w-16,4,PN_UI_PAPER);
                     pn_frame_rect(frame,b.x+8,b.y+b.h-9,(int)((unsigned)(b.w-16)*item->progress/10000u),4,PN_UI_INK);
                 }
-                if(s==PN_OK){s=pn_font_size(font,columns_of(options)>=6u?19:20);if(s==PN_OK)s=pn_w_text_ex(font,frame,title,b.x-24,b.y+b.h+28,b.w+48,PN_ALIGN_CENTER,PN_UI_INK,true);}
-                if((int)i==selected)pn_frame_rect(frame,b.x+16,b.y+b.h+34,b.w-32,3,PN_UI_INK);
+                if(appearance.title){
+                    grid_box_t caption=land_grid_title(b);
+                    if(s==PN_OK)s=pn_font_size(font,columns_of(options)>=6u?19:20);
+                    if(s==PN_OK)s=pn_w_text_ex(font,frame,title,caption.x,caption.y+19,caption.w,PN_ALIGN_CENTER,PN_UI_INK,true);
+                    if((int)i==selected)pn_frame_rect(frame,b.x+16,caption.y+25,b.w-32,3,PN_UI_INK);
+                }else if((int)i==selected){
+                    grid_box_t focus=land_grid_focus(b);
+                    pn_w_round_stroke(frame,focus.x,focus.y,focus.w,focus.h,radius+2,3.0f,PN_UI_INK);
+                }
             }
         }
     }
@@ -1555,10 +1625,10 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
             return land_shelf_spines_hit(page,x,y);
         }
         size_t cap=pn_shelf_capacity(options),count=page->count<cap?page->count:cap;
+        bool title=pn_shelf_appearance(options->style,options->landscape_appearance).title;
         for(size_t i=0;i<count;i++){
             grid_box_t b=options->list_mode?land_list_box(i):land_grid_box(i,options);
-            int hh=options->list_mode?b.h:(b.h+38);
-            if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+hh)return (int)i;
+            if(grid_contains(b,x,y) || (!options->list_mode && grid_contains(title?land_grid_title(b):land_grid_focus(b),x,y)))return (int)i;
         }
         if(!options->list_mode && import_slot(page,options,true)>=0){
             grid_box_t b=land_grid_box((size_t)import_slot(page,options,true),options);

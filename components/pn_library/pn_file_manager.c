@@ -106,10 +106,11 @@ static bool entry_in_use(unsigned cat,const char *full_path,const char *name,con
     if(!u || !full_path || !name)return false;
     if(cat==PN_FM_CAT_BOOKS)return path_matches(full_path,u->current_book);
     if(cat==PN_FM_CAT_FONTS)return path_matches(full_path,u->system_font) || path_matches(full_path,u->reading_font);
-    if(cat==PN_FM_CAT_WALLPAPERS)return path_matches(full_path,u->lock_wallpaper) || path_matches(full_path,u->lock_mask) || path_matches(name,u->home_banner);
+    if(cat==PN_FM_CAT_WALLPAPERS)return path_matches(full_path,u->lock_wallpaper) || path_matches(full_path,u->lock_mask) ||
+        path_matches(full_path,u->lock_mask_landscape) || path_matches(name,u->home_banner);
     if(cat==PN_FM_CAT_BACKGROUNDS)return path_matches(name,u->reading_bg);
     if(cat==PN_FM_CAT_BANNERS)return path_matches(name,u->home_banner);
-    if(cat==PN_FM_CAT_MASKS)return path_matches(full_path,u->lock_mask);
+    if(cat==PN_FM_CAT_MASKS)return path_matches(full_path,u->lock_mask) || path_matches(full_path,u->lock_mask_landscape);
     return false;
 }
 
@@ -880,7 +881,7 @@ pn_status_t pn_file_manager_render(const pn_file_manager_t *fm,pn_font_t *font,p
             pn_frame_clear(frame,PN_UI_PAPER);
             const char *hdr=fm->delete_current_dir?"删除整个文件夹":"删除文件";
             const char *target_name=fm->delete_current_dir?fm->subpath:fm->selected.name;
-            s=pn_w_header(font,frame,"",hdr,NULL);
+            s=pn_w_header(font,frame,"< 返回",hdr,NULL);
             pn_w_icon(frame,PN_ICON_TRASH,(1216-72)/2,158,72,PN_UI_INK);
             if(s==PN_OK)s=pn_font_size(font,32);
             if(s==PN_OK)s=pn_w_text_lines_centered_ex(font,frame,target_name,228,268,760,2,42,PN_UI_INK,true,NULL);

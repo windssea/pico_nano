@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <time.h>
 static double ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1e3+t.tv_nsec/1e6;}
 // 仍有总余量，但没有能装下两个平面的连续块。/ Enough total memory, but no contiguous block fits two planes.
@@ -45,6 +47,15 @@ int main(int argc,char **argv){
      FILE *f=fopen(file,"rb");assert(f);assert(!fseek(f,0,SEEK_END));long cached_size=ftell(f);assert(cached_size>0 && cached_size<(long)PN_WALLPAPER_BYTES);fclose(f);
      double t2=ms();pn_frame_clear(&frame,12);assert(pn_wallpaper_mask_open_cached(&mask,&pool,&sd,&restored,dir)==PN_OK && pn_wallpaper_mask_paint(&mask,&frame)==PN_OK && !memcmp(decoded,px,PN_WALLPAPER_BYTES));pn_wallpaper_mask_close(&mask);
      printf("Mask lock: decode+store %.1f ms, cache hit %.1f ms (host, not panel timing)\n",t1-t0,ms()-t2);fflush(stdout);
+     // 同路径、同大小、同时间戳损坏也不能命中旧缓存。/ Corruption with the same path, size and timestamp must still miss the old cache.
+     struct stat original;assert(!stat(restored.source,&original));
+     struct timespec times[]={original.st_atim,original.st_mtim};
+     f=fopen(restored.source,"r+b");assert(f);int signature=fgetc(f);
+     assert(signature!=EOF && !fseek(f,0,SEEK_SET) && fputc(signature^0x80,f)!=EOF && !fclose(f));
+     assert(!utimensat(AT_FDCWD,restored.source,times,0));
+     assert(pn_wallpaper_mask_open_cached(&mask,&pool,&sd,&restored,dir)!=PN_OK && !mask.impl);
+     f=fopen(restored.source,"r+b");assert(f && fputc(signature,f)!=EOF && !fclose(f));
+     assert(!utimensat(AT_FDCWD,restored.source,times,0));
      f=fopen(file,"r+b");assert(f && !fseek(f,cached_size/2,SEEK_SET));int c=fgetc(f);assert(c!=EOF && !fseek(f,cached_size/2,SEEK_SET) && fputc(c^0x5a,f)!=EOF);fclose(f);
      pn_frame_clear(&frame,12);assert(pn_wallpaper_mask_open_cached(&mask,&pool,&sd,&restored,dir)==PN_OK && pn_wallpaper_mask_paint(&mask,&frame)==PN_OK && !memcmp(decoded,px,PN_WALLPAPER_BYTES));pn_wallpaper_mask_close(&mask);
      pn_lock_selection_t moved=restored;moved.transform.fit=PN_WALLPAPER_CONTAIN;pn_frame_clear(&frame,12);assert(pn_wallpaper_mask_open_cached(&mask,&pool,&sd,&moved,dir)==PN_OK);pn_wallpaper_mask_close(&mask);

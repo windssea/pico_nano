@@ -841,7 +841,7 @@ int pn_online_ui_hit(const pn_online_view_t *view, int x, int y) {
     int lw = pn_ui_width(), lh = pn_ui_height();
     if (!view || x < 0 || x >= lw || y < 0 || y >= lh) return -1;
     // 顶部返回按钮区域 / Header back button hit zone
-    if (y < 120 && x < 200) return PN_ONLINE_CMD_BACK;
+    if (pn_ui_landscape()?pn_w_header_hit(x,y,false)==1:y<120 && x<200) return PN_ONLINE_CMD_BACK;
 
     if (view->screen == PN_ONLINE_SCREEN_CONNECTING) {
         if (pn_ui_landscape()) {
@@ -855,7 +855,7 @@ int pn_online_ui_hit(const pn_online_view_t *view, int x, int y) {
     }
 
     if (view->screen == PN_ONLINE_SCREEN_CATEGORIES) {
-        if (y < 120 && x >= lw - 160) return PN_ONLINE_CMD_REFRESH;
+        if (pn_ui_landscape()?pn_w_header_hit(x,y,true)==2:y<120 && x>=lw-160) return PN_ONLINE_CMD_REFRESH;
         if (!view->catalog) return -1;
         unsigned count = view->catalog->cat_count <= PN_ONLINE_MAX_CATS ? view->catalog->cat_count : 0u;
         if (pn_ui_landscape()) {
