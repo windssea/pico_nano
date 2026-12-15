@@ -1,6 +1,7 @@
 /* 中文：真实POSIX标记文件与假设备状态，检查代次/独占及完整上传。/ English: real POSIX marker files and fake device state test generations, exclusivity and uploads. */
 #define _POSIX_C_SOURCE 200809L
 #include "device_upload_storage.h"
+#include "pn_source_blocks.h"
 #include "read_pico_sd.h"
 #include "esp_vfs_fat.h"
 #include <assert.h>
@@ -22,6 +23,7 @@ esp_err_t esp_vfs_fat_info(const char *root,uint64_t *total,uint64_t *free_bytes
 int main(void){
  char root[]="/tmp/pn-device-volume-XXXXXX";assert(mkdtemp(root));
  pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);
+ pn_device_install_init(NULL,NULL);
  pn_device_upload_storage_t volume={0};pn_upload_files_options_t options={0};
  assert(pn_device_upload_storage_options(&volume,&media,root,&options)==PN_OK);
  uint64_t free_bytes=17;
@@ -52,6 +54,13 @@ int main(void){
  assert(options.sync_directory(options.ctx,root)==PN_CORRUPT);
  lose_during_space=true;free_bytes=17;assert(options.space_free(options.ctx,root,&free_bytes)==PN_STALE_MEDIA && free_bytes==17);lose_during_space=false;mounted=true;
  assert(pn_upload_close(&upload)==PN_OK);assert(pn_upload_files_close(&files)==PN_OK);
+ pn_media_t state;pn_media_init(&state);assert(pn_media_attach(&state,1)==PN_OK);
+ pn_identity_cache_t cache={0};
+ assert(!pn_source_blocks_hint(root,root,&request.digest));
+ pn_device_install_publish(&media,&state,&cache,root,root);
+ assert(cache.count==1 && !memcmp(&cache.entries[0].id,&request.digest,sizeof request.digest));
+ assert(pn_source_blocks_hint(root,root,&request.digest));
+ assert(!pn_media_active(&state));
  assert(pn_media_detach(&media)==PN_OK);assert(pn_media_attach(&media,124)==PN_OK);
  assert(options.space_free(options.ctx,root,&free_bytes)==PN_STALE_MEDIA);
  assert(pool.used==0 && pool.live==0 && pn_media_active(&media)==0);

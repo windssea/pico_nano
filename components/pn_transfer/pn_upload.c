@@ -95,22 +95,16 @@ pn_status_t pn_upload_chunk(pn_upload_t *out,uint64_t at,const uint8_t *bytes,si
  if(n!=PN_UPLOAD_CHUNK && n!=next.request.size-at)return PN_INVALID;
  status=u->port.truncate_sync(u->port.ctx,next.offset);if(status==PN_OK)status=guard(u);if(status==PN_OK)status=u->port.write_sync(u->port.ctx,at,bytes,n);if(status==PN_OK)status=guard(u);if(status!=PN_OK)return status;next.last_offset=at;next.last_length=(uint32_t)n;next.last_digest=*hash;next.offset+=n;status=save(u,&next);if(status==PN_OK)*ack=next.offset;return status;
 }
-pn_status_t pn_upload_complete(pn_upload_t *out,const pn_book_id_t *digest){
- if(!out || !out->impl || !digest)return PN_INVALID;
- upload_t *u=out->impl;pn_status_t status=guard(u);if(status!=PN_OK)return status;snapshot_t next=u->saved;if(next.phase==PN_UPLOAD_CANCELLED)return PN_CANCELLED;if(next.offset!=next.request.size)return PN_BUSY;if(next.request.has_digest && !equal(&next.request.digest,digest))return PN_CORRUPT;if(next.phase==PN_UPLOAD_COMMITTED)return PN_OK;
- if(next.phase==PN_UPLOAD_RECEIVING){uint64_t size;status=u->port.size(u->port.ctx,&size);if(status==PN_OK && size!=next.request.size)status=PN_CORRUPT;pn_book_id_t actual;if(status==PN_OK)status=pn_identity_stream(u,next.request.size,read_checked,&actual);if(status==PN_OK && !equal(&actual,digest))status=PN_CORRUPT;if(status==PN_OK)status=u->port.validate(u->port.ctx,next.request.kind,next.request.name);if(status==PN_OK)status=guard(u);if(status!=PN_OK)return status;next.request.digest=*digest;next.request.has_digest=true;next.phase=PN_UPLOAD_VERIFIED;status=save(u,&next);if(status!=PN_OK)return status;}
- status=u->port.install_sync(u->port.ctx,next.request.kind,next.request.name,digest);if(status==PN_OK)status=guard(u);if(status!=PN_OK)return status;next.phase=PN_UPLOAD_COMMITTED;return save(u,&next);
+static pn_status_t complete(pn_upload_t *out,const pn_book_id_t *digest){
+ if(!out || !out->impl)return PN_INVALID;
+ upload_t *u=out->impl;pn_status_t status=guard(u);if(status!=PN_OK)return status;snapshot_t next=u->saved;if(next.phase==PN_UPLOAD_CANCELLED)return PN_CANCELLED;if(next.offset!=next.request.size)return PN_BUSY;if(digest && next.request.has_digest && !equal(&next.request.digest,digest))return PN_CORRUPT;if(next.phase==PN_UPLOAD_COMMITTED)return PN_OK;
+ if(next.phase==PN_UPLOAD_RECEIVING){uint64_t size;status=u->port.size(u->port.ctx,&size);if(status==PN_OK && size!=next.request.size)status=PN_CORRUPT;pn_book_id_t actual;if(status==PN_OK)status=pn_identity_stream(u,next.request.size,read_checked,&actual);if(status==PN_OK && ((digest && !equal(&actual,digest)) || (next.request.has_digest && !equal(&actual,&next.request.digest))))status=PN_CORRUPT;if(status==PN_OK)status=u->port.validate(u->port.ctx,next.request.kind,next.request.name,&actual);if(status==PN_OK)status=guard(u);if(status!=PN_OK)return status;next.request.digest=actual;next.request.has_digest=true;next.phase=PN_UPLOAD_VERIFIED;status=save(u,&next);if(status!=PN_OK)return status;}
+ status=u->port.install_sync(u->port.ctx,next.request.kind,next.request.name,&next.request.digest);if(status==PN_OK)status=guard(u);if(status!=PN_OK)return status;next.phase=PN_UPLOAD_COMMITTED;
+ status=save(u,&next);
+ if(status==PN_OK && u->port.committed)u->port.committed(u->port.ctx,&next.request.digest);
+ return status;
 }
 pn_status_t pn_upload_cancel(pn_upload_t *out){if(!out || !out->impl)return PN_INVALID;upload_t *u=out->impl;pn_status_t status=guard(u);if(status!=PN_OK)return status;snapshot_t next=u->saved;if(next.phase==PN_UPLOAD_COMMITTED || next.phase==PN_UPLOAD_VERIFIED)return PN_BUSY;if(next.phase!=PN_UPLOAD_CANCELLED){next.phase=PN_UPLOAD_CANCELLED;status=save(u,&next);if(status!=PN_OK)return status;}status=u->port.remove_sync(u->port.ctx);if(status==PN_OK)status=guard(u);return status;}
-pn_status_t pn_upload_complete_stream(pn_upload_t *out){
- if(!out || !out->impl)return PN_INVALID;
- upload_t *u=out->impl;pn_status_t status=guard(u);if(status!=PN_OK)return status;
- if(u->saved.phase==PN_UPLOAD_CANCELLED)return PN_CANCELLED;
- if(u->saved.offset!=u->saved.request.size)return PN_BUSY;
- pn_book_id_t digest;
- if(u->saved.phase==PN_UPLOAD_RECEIVING)status=pn_identity_stream(u,u->saved.request.size,read_checked,&digest);
- else digest=u->saved.request.digest;
- return status==PN_OK?pn_upload_complete(out,&digest):status;
-}
-
+pn_status_t pn_upload_complete(pn_upload_t *out,const pn_book_id_t *digest){return digest?complete(out,digest):PN_INVALID;}
+pn_status_t pn_upload_complete_stream(pn_upload_t *out){return complete(out,NULL);}
 pn_status_t pn_upload_info(pn_upload_t *out,pn_upload_request_t *request){if(!out || !out->impl || !request)return PN_INVALID;upload_t *u=out->impl;pn_status_t status=guard(u);if(status==PN_OK)*request=u->saved.request;return status;}

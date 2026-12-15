@@ -57,7 +57,7 @@ static void finish(sha_t *s, pn_book_id_t *id) {
     compress(s,s->block);
     for (unsigned i=0;i<32;i++) id->sha256[i]=(uint8_t)(s->h[i/4]>>(24-8*(i%4)));
 }
-typedef struct {FILE *file;pn_media_t *media;const pn_media_lease_t *lease;uint64_t offset;} file_hash_t;
+typedef struct {FILE *file;pn_media_t *media;const pn_media_lease_t *lease;uint64_t offset;pn_identity_tap_fn tap;void *ctx;} file_hash_t;
 void pn_identity_accumulator_init(pn_identity_accumulator_t *s){*s=(sha_t){.h={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}};}
 void pn_identity_accumulator_update(pn_identity_accumulator_t *s,const void *p,size_t n){update(s,p,n);}
 void pn_identity_accumulator_finish(pn_identity_accumulator_t *s,pn_book_id_t *id){finish(s,id);memset(s,0,sizeof *s);}
@@ -67,9 +67,13 @@ static pn_status_t file_hash_read(void *ctx,uint64_t offset,uint8_t *bytes,size_
     if(status!=PN_OK)return status;
     if(offset!=source->offset)return PN_INVALID;
     *got=fread(bytes,1,capacity,source->file);source->offset+=*got;
+    if(source->tap && !ferror(source->file))source->tap(source->ctx,offset,bytes,*got);
     return ferror(source->file)?PN_IO:PN_OK;
 }
 pn_status_t pn_identity_file_pooled(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,uint64_t limit,pn_book_id_t *id){
+    return pn_identity_file_tap(pool,media,lease,path,limit,id,NULL,NULL);
+}
+pn_status_t pn_identity_file_tap(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,uint64_t limit,pn_book_id_t *id,pn_identity_tap_fn tap,void *ctx){
     if(!media || !lease || !path || !*path || !id)return PN_INVALID;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     if(lease->access==PN_MEDIA_USB)return PN_INVALID;
@@ -78,7 +82,7 @@ pn_status_t pn_identity_file_pooled(pn_pool_t *pool,pn_media_t *media,const pn_m
     if(fstat(fileno(file),&info) || !S_ISREG(info.st_mode) || info.st_size<0)status=PN_IO;
     else if((uint64_t)info.st_size>limit)status=PN_LIMIT;
     else{
-        file_hash_t source={file,media,lease,0};pn_profile_span_t span;pn_profile_begin(&span,pool,"content.sha");
+        file_hash_t source={file,media,lease,0,tap,ctx};pn_profile_span_t span;pn_profile_begin(&span,pool,"content.sha");
         // 共用硬件/软件流式摘要，连续读取；仍校验全部原文，不能由大小猜身份。 / Use shared hardware/software streaming SHA and sequential reads; verify all bytes, never infer identity from size.
         status=pool?pn_identity_stream_pooled(pool,&source,(uint64_t)info.st_size,file_hash_read,&result):pn_identity_stream(&source,(uint64_t)info.st_size,file_hash_read,&result);
         if(status==PN_OK && (fgetc(file)!=EOF || ferror(file)))status=PN_IO;

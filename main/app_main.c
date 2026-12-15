@@ -28,6 +28,7 @@
 #include "pn_epub_app.h"
 #include "pn_epub.h"
 #include "pn_source_blocks.h"
+#include "device_upload_storage.h"
 #include "pn_bootstrap.h"
 #include "pn_semantic_file.h"
 #include "pn_hot_session.h"
@@ -2202,7 +2203,13 @@ static void identity_cache_store(void){
 }
 /// 传输停止屏障后把本次已确认安装的书籍身份写入预计算缓存；仍从实际文件读取大小/修改时间复核，不按安装名猜身份。
 /// After the transfer stop barrier, record identities confirmed by this session; still re-check size/mtime from the actual file, never infer identity from the install name.
+static void publish_installs(void){
+    identity_cache_ready();
+    pn_device_install_publish(&sd_media,&data_media,identity_cache_loaded?&identity_cache:NULL,pn_page_index_tf_directory(),"/data/progress");
+    identity_cache_store();
+}
 static void identity_cache_transfer_installs(void){
+    publish_installs();
     identity_cache_ready();unsigned overflow=0;resource_preview_pending|=pn_device_transfer_take_image_changes(&transfer,&overflow);resource_preview_force|=overflow;
     pn_upload_kind_t kind;char name[PN_UPLOAD_NAME_MAX];pn_book_id_t digest;bool changed=false;
     while(pn_device_transfer_take_install(&transfer,&kind,name,sizeof name,&digest)==PN_OK){
@@ -2226,11 +2233,12 @@ static void identity_cache_transfer_installs(void){
 }
 /// 未读过的书若已预计算身份，就当作已识别书交给可信快开。/ A not-yet-read book with a precomputed identity is treated as identified and handed to the trusted fast path.
 static void identity_trust_selected(void){
-    if(selected_identified || !*selected_path)return;
+    if(!*selected_path || (selected_identified && selected_format!=PN_BOOK_EPUB))return;
     identity_cache_ready();if(!identity_cache_loaded)return;
     uint64_t size;int64_t mtime;pn_book_id_t id;
     if(pn_identity_cache_stat(selected_path,&size,&mtime) && !pn_cbz_sampled(selected_path,size) && pn_identity_cache_find(&identity_cache,selected_path,size,mtime,&id)){
-        if(selected_format==PN_BOOK_EPUB && size>=64u*1024u*1024u && !pn_epub_saved_identity("/data/progress",&id))return;
+        if(selected_format==PN_BOOK_EPUB && (selected_identified || (size>=64u*1024u*1024u && !pn_epub_saved_identity("/data/progress",&id))) &&
+           !pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&id))return;
         selected_identified=true;selected_expected=id;selected_size=size;ESP_LOGI(TAG,"Precomputed identity used for first open");
     }
 }
@@ -3114,6 +3122,7 @@ static void tick_online(uint64_t now){
     }
     if(p.exited){
         if(pn_device_online_close(&online_assets)==PN_OK){
+            publish_installs();
             // 关闭完成后前台返回；抬手等普通事件不能取消这次唯一重绘，避免停留在“正在关闭网络”。
             // Return in foreground after shutdown; ordinary touch releases must not cancel the exit redraw and leave "Closing network" stuck.
             pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
@@ -5016,6 +5025,7 @@ static void device_task(void *arg){
     epd_set_vcom((uint16_t)vcom);
     size_t available=heap_caps_get_free_size(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     size_t budget=available>PN_HW_PSRAM_RESERVE?available-PN_HW_PSRAM_RESERVE:0;if(budget>PN_HW_POOL_BYTES)budget=PN_HW_POOL_BYTES;
+    pn_device_install_init(psram_alloc,psram_free);
     if(pn_pool_init(&pool,budget,psram_alloc,psram_free,NULL)!=0){read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
     pn_cache_attach(&pool,&cover_cache_owner,PN_CACHE_COVER,NULL,cover_bytes,cover_drop);
     pn_media_init(&sd_media);pn_media_init(&data_media);pn_media_init(&wallpaper_media);read_pico_pmu_drain_events();esp_fill_random(cover_salt,sizeof cover_salt);

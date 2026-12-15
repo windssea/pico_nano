@@ -355,9 +355,13 @@ static pn_status_t encryption_text(void *ctx,const char *bytes,size_t n){
 }
 static const pn_xml_hooks_t encryption_hooks={encryption_start,encryption_end,encryption_text};
 pn_status_t pn_epub_open(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]){
+    return pn_epub_open_digest(epub,pool,zip,salt,NULL);
+}
+pn_status_t pn_epub_open_digest(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16],const pn_book_id_t *digest){
     pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.publication");
     if(!epub || epub->impl){pn_profile_end(&span,PN_INVALID);return PN_INVALID;}
     pn_epub_job_t job={0};pn_status_t status=pn_epub_job_begin(&job,pool,zip,salt);
+    if(status==PN_OK && digest)pn_epub_job_digest(&job,digest);
     if(status==PN_OK)do{status=pn_epub_job_step(&job,epub);}while(status==PN_BUSY && job.impl);
     pn_epub_job_close(&job);pn_profile_end(&span,status);return status;
 }
@@ -365,7 +369,12 @@ typedef enum {EJOB_MIME,EJOB_CONTAINER_OPEN,EJOB_CONTAINER_XML,EJOB_PACKAGE_OPEN
 typedef struct {
     epub_t *book;parse_t *parse;pn_xml_job_t xml;pn_zip_stream_t stream;
     uint8_t salt[16];epub_job_phase_t phase;encryption_t encryption;pn_identity_job_t hash;
+    pn_book_id_t digest;bool supplied;
 } epub_job_t;
+void pn_epub_job_digest(pn_epub_job_t *job,const pn_book_id_t *digest){
+    epub_job_t *j=job?job->impl:NULL;
+    if(j && digest && j->phase==EJOB_MIME){j->digest=*digest;j->supplied=true;}
+}
 void pn_epub_job_close(pn_epub_job_t *job){
     if(!job || !job->impl)return;
     epub_job_t *j=job->impl;job->impl=NULL;pn_xml_job_close(&j->xml);pn_zip_stream_close(&j->stream);
@@ -422,6 +431,7 @@ pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
         uint32_t index;s=pn_zip_find(j->book->zip,ENCRYPTION_PATH,&index);
         if(s==PN_EMPTY){
             if(*j->book->info.identifier){s=PN_OK;j->phase=EJOB_INDEX;}
+            else if(j->supplied){s=PN_OK;j->phase=EJOB_HASH;}
             else{s=pn_zip_identity_begin(j->book->zip,&j->hash);j->phase=EJOB_HASH;}
             break;
         }
@@ -439,7 +449,7 @@ pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
         if(s==PN_OK)j->phase=EJOB_INDEX;
         break;
     case EJOB_HASH:{
-        pn_book_id_t id;s=pn_identity_job_step(&j->hash,&id);
+        pn_book_id_t id=j->digest;s=j->supplied?PN_OK:pn_identity_job_step(&j->hash,&id);
         if(s==PN_BUSY || s==PN_CANCELLED)return s;
         if(s==PN_OK){
             static const char hex[]="0123456789abcdef";

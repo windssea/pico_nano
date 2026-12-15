@@ -7,6 +7,7 @@
  */
 #pragma once
 #include "pn_upload_files.h"
+#include "pn_install_proof.h"
 typedef struct {
     pn_media_t *media; ///< 已有串行介质owner / Existing serialized media owner
     uint64_t epoch; ///< 配置时介质代次 / Media generation when configured

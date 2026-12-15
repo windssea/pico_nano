@@ -1455,7 +1455,7 @@ static pn_status_t open_complete(app_t *a,const char *font,const char *state,uin
     if(status==PN_OK && state){pn_profile_span_t span;pn_profile_begin(&span,a->pool,"bootstrap.load");pn_status_t s=pn_bootstrap_load(a->pool,a->media,&a->book_lease,&a->book_source,&a->book,pn_page_index_tf_directory(),state,&a->zip,&a->epub);pn_profile_end(&span,s);loaded=s==PN_OK;if(s!=PN_OK && s!=PN_EMPTY)status=s;}
     if(status==PN_OK && !loaded)status=pn_zip_scan_finish(scan,&a->zip);
     pn_zip_scan_abort(scan);
-    if(status==PN_OK && !loaded)status=pn_cbz_path(a->book_path)?pn_cbz_open(&a->epub,a->pool,&a->zip):pn_epub_open(&a->epub,a->pool,&a->zip,a->salt);
+    if(status==PN_OK && !loaded)status=pn_cbz_path(a->book_path)?pn_cbz_open(&a->epub,a->pool,&a->zip):pn_epub_open_digest(&a->epub,a->pool,&a->zip,a->salt,a->sampled?NULL:&a->book);
     a->bootstrap_dirty=!loaded;
     if(status==PN_OK)status=open_metadata(a);
     if(status==PN_OK)status=open_state(a,state,now);
@@ -1740,6 +1740,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
     }else if(r->stage==4){
         if(pn_cbz_path(r->app->book_path))s=pn_cbz_open(&r->app->epub,r->app->pool,&r->app->zip);
         else if(!r->publication.impl)s=pn_epub_job_begin(&r->publication,r->app->pool,&r->app->zip,r->app->salt);
+        if(s==PN_OK && !r->app->sampled)pn_epub_job_digest(&r->publication,&r->app->book);
         if(s==PN_OK && !r->app->epub.impl)s=pn_epub_job_step(&r->publication,&r->app->epub);
         if(s==PN_BUSY || s==PN_CANCELLED)return s;
         if(s==PN_OK){r->app->bootstrap_dirty=!r->app->sampled && !cold_source(r);r->stage++;return PN_BUSY;}

@@ -47,6 +47,10 @@ void pn_identity_digest_close(pn_identity_digest_t *);
 /// Stream content without guessing identity from path or size; errors preserve output. Caller prevents concurrent file mutation.
 pn_status_t pn_identity_file(pn_media_t *media, const pn_media_lease_t *lease,
     const char *path, uint64_t byte_limit, pn_book_id_t *id);
+/// 只借用该次完整读回的连续字节，调用失败必须放弃捕获。/ Borrow consecutive readback bytes, discarding the capture on any failure.
+typedef void (*pn_identity_tap_fn)(void *,uint64_t,const uint8_t *,size_t);
+/// 保留长度、EOF、租约和摘要检查。/ Preserve length, EOF, lease and digest checks.
+pn_status_t pn_identity_file_tap(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,uint64_t,pn_book_id_t *,pn_identity_tap_fn,void *);
 /// 与file同样完整校验，临时缓冲计入pool，硬件/软件同源；错误保持输出。 / Full file verification with a pool-charged temporary buffer and shared hardware/software hashing; preserve output on error.
 pn_status_t pn_identity_file_pooled(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,uint64_t byte_limit,pn_book_id_t *id);
 

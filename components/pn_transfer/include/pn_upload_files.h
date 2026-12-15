@@ -16,6 +16,9 @@ typedef struct {
  bool replace; ///< 本次创建明确允许覆盖指定原身份 / Explicitly permit this creation to replace the specified original identity
  uint64_t old_size; ///< 覆盖前预期原文件大小 / Expected original size before replacement
  pn_book_id_t old_digest; ///< 覆盖前预期原文件完整SHA / Expected complete original SHA before replacement
+ void (*capture)(void *,const pn_media_lease_t *,const char *,uint64_t); ///< 最终目标读回开始 / Begin final target readback
+ pn_identity_tap_fn feed; ///< 借用本机读回字节 / Borrow device readback bytes
+ void (*finish)(void *,const pn_book_id_t *); ///< 提交后交付，NULL放弃 / Deliver after commit, NULL discards
 } pn_upload_files_options_t;
 typedef struct {void *impl;} pn_upload_files_t; ///< 活动port不可复制 / Never copy a live port
 /// 仅分配配置，文件操作留给upload的WRITE租约；恢复采用持久覆盖意图。

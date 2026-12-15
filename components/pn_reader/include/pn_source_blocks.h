@@ -9,6 +9,8 @@ typedef struct {void *impl;} pn_source_blocks_t; ///< 单owner，源保活至clo
 bool pn_source_blocks_hint(const char *tf,const char *state,const pn_book_id_t *);
 /// 完整校验可信摘要表后包装源；缺失/坏包返回EMPTY，不授予整书身份备忘。/ Authenticate the complete digest table and wrap the source; missing/bad packets return EMPTY, never whole-file memo authority.
 pn_status_t pn_source_blocks_open(pn_source_blocks_t *,pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const pn_text_source_t *,const pn_book_id_t *,const char *,const char *,pn_text_source_t *);
+/// 安装事务提交后仅允许同代冻结的表换读租约，不授予句柄身份。/ Rebind a frozen install capture to a same-generation read lease without granting file identity.
+pn_status_t pn_source_blocks_rebind(pn_source_blocks_t *,pn_media_t *,const pn_media_lease_t *);
 /// 可选捕获器只借原整书扫描的字节，不额外读取；失败不阻止正常开书。/ Optional capture consumes the existing full scan without extra reads; failed admission never blocks normal opening.
 pn_status_t pn_source_blocks_capture(pn_source_blocks_t *,pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const pn_text_source_t *,pn_text_source_t *);
 /// 只接收本次完整摘要连续成功读取的字节，取消/失败不得finish。/ Feed only consecutive successful reads from the full digest; never finish a cancelled/failed digest.

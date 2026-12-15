@@ -143,6 +143,13 @@ pn_status_t pn_source_blocks_open(pn_source_blocks_t *h,pn_pool_t *pool,pn_media
     if(s!=PN_OK){pn_profile_observe(pool,miss,s,0,NULL);pn_free(b->hashes);pn_free(b);return pn_cache_file_miss(s)?PN_EMPTY:s;}
     b->ready=b->partial=true;h->impl=b;*out=wrapped(b);pn_profile_observe(pool,"source.blocks.hit",PN_OK,0,NULL);return PN_OK;
 }
+pn_status_t pn_source_blocks_rebind(pn_source_blocks_t *h,pn_media_t *media,const pn_media_lease_t *lease){
+    blocks_t *b=h?h->impl:NULL;
+    if(!b || !lease || b->media!=media || b->guard.access!=PN_MEDIA_WRITE || b->guard.epoch!=lease->epoch ||
+       lease->access!=PN_MEDIA_READ || !b->dirty || b->phase || b->raw.ctx || b->raw.read_at || b->raw.validate)return PN_STALE_JOB;
+    pn_status_t s=pn_media_validate(media,lease);if(s==PN_OK)b->guard=*lease;
+    return s;
+}
 pn_status_t pn_source_blocks_capture(pn_source_blocks_t *h,pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *guard,const pn_text_source_t *raw,pn_text_source_t *out){
     if(!h || h->impl || !pool || !media || !guard || !raw || !out)return PN_INVALID;
     blocks_t *b=create(pool,media,guard,raw);if(!b)return PN_EMPTY;

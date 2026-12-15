@@ -70,7 +70,10 @@ static pn_status_t leaf(files_t *s,const char *path,struct stat *info){pn_status
 static pn_status_t read_slot(void *ctx,unsigned slot,uint8_t *out,size_t cap,size_t *n){journal_t *j=ctx;struct stat info;pn_status_t status=leaf(j->owner,j->files.paths[slot],&info);return status==PN_OK?j->raw.read(j->raw.ctx,slot,out,cap,n):status;}
 static pn_status_t write_slot(void *ctx,unsigned slot,const uint8_t *bytes,size_t n){journal_t *j=ctx;struct stat info;pn_status_t status=leaf(j->owner,j->files.paths[slot],&info);if(status!=PN_OK && status!=PN_EMPTY)return status;status=j->raw.write_sync(j->raw.ctx,slot,bytes,n);if(status==PN_OK)status=sync_directory(j->owner,j->owner->uploads);return status;}
 static pn_status_t bind_journal(files_t *s,journal_t *j,const char *suffix,pn_journal_io_t *io){char name[64],a[PATH_MAXIMUM],b[PATH_MAXIMUM];int n=snprintf(name,sizeof name,"%s%s.a",s->hex,suffix);if(n<0 || (size_t)n>=sizeof name)return PN_LIMIT;pn_status_t status=join(a,s->uploads,name);name[n-1]='b';if(status==PN_OK)status=join(b,s->uploads,name);if(status!=PN_OK)return status;*j=(journal_t){.owner=s};status=pn_journal_files_init(&j->files,s->media,&s->lease,a,b,&j->raw);if(status==PN_OK)*io=(pn_journal_io_t){j,read_slot,write_slot};return status;}
-static void unbind(void *ctx){files_t *s=ctx;(void)pn_text_file_close(&s->reader);s->bound=false;s->uncertain=false;s->media=NULL;s->lease=(pn_media_lease_t){0};}
+static void committed(void *ctx,const pn_book_id_t *id){
+ files_t *s=ctx;if(s->options.finish)s->options.finish(s->options.ctx,id);
+}
+static void unbind(void *ctx){files_t *s=ctx;committed(ctx,NULL);(void)pn_text_file_close(&s->reader);s->bound=false;s->uncertain=false;s->media=NULL;s->lease=(pn_media_lease_t){0};}
 static pn_status_t bind(void *ctx,pn_media_t *media,const pn_media_lease_t *lease,const uint8_t *id,pn_journal_io_t *io){files_t *s=ctx;if(s->bound)return PN_BUSY;s->media=media;s->lease=*lease;s->bound=true;s->uncertain=false;memcpy(s->id,id,16);for(unsigned i=0;i<16;i++)snprintf(s->hex+2*i,3,"%02x",id[i]);pn_status_t status=guard(s);if(status==PN_OK)status=directory(s->root);char folder[PATH_MAXIMUM];if(status==PN_OK)status=join(folder,s->root,PN_SD_APP);if(status==PN_OK)status=make_directory(s,folder);if(status==PN_OK)status=join(folder,s->root,PN_SD_PRIVATE);if(status==PN_OK)status=make_directory(s,folder);if(status==PN_OK)status=join(s->uploads,folder,PN_SD_UPLOADS);if(status==PN_OK)status=make_directory(s,s->uploads);char name[40];snprintf(name,sizeof name,"%s.part",s->hex);if(status==PN_OK)status=join(s->part,s->uploads,name);if(status==PN_OK)status=bind_journal(s,&s->upload,"",io);if(status==PN_OK)status=bind_journal(s,&s->install,".install",&s->install_io);if(status!=PN_OK)unbind(s);return status;}
 static size_t encode(const intent_t *t,uint8_t *bytes){memset(bytes,0,FI_MAX);memcpy(bytes,"PNFI",4);put(bytes+4,1,2);bytes[12]=(uint8_t)t->layout;bytes[6]=(uint8_t)t->phase;bytes[7]=(uint8_t)t->request.kind;put(bytes+8,(t->replace?1u:0u)|(t->request.has_digest?2u:0u),4);put(bytes+16,t->media_id,8);put(bytes+24,t->request.size,8);put(bytes+32,t->old_size,8);memcpy(bytes+40,t->request.id,16);memcpy(bytes+56,t->request.digest.sha256,32);memcpy(bytes+88,t->old_digest.sha256,32);size_t n=strlen(t->request.name);put(bytes+120,n,2);memcpy(bytes+FI_HEADER,t->request.name,n);return FI_HEADER+n;}
 static pn_status_t intent_load(files_t *s,intent_t *out){pn_status_t status=guard(s);if(status!=PN_OK)return status;uint8_t bytes[FI_MAX];size_t n;status=pn_blob_load(&s->install_io,s->pool,bytes,sizeof bytes,&n);if(status!=PN_OK)return status;if(n<FI_HEADER || memcmp(bytes,"PNFI",4))return PN_CORRUPT;if(get(bytes+4,2)!=1 || bytes[6]>4 || get(bytes+8,4)>3 || bytes[12]>2 || !zero(bytes+13,3) || !zero(bytes+122,6))return PN_UNSUPPORTED;size_t length=(size_t)get(bytes+120,2);if(!length || length>=PN_UPLOAD_NAME_MAX || n!=FI_HEADER+length || memchr(bytes+FI_HEADER,0,length))return PN_CORRUPT;
@@ -173,7 +176,7 @@ static pn_status_t truncate_part(void *ctx,uint64_t n){files_t *s=ctx;pn_status_
  int fd=open_regular(s->part,O_RDWR|O_CREAT);if(fd<0)return PN_IO;status=close_sync(s,fd,ftruncate(fd,(off_t)n)!=0);if(status==PN_OK)status=sync_directory(s,s->uploads);return status;}
 static pn_status_t write_part(void *ctx,uint64_t at,const uint8_t *bytes,size_t n){files_t *s=ctx;(void)pn_text_file_close(&s->reader);uint64_t size;pn_status_t status=size_part(s,&size);if(status!=PN_OK)return status;if(size!=at)return PN_CORRUPT;int fd=open_regular(s->part,O_WRONLY);if(fd<0)return PN_IO;bool error=lseek(fd,(off_t)at,SEEK_SET)<0;size_t done=0;while(!error && done<n){ssize_t written=write(fd,bytes+done,n-done);if(written<0 && errno==EINTR)continue;if(written<=0)error=true;else done+=(size_t)written;}return close_sync(s,fd,error);}
 static pn_status_t read_part(void *ctx,uint64_t at,uint8_t *out,size_t cap,size_t *n){files_t *s=ctx;pn_status_t status=guard(s);if(status!=PN_OK)return status;if(!s->reader.handle){struct stat info;status=leaf(s,s->part,&info);if(status==PN_OK)status=pn_text_file_open(&s->reader,s->media,&s->lease,s->part,&s->source);}return status==PN_OK?s->source.read_at(s->source.ctx,at,out,cap,n):status;}
-static pn_status_t validate(void *ctx,pn_upload_kind_t kind,const char *name){files_t *s=ctx;intent_t t;pn_status_t status=intent_load(s,&t);if(status!=PN_OK)return status;if(t.request.kind!=kind || strcmp(t.request.name,name))return PN_STALE_JOB;(void)pn_text_file_close(&s->reader);return pn_upload_validate_file(s->pool,s->media,&s->lease,s->part,kind,name,s->id);}
+static pn_status_t validate(void *ctx,pn_upload_kind_t kind,const char *name,const pn_book_id_t *digest){files_t *s=ctx;intent_t t;pn_status_t status=intent_load(s,&t);if(status!=PN_OK)return status;if(t.request.kind!=kind || strcmp(t.request.name,name))return PN_STALE_JOB;(void)pn_text_file_close(&s->reader);return pn_upload_validate_file(s->pool,s->media,&s->lease,s->part,kind,name,s->id,digest);}
 static pn_status_t rename_sync(files_t *s,const char *from,const char *to){(void)pn_text_file_close(&s->reader);struct stat info;pn_status_t status=leaf(s,from,&info);if(status!=PN_OK)return status;status=leaf(s,to,&info);if(status==PN_OK)return PN_BUSY;if(status!=PN_EMPTY)return status;if(rename(from,to))return PN_IO;char a[PATH_MAXIMUM],b[PATH_MAXIMUM];status=parent(a,from);if(status==PN_OK)status=parent(b,to);if(status==PN_OK)status=sync_directory(s,a);if(status==PN_OK && strcmp(a,b))status=sync_directory(s,b);return status;}
 static pn_status_t remove_sync(files_t *s,const char *path){struct stat info;pn_status_t status=leaf(s,path,&info);if(status!=PN_OK && status!=PN_EMPTY)return status;if(status==PN_OK && unlink(path))return PN_IO;char folder[PATH_MAXIMUM];status=parent(folder,path);return status==PN_OK?sync_directory(s,folder):status;}
 static pn_status_t cleanup_verified(files_t *s,intent_t *t,bool target_verified){char folder[PATH_MAXIMUM],target[PATH_MAXIMUM],backup[PATH_MAXIMUM];pn_status_t status=paths(s,t,folder,target,backup);if(status==PN_OK && !target_verified)status=matches(s,target,t->request.size,&t->request.digest);if(status!=PN_OK)return status;if(t->phase<3)return PN_BUSY;status=intent_save(s,t);if(status!=PN_OK)return status;
@@ -182,6 +185,18 @@ static pn_status_t cleanup_verified(files_t *s,intent_t *t,bool target_verified)
 }
 static pn_status_t cleanup(files_t *s,intent_t *t){return cleanup_verified(s,t,false);}
 static pn_status_t cleanup_result(files_t *s,const intent_t *t,const char *target,pn_status_t status){if(s->uncertain)return status;if(status!=PN_OK){pn_status_t verified=matches(s,target,t->request.size,&t->request.digest);if(verified!=PN_OK)return verified;}return PN_OK;}
+// 仅捕获目标文件，备份和暂存检查独立。/ Tap only the target, keeping backup and staging checks independent.
+static pn_status_t target_identity(files_t *s,const intent_t *t,const char *path,uint64_t *size,pn_book_id_t *id){
+ committed(s,NULL);
+ if(t->request.kind!=PN_UPLOAD_BOOK || !s->options.capture)return identity(s,path,size,id);
+ struct stat info;pn_status_t status=leaf(s,path,&info);if(status!=PN_OK)return status;
+ *size=(uint64_t)info.st_size;
+ if(*size!=t->request.size)return identity(s,path,size,id);
+ s->options.capture(s->options.ctx,&s->lease,path,*size);
+ status=pn_identity_file_tap(NULL,s->media,&s->lease,path,*size,id,s->options.feed,s->options.ctx);
+ if(status!=PN_OK || memcmp(id,&t->request.digest,sizeof *id))committed(s,NULL);
+ return status;
+}
 static pn_status_t install(void *ctx,pn_upload_kind_t kind,const char *name,const pn_book_id_t *digest){files_t *s=ctx;intent_t t;pn_status_t status=intent_load(s,&t);if(status!=PN_OK)return status;if(t.request.kind!=kind || strcmp(t.request.name,name) || (t.request.has_digest && memcmp(&t.request.digest,digest,sizeof *digest)))return PN_STALE_JOB;t.request.has_digest=true;t.request.digest=*digest;
  char folder[PATH_MAXIMUM],target[PATH_MAXIMUM],backup[PATH_MAXIMUM];status=paths(s,&t,folder,target,backup);if(status!=PN_OK)return status;
  // 每次恢复先正向同步意图，不以读回代替持久确认；同一次独占提交内复用已核对的SHA-256结果，避免重复整文件读卡。
@@ -189,7 +204,7 @@ static pn_status_t install(void *ctx,pn_upload_kind_t kind,const char *name,cons
  bool part_verified=false;
  if(!t.phase){status=matches(s,s->part,t.request.size,digest);if(status!=PN_OK)return status;part_verified=true;t.phase=1;}status=intent_save(s,&t);if(status!=PN_OK)return status;
  uint64_t target_size=0;pn_book_id_t target_digest={0};
- pn_status_t current=identity(s,target,&target_size,&target_digest);
+ pn_status_t current=target_identity(s,&t,target,&target_size,&target_digest);
  bool target_matches_old=false;
  if(current==PN_OK){target_matches_old=t.replace && target_size==t.old_size && !memcmp(&target_digest,&t.old_digest,sizeof target_digest);current=target_size==t.request.size && !memcmp(&target_digest,digest,sizeof target_digest)?PN_OK:PN_CORRUPT;}
  if(current==PN_OK){if(t.phase<3){t.phase=3;status=sync_directory(s,folder);if(status==PN_OK)status=intent_save(s,&t);if(status!=PN_OK)return status;}if(t.phase==4)return PN_OK;status=cleanup_verified(s,&t,true);return cleanup_result(s,&t,target,status);}
@@ -197,7 +212,10 @@ static pn_status_t install(void *ctx,pn_upload_kind_t kind,const char *name,cons
  pn_status_t candidate=part_verified?PN_OK:matches(s,s->part,t.request.size,digest);pn_status_t old_backup=t.replace?matches(s,backup,t.old_size,&t.old_digest):PN_EMPTY;
  if(candidate!=PN_OK){if(current==PN_CORRUPT && candidate==PN_EMPTY && old_backup==PN_OK){if(!target_matches_old){status=rename_sync(s,target,s->part);if(status!=PN_OK)return status;current=PN_EMPTY;}}if(current==PN_EMPTY && old_backup==PN_OK){status=rename_sync(s,backup,target);if(status!=PN_OK)return status;}return candidate==PN_EMPTY?PN_CORRUPT:candidate;}
  if(current==PN_CORRUPT){if(!t.replace)return PN_BUSY;if(!target_matches_old)return PN_CORRUPT;if(old_backup==PN_OK)return PN_CORRUPT;if(old_backup!=PN_EMPTY)return old_backup;status=rename_sync(s,target,backup);if(status!=PN_OK)return status;}else if(t.replace && old_backup!=PN_OK)return old_backup==PN_EMPTY?PN_CORRUPT:old_backup;
- t.phase=2;status=intent_save(s,&t);if(status!=PN_OK)return status;status=rename_sync(s,s->part,target);if(status!=PN_OK)return status;status=matches(s,target,t.request.size,digest);if(status!=PN_OK)return status;t.phase=3;status=intent_save(s,&t);if(status!=PN_OK)return status;
+ t.phase=2;status=intent_save(s,&t);if(status!=PN_OK)return status;status=rename_sync(s,s->part,target);if(status!=PN_OK)return status;status=target_identity(s,&t,target,&target_size,&target_digest);
+ if(status!=PN_OK)return status;
+ if(target_size!=t.request.size || memcmp(&target_digest,digest,sizeof target_digest))return PN_CORRUPT;
+ t.phase=3;status=intent_save(s,&t);if(status!=PN_OK)return status;
  status=cleanup_verified(s,&t,true);return cleanup_result(s,&t,target,status);
 }
 static pn_status_t recover_initial(void *ctx,pn_upload_request_t *request){files_t *s=ctx;intent_t t;pn_status_t status=intent_load(s,&t);if(status!=PN_OK)return status;if(t.phase)return PN_CORRUPT;uint64_t size;status=size_part(s,&size);if(status==PN_OK && size)return PN_CORRUPT;if(status!=PN_OK && status!=PN_EMPTY)return status;status=intent_save(s,&t);if(status==PN_OK)status=truncate_part(s,0);if(status==PN_OK)*request=t.request;return status;}
@@ -207,7 +225,7 @@ pn_status_t pn_upload_files_open(pn_upload_files_t *out,pn_pool_t *pool,const pn
 #ifdef ESP_PLATFORM
  if(!options->sync_directory || !options->space_free)return PN_UNSUPPORTED;
 #endif
- files_t *s=pn_alloc_tagged(pool,PN_MEM_TRANSFER,sizeof *s);if(!s)return PN_NO_MEMORY;*s=(files_t){.pool=pool,.options=*options};strcpy(s->root,options->root);s->options.root=s->root;out->impl=s;*port=(pn_upload_port_t){s,bind,size_part,truncate_part,write_part,read_part,validate,install,remove_part,admit,unbind,recover_initial};return PN_OK;
+ files_t *s=pn_alloc_tagged(pool,PN_MEM_TRANSFER,sizeof *s);if(!s)return PN_NO_MEMORY;*s=(files_t){.pool=pool,.options=*options};strcpy(s->root,options->root);s->options.root=s->root;out->impl=s;*port=(pn_upload_port_t){s,bind,size_part,truncate_part,write_part,read_part,validate,install,remove_part,admit,unbind,recover_initial,committed};return PN_OK;
 }
 pn_status_t pn_upload_files_close(pn_upload_files_t *out){if(!out)return PN_INVALID;if(!out->impl)return PN_OK;files_t *s=out->impl;if(s->bound)return PN_BUSY;(void)pn_text_file_close(&s->reader);pn_free(s);out->impl=NULL;return PN_OK;}
 pn_status_t pn_upload_files_cleanup_pending(pn_upload_files_t *out,bool *pending){if(!out || !out->impl || !pending)return PN_INVALID;intent_t t;pn_status_t status=intent_load(out->impl,&t);if(status==PN_OK)*pending=t.phase==3;return status;}

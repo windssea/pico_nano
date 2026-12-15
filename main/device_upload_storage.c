@@ -113,5 +113,6 @@ pn_status_t pn_device_upload_storage_options(pn_device_upload_storage_t *s,pn_me
     if(status!=PN_OK)return status;
     *s=candidate;
     *options=(pn_upload_files_options_t){.root=s->root,.ctx=s,.sync_directory=sync_directory,.space_free=space_free};
+    pn_install_proof_bind(options);
     return PN_OK;
 }

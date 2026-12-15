@@ -55,6 +55,10 @@ typedef struct {
     void *impl; ///< 暂定出版物/流式XML状态，零初始化且不可移动 / Provisional publication/streaming XML state; zero-initialize and never move while active
 } pn_epub_job_t;
 /// 开始可暂停元信息解析；借用ZIP直到任务终结，尚不发布出版物。/ Begin resumable metadata parsing, borrowing ZIP until termination without publishing a book.
+/// 复用同源摘要，只补未加密的缺失标识。/ Reuse a source digest for missing unencrypted identifiers only.
+pn_status_t pn_epub_open_digest(pn_epub_t *,pn_pool_t *,pn_zip_t *,const uint8_t[16],const pn_book_id_t *);
+/// 分步解析复用同源摘要。/ Reuse the source digest during stepped parsing.
+void pn_epub_job_digest(pn_epub_job_t *,const pn_book_id_t *);
 pn_status_t pn_epub_job_begin(pn_epub_job_t *,pn_pool_t *,pn_zip_t *,const uint8_t[16]);
 /// 每次一个阶段或4KiB XML；BUSY待续，OK才设置epub，输入前取消保留任务供暂停/关闭。
 /// One stage or 4 KiB of XML per call; continue on BUSY, set epub only on OK, and pre-input cancellation retains the job for pause/close.
