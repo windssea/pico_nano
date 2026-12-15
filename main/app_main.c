@@ -5052,8 +5052,8 @@ static void device_task(void *arg){
         if(scope_active)pn_async_end(&scope);
         bool body=reader_body_active();
         reading_stats_poll(body && !opening && !reader_turn_pending);
-        uint32_t view=locked?1:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?9:font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
-        if(!opening && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
+        uint32_t view=locked?1:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?(wallpaper_ui.screen==PN_WUI_PREVIEW?PN_DASYNC_PREVIEW:PN_DASYNC_WALLPAPER):font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
+        if(!opening && !wallpaper_ui.impl && shelf_mode && !home_mode && shelf_page)view+=(uint32_t)shelf_page->index*32u;
         bool vlayout=false;uint16_t lbar=0,rbar=0;reader_bar_rails(&vlayout,&lbar,&rbar);
         pn_device_async_reader_mode(&async_port,vertical_turn,reader_bars_hidden());
         pn_device_async_bar_rails(&async_port,vlayout,lbar,rbar);

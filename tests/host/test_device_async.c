@@ -8,6 +8,9 @@
 #include "pn_input_prefs.h"
 #include "pn_cancel.h"
 #include "pn_shelf_view.h"
+#include "pn_orientation.h"
+#include "pn_tap.h"
+#include "pn_widgets.h"
 #include <assert.h>
 #include <threads.h>
 #include <string.h>
@@ -139,7 +142,45 @@ static void test_jump_input(pn_device_async_t *port){
     while(pn_device_async_take(port,&event)!=PN_EMPTY)assert(!event.pointer);
     puts("Jump input: full mailbox, merged motion, two contacts in flight, explicit/zero endpoints, exit, multitouch and stale cleanup");
 }
+// 两次显示回执之间采到返回，处理时仍属于同一预览。/ Back sampled between receipts still belongs to the same preview.
+static void preview_back(void){
+    for(int orientation=0;orientation<PN_ORIENT_COUNT;orientation++){
+        pn_ui_set_orientation(orientation);
+        int x=70,y=40;
+        if(orientation==PN_ORIENT_LANDSCAPE_R)pn_orient_map_touch(orientation,643,70,&x,&y);
+        if(orientation==PN_ORIENT_LANDSCAPE_L)pn_orient_map_touch(orientation,40,1145,&x,&y);
+        assert(x==70 && y==40 && pn_w_header_hit(x,y,false)==1);
+        pn_device_async_t port={0};pn_async_init(&port.input);
+        port.revision=26;pn_device_async_view(&port,PN_DASYNC_PREVIEW,false,0);
+        pn_async_event_t e={.view=atomic_load(&port.input.view),.bytes=sizeof(pn_device_input_event_t)};
+        for(int i=0;i<4;i++){
+            pn_device_input_event_t sample={.kind=PN_DASYNC_TOUCH,.valid=true,.count=i<2,.x=x,.y=y};
+            memcpy(e.payload,&sample,sizeof sample);assert(pn_async_send(&port.input,&e)==PN_OK);
+        }
+        port.revision+=2;pn_device_async_view(&port,PN_DASYNC_PREVIEW,false,0);
+        pn_tap_t tap={0};int selected=-1;
+        for(int i=0;i<4;i++){
+            pn_device_input_event_t sample;
+            assert(pn_device_async_take(&port,&sample)==PN_OK);
+            assert(pn_tap_feed(&tap,sample.count,pn_w_header_hit(sample.x,sample.y,false),sample.valid,&selected)==(i==3));
+        }
+        assert(selected==1);
+        // 旧应用、多指和短按无效；长按返回仅在本预览有效。/ Reject old Apply, multitouch and short presses. Long Back belongs to this preview only.
+        pn_device_input_event_t sample={.kind=PN_DASYNC_TOUCH,.valid=true,.count=1,.x=500,.y=560};
+        for(int i=0;i<6;i++){
+            if(i==1){sample.x=x;sample.y=y;sample.count=2;}
+            if(i==2)sample=(pn_device_input_event_t){.kind=PN_DASYNC_KEY,.key=PN_KEY_2,.key_event=PN_KEY_SHORT};
+            if(i==3)sample.key_event=PN_KEY_LONG;
+            if(i==4)pn_device_async_view(&port,PN_DASYNC_WALLPAPER,false,0);
+            if(i==5){port.revision++;pn_device_async_view(&port,PN_DASYNC_PREVIEW,false,0);}
+            memcpy(e.payload,&sample,sizeof sample);assert(pn_async_send(&port.input,&e)==PN_OK);
+            assert(pn_device_async_take(&port,&sample)==(i==3?PN_OK:PN_CANCELLED));
+        }
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+}
 int main(void){
+ preview_back();
  bool ending=false;cst836u_touch_t raw={.count=1,.x=550,.y=650,.points={{.id=0,.event=1,.x=150,.y=650}}};
  assert(pn_device_touch_normalize(&raw,&ending)==PN_OK && !raw.count && ending && raw.x==150 && raw.y==650 && !raw.touched);
  raw=(cst836u_touch_t){.count=2,.points={{.id=0,.event=1,.x=100,.y=200},{.id=1,.event=2,.active=true,.x=400,.y=600}}};
@@ -157,6 +198,20 @@ int main(void){
  atomic_store(&release_panel,true);thrd_join(foreground,NULL);assert(atomic_load(&overlap_calls)>=1 && atomic_load(&overlap_calls)<=4); // 有工作时继续，空闲后转为阻塞等待 / Continue while work remains, then block
  assert(!pn_device_power_held(PN_POWER_DISPLAY)); // 扫描期间持最高频锁，结束释放。/ The max lock is held during the scan and released afterwards.
  assert(pn_device_async_off(&p) && atomic_load(&off_calls)==1);
+ // 中键按住跨越裁切回执，仅发出一次长按返回。/ A middle-key hold crossing the crop receipt emits one long Back.
+ pn_device_async_view(&p,PN_DASYNC_PREVIEW,false,0);
+ atomic_store(&x,240);atomic_store(&y,1300);atomic_store(&count,1);
+ unsigned sampled=atomic_load(&touch_reads);end=ms()+1000;
+ while(atomic_load(&touch_reads)<sampled+3 && ms()<end)vTaskDelay(1);
+ assert(atomic_load(&touch_reads)>=sampled+3);
+ p.revision+=2;pn_device_async_view(&p,PN_DASYNC_PREVIEW,false,0);
+ bool back=false;end=ms()+1000;
+ while(ms()<end && !back){
+     if(pn_device_async_take(&p,&e)==PN_OK && e.kind==PN_DASYNC_KEY){
+         assert(e.key==PN_KEY_2 && e.key_event==PN_KEY_LONG);back=true;
+     }else vTaskDelay(1);
+ }
+ assert(back);atomic_store(&count,0);
  // 真正输入线程必须把占槽的UP发成两次空样本，并带最后坐标；不依赖SDL人为补释放。
  // The real input thread must emit two empty samples for a slotted UP, carrying its endpoint without SDL-synthesized releases.
  pn_device_async_view(&p,17,false,0);vTaskDelay(30);while(pn_device_async_take(&p,&e)!=PN_EMPTY){}

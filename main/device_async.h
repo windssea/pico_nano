@@ -2,6 +2,8 @@
  * 中文：设备输入/显示端口，产品worker独占池和页面状态。/ English: device input/display port; product worker owns pool and page state. */
 #pragma once
 #include "device_sleep.h"
+#define PN_DASYNC_WALLPAPER 9u ///< 壁纸列表和预览共用诊断编号 / Shared wallpaper diagnostic view
+#define PN_DASYNC_PREVIEW (0x10000u | PN_DASYNC_WALLPAPER) ///< 仅发布时区分预览，线上仍为9 / Publication-only preview marker, still 9 on the wire
 #include "pn_async.h"
 #include "pn_reader_app.h"
 #include "pn_input_prefs.h"
@@ -45,6 +47,7 @@ typedef struct {
     atomic_uint gesture_seq;pn_gesture_prefs_t gestures; ///< 序号锁保护的阅读手势与触控区快照 / Seqlock-protected reader gestures and tap-zone snapshot
     atomic_uint pause_request,pause_ack; ///< 单字包含代次和暂停位，确认必须对应本次请求 / Generation and pause bit in one word; acknowledgement must match this request
     bool input_active,display_active; ///< 已启动端口 / Started ports
+    atomic_uint preview_view,preview_previous; ///< 同一预览的当前及上次输入代次 / Current and previous input identities of one preview
     uint32_t revision; ///< 产品worker拥有的管理页呈现代次 / Management presentation revision owned by product worker
     void *display_queue,*display_done;pn_status_t display_result; ///< IDF同步对象 / IDF synchronization objects
     void *input_task_handle,*display_task_handle; ///< 稳定任务句柄，仅诊断读取水位 / Stable task handles used only for diagnostic watermarks

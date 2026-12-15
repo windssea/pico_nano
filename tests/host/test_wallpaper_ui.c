@@ -2,6 +2,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_wallpaper_ui.h"
 #include "pn_orientation.h"
+#include "device_async.h"
+#include "pn_tap.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <assert.h>
@@ -21,6 +23,38 @@ static pn_status_t busy_probe(void *ctx,const pn_frame_t *frame,pn_refresh_t pro
     busy_probe_t *p=ctx;
     if(!p->first){p->first=true;assert(pn_wallpaper_ui_hit(p->ui,600,1160)==-1);assert(pn_wallpaper_ui_event(p->ui,PN_WUI_APPLY,present,NULL)==PN_BUSY);return p->failure;}
     return present(NULL,frame,profile);
+}
+// 在等待帧或结果帧回执前注入完整点击，不靠等待或重试。/ Inject one complete tap before the loading or result receipt without sleeps or retries.
+typedef struct {pn_device_async_t port;int frame,inject;bool cancel_result;} crop_probe_t;
+static pn_status_t crop_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    crop_probe_t *probe=ctx;
+    if(++probe->frame==probe->inject){
+        for(int i=0;i<4;i++){
+            pn_device_input_event_t sample={.kind=PN_DASYNC_TOUCH,.valid=true,.count=i<2,.x=70,.y=40};
+            pn_async_event_t event={.bytes=sizeof sample,.view=atomic_load(&probe->port.input.view)};
+            memcpy(event.payload,&sample,sizeof sample);
+            assert(pn_async_send(&probe->port.input,&event)==PN_OK);
+        }
+    }
+    if(probe->cancel_result && probe->frame==2)return PN_CANCELLED;
+    return pn_device_async_present(&probe->port,frame,profile);
+}
+static void crop_cancel(pn_wallpaper_ui_t *ui,int command,int inject,bool cancel_result){
+    crop_probe_t probe={.inject=inject,.cancel_result=cancel_result};
+    pn_device_async_start(&probe.port,NULL,present,NULL,NULL);
+    pn_device_async_view(&probe.port,PN_DASYNC_PREVIEW,false,0);
+    assert(pn_wallpaper_ui_event(ui,command,crop_present,&probe)==(cancel_result?PN_CANCELLED:PN_OK) && probe.frame==2);
+    assert(ui->presented!=cancel_result && probe.port.revision==(cancel_result?1u:2u));
+    pn_device_async_view(&probe.port,PN_DASYNC_PREVIEW,false,0);
+    pn_tap_t tap={0};int selected=-1;
+    for(int i=0;i<4;i++){
+        pn_device_input_event_t sample;
+        assert(pn_device_async_take(&probe.port,&sample)==PN_OK);
+        int hit=pn_wallpaper_ui_hit(ui,sample.x,sample.y);
+        assert(pn_tap_feed(&tap,sample.count,hit,sample.valid,&selected)==(i==3));
+    }
+    assert(selected==PN_WUI_CANCEL && pn_wallpaper_ui_event(ui,selected,present,NULL)==PN_OK);
+    assert(ui->active && ui->presented && ui->screen==PN_WUI_LIST);
 }
 int main(int argc,char **argv){
     assert(argc==4);const char *images=argv[1],*state=argv[2];char path[600],a[600],b[600];snprintf(a,sizeof a,"%s/lock.a",state);snprintf(b,sizeof b,"%s/lock.b",state);
@@ -47,6 +81,12 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK && ui.screen==PN_WUI_PREVIEW);
     assert(pn_wallpaper_ui_hit(&ui,100,800)==PN_WUI_FIT && pn_wallpaper_ui_hit(&ui,100,855)==-1 && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_CANCEL && pn_wallpaper_ui_hit(&ui,600,60)==-1 && pn_wallpaper_ui_hit(&ui,600,1160)==PN_WUI_APPLY);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_LEFT,present,NULL)==PN_EMPTY);
+    crop_cancel(&ui,PN_WUI_FIT,1,false);
+    // 换图后结果帧被取消，仍须消费本次返回且不沿用前图。/ A cancelled result for another image still consumes its own Back.
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+2,present,NULL)==PN_OK);
+    crop_cancel(&ui,PN_WUI_FIT,2,true);
+    assert(!fopen(a,"rb") && !fopen(b,"rb"));
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
     busy_probe_t cancelled_preview={.ui=&ui,.failure=PN_CANCELLED};assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,busy_probe,&cancelled_preview)==PN_CANCELLED && ui.screen==PN_WUI_PREVIEW && ui.presented && pn_wallpaper_ui_hit(&ui,500,900)==-1);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,present,NULL)==PN_OK && pn_wallpaper_ui_hit(&ui,500,900)==PN_WUI_RIGHT);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_RIGHT,present,NULL)==PN_OK && pn_wallpaper_ui_event(&ui,PN_WUI_ROTATE,present,NULL)==PN_OK);
@@ -165,6 +205,10 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_MASK,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CONTAIN,present,NULL)==PN_OK);
+    crop_cancel(&ui,PN_WUI_COVER,2,false);
+    assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
     // 旧顶栏、按钮间隔和隐藏偏移都不能提交。/ Former header, spacing and hidden offsets must not submit.
     assert(pn_wallpaper_ui_hit(&ui,848,44)==-1 && pn_wallpaper_ui_hit(&ui,800,500)==-1);

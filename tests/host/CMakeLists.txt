@@ -655,7 +655,8 @@ add_test(NAME wallpaper_cache COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 target_link_libraries(test_wallpaper PRIVATE pn_core)
 add_test(NAME wallpaper COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wallpaper.py $<TARGET_FILE:test_wallpaper>)
 
-add_executable(test_wallpaper_ui test_wallpaper_ui.c)
+add_executable(test_wallpaper_ui test_wallpaper_ui.c ${PN_ROOT}/main/device_async.c ${PN_ROOT}/main/device_power.c)
+target_include_directories(test_wallpaper_ui BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/device_stubs ${PN_ROOT}/main)
 add_executable(test_bookmark_lock test_bookmark_lock.c)
 add_executable(test_chinese_calendar test_chinese_calendar.c)
 target_link_libraries(test_chinese_calendar PRIVATE pn_core)

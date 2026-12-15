@@ -71,11 +71,14 @@ static void display_task(void *ctx){pn_device_async_t *p=ctx;for(;;){display_t j
         const pn_device_async_diag_t *idle_diag=atomic_load(&p->diag);if(idle_diag && idle_diag->display_idle)idle_diag->display_idle(idle_diag->ctx);
 #endif
     }}
-static void send(pn_device_async_t *p,const pn_device_input_event_t *input,bool navigation,bool urgent){atomic_fetch_add(&p->events_sent,1);pn_async_event_t e={.bytes=sizeof *input,.navigation=navigation,.urgent=urgent,.view=atomic_load(&p->input.view)};memcpy(e.payload,input,sizeof *input);
+static void send_at(pn_device_async_t *p,const pn_device_input_event_t *input,bool navigation,bool urgent,uint32_t view){atomic_fetch_add(&p->events_sent,1);pn_async_event_t e={.bytes=sizeof *input,.navigation=navigation,.urgent=urgent,.view=view};memcpy(e.payload,input,sizeof *input);
     bool root=input->kind==PN_DASYNC_TOUCH && input->valid && input->count==1 && pn_w_navigation_hit(input->x,input->y)>=0;
     bool first=input->kind==PN_DASYNC_ACTION && (input->action==PN_APP_NEXT || input->action==PN_APP_PREVIOUS) && atomic_load(&p->first_reader);
     (void)(first?pn_async_first_navigation(&p->input,&e):root?pn_async_send_root(&p->input,&e):pn_async_send(&p->input,&e));
     if(p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);}
+static void send(pn_device_async_t *p,const pn_device_input_event_t *input,bool navigation,bool urgent){
+    send_at(p,input,navigation,urgent,atomic_load(&p->input.view));
+}
 typedef struct {
     uint32_t view; ///< 按下时的面板身份 / Panel identity at press
     int hit; ///< 按下时的控件或轨道命中 / Control or track hit at press
@@ -126,7 +129,7 @@ static bool jump_sample(pn_device_async_t *p,jump_capture_t *capture,uint32_t vi
     return true;
 }
 static void input_task(void *ctx){
-    pn_device_async_t *p=ctx;pn_key_t keys={0};pn_reader_input_t reader={0};unsigned empty=0,old_pause=0,last_count=0;uint64_t last_power=0,last_hold=0;uint32_t old_view=0;int last_x=-1,last_y=-1;bool key_opening=false,key_first=false;
+    pn_device_async_t *p=ctx;pn_key_t keys={0};pn_reader_input_t reader={0};unsigned empty=0,old_pause=0,last_count=0;uint64_t last_power=0,last_hold=0;uint32_t old_view=0;int last_x=-1,last_y=-1;bool key_opening=false,key_first=false,back_only=false;
     jump_capture_t jump={0};
 #if defined(SC7A20H_AXIS_XYZ)
     pn_shake_turn_t shake={0};uint64_t last_accel=0;bool sensor_awake=false;
@@ -138,7 +141,13 @@ static void input_task(void *ctx){
 #endif
         atomic_store(&p->pause_ack,request);if(request&1u){vTaskDelay(pdMS_TO_TICKS(10));continue;}
         uint64_t now=now_ms();uint32_t view=(uint32_t)atomic_load(&p->input.view);
-        if(view!=old_view){pn_key_cancel(&keys);pn_reader_input_cancel(&reader);old_view=view;empty=0;}
+        bool preview=view && view==atomic_load(&p->preview_view);
+        if(view!=old_view){
+            // 仅中键长按可跨同一预览的重绘。/ Only a middle-key hold may span a redraw of this preview.
+            back_only=preview && old_view && old_view==atomic_load(&p->preview_previous) && keys.down && keys.key==PN_KEY_2;
+            if(!back_only)pn_key_cancel(&keys);
+            pn_reader_input_cancel(&reader);old_view=view;empty=0;
+        }
         if(now-last_power>=100){last_power=now;bool power=read_pico_pmu_take_key_short();
 #if PN_DEVICE_TEST_CONSOLE
             const pn_device_async_diag_t *power_diag=atomic_load(&p->diag);if(!power && power_diag && power_diag->power)power=power_diag->power(power_diag->ctx);
@@ -176,8 +185,13 @@ static void input_task(void *ctx){
             if(key_opening){
                 if(ke==PN_KEY_SHORT && (key==PN_KEY_1 || key==PN_KEY_2)){pn_device_input_event_t e={.kind=PN_DASYNC_OPEN_CANCEL,.at=now,.key=key,.key_event=ke};send(p,&e,true,true);}
                 else if(ke==PN_KEY_SHORT && key==PN_KEY_3 && key_first && keys_enabled){pn_device_input_event_t e={.kind=PN_DASYNC_ACTION,.at=now,.action=PN_APP_NEXT};send(p,&e,true,false);}
-            }else if(ke!=PN_KEY_NONE && (!body || keys_enabled || key==PN_KEY_2)){pn_device_input_event_t e={.kind=PN_DASYNC_KEY,.at=now,.key=key,.key_event=ke};send(p,&e,body || key==PN_KEY_1 || key==PN_KEY_2,key==PN_KEY_2 || (!body && key==PN_KEY_1));}
-            if(!keys.down){key_opening=false;key_first=false;}
+            }else if(ke!=PN_KEY_NONE && (!back_only || ke==PN_KEY_LONG) && (!body || keys_enabled || key==PN_KEY_2)){
+                pn_device_input_event_t e={.kind=PN_DASYNC_KEY,.at=now,.key=key,.key_event=ke};
+                // 预览按键与触摸按序等回执，不能打断解码后再穿透到列表。/ Queue preview keys with taps so an interrupted decode cannot route Back to the list.
+                if(preview)send_at(p,&e,false,false,view);
+                else send(p,&e,body || key==PN_KEY_1 || key==PN_KEY_2,key==PN_KEY_2 || (!body && key==PN_KEY_1));
+            }
+            if(!keys.down){key_opening=false;key_first=false;back_only=false;}
             unsigned rails=atomic_load(&p->bar_rails);
             reader.config=(pn_reader_input_config_t){.left_hand=(flags&PN_INPUT_LEFT_HAND)!=0,.no_swipe=(flags&PN_INPUT_NO_SWIPE)!=0,.no_edge_tap=(flags&PN_INPUT_NO_EDGE_TAP)!=0,.no_keys=true,.vertical_turn=atomic_load(&p->vertical_turn),.full_screen=atomic_load(&p->full_screen),.vertical_layout=(rails&1u)!=0,.left_bar=(uint16_t)((rails>>1)&0x3ffu),.right_bar=(uint16_t)((rails>>11)&0x3ffu),.use_gestures=true,.gestures=gcopy};
             pn_reader_action_t action=PN_APP_OPEN;
@@ -199,7 +213,10 @@ static void input_task(void *ctx){
             pn_device_input_event_t e={.kind=PN_DASYNC_TOUCH,.at=now,.count=touch.count,.x=lx,.y=ly,.valid=valid,.ending=ending};
             if((view&0xffffu)==PN_JUI_VIEW && touch.count==1 &&
                ((touch.points[0].event==1 && touch.points[1].active) || (touch.points[1].event==1 && touch.points[0].active)))e.count=2;
-            if(!jump_sample(p,&jump,view,e,post) && post && (!in_key_strip || !touch.count))send(p,&e,false,false);
+            if(!jump_sample(p,&jump,view,e,post) && post && (!in_key_strip || !touch.count)){
+                if((view&0xffffu)==PN_DASYNC_WALLPAPER)send_at(p,&e,false,false,view);
+                else send(p,&e,false,false);
+            }
         }
 #if defined(SC7A20H_AXIS_XYZ)
         // 体感翻页（实验性，默认关闭）：仅在阅读正文且用户显式开启时唤醒 SC7A20H 并以 50 Hz 采样，其余任何时刻保持掉电（~0.5 uA）。
@@ -241,7 +258,7 @@ static void input_task(void *ctx){
 }
 #endif
 void pn_device_async_start(pn_device_async_t *p,read_pico_handle_t *hardware,pn_reader_present_fn panel,void (*idle)(uint64_t),void (*off)(void)){
-    memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->paused,false);atomic_init(&p->pause_request,0);atomic_init(&p->pause_ack,0);atomic_init(&p->body,false);atomic_init(&p->vertical_turn,false);atomic_init(&p->full_screen,false);atomic_init(&p->flags,0);atomic_init(&p->bar_rails,0);atomic_init(&p->gesture_seq,0);p->gestures=pn_gesture_prefs_default();atomic_init(&p->first_reader,false);p->hardware=hardware;p->panel=panel;p->idle=idle;p->off=off;
+    memset(p,0,sizeof *p);pn_async_init(&p->input);atomic_init(&p->preview_view,0);atomic_init(&p->preview_previous,0);atomic_init(&p->paused,false);atomic_init(&p->pause_request,0);atomic_init(&p->pause_ack,0);atomic_init(&p->body,false);atomic_init(&p->vertical_turn,false);atomic_init(&p->full_screen,false);atomic_init(&p->flags,0);atomic_init(&p->bar_rails,0);atomic_init(&p->gesture_seq,0);p->gestures=pn_gesture_prefs_default();atomic_init(&p->first_reader,false);p->hardware=hardware;p->panel=panel;p->idle=idle;p->off=off;
 #ifdef ESP_PLATFORM
     p->display_queue=xQueueCreate(1,sizeof(display_t));p->display_done=xSemaphoreCreateBinary();
     TaskHandle_t display_handle=NULL;
@@ -277,6 +294,15 @@ void pn_device_async_root_view(pn_device_async_t *p,uint32_t view,bool body,uint
     atomic_store(&p->flags,flags);atomic_store(&p->body,body);
     uint32_t previous=(uint32_t)atomic_load(&p->input.view);
     uint32_t next=view==PN_JUI_VIEW && (previous&0xffffu)==PN_JUI_VIEW?previous:(view&0xffffu)|(p->revision<<16);
+    // 仅连续预览保留前一代；列表、换图及其他页面切断关联。/ Only adjacent preview redraws share Back. A list or another page ends the chain.
+    uint32_t preview=view==PN_DASYNC_PREVIEW?next:0;
+    uint32_t prior=atomic_load(&p->preview_view);
+    // 列表显示失败时也要隔离旧预览输入。/ Separate preview inputs even if the list frame failed.
+    if(prior && !preview && previous==next)next=(view&0xffffu)|(++p->revision<<16);
+    if(preview!=prior){
+        atomic_store(&p->preview_previous,preview && prior==previous?prior:0);
+        atomic_store(&p->preview_view,preview);
+    }
     pn_async_set_view(&p->input,next,root);
 }
 void pn_device_async_view(pn_device_async_t *p,uint32_t view,bool body,uint8_t flags){pn_device_async_root_view(p,view,body,flags,false);}
@@ -309,7 +335,14 @@ void pn_device_async_first_complete(pn_device_async_t *p,bool success){
 }
 pn_status_t pn_device_async_take(pn_device_async_t *p,pn_device_input_event_t *event){pn_async_event_t e;pn_status_t status=pn_async_take(&p->input,&e);if(status==PN_OK){memcpy(event,e.payload,sizeof *event);
     bool root=event->kind==PN_DASYNC_TOUCH && event->valid && event->count==1 && pn_w_navigation_hit(event->x,event->y)>=0 && pn_async_root_current(&p->input,&e);
-    if((!e.navigation || !e.urgent) && e.view!=atomic_load(&p->input.view) && !root)return PN_CANCELLED;
+    if(e.view!=atomic_load(&p->input.view) && !root){
+        // 仍走正常按下/抬起判定；过期的调整、应用和无效触点不得重放。/ Keep normal tap validation. Never replay stale edits, Apply or invalid contacts.
+        if(e.view && e.view==atomic_load(&p->preview_previous)){
+            if(event->kind==PN_DASYNC_TOUCH && event->valid && (!event->count || (event->count==1 && pn_w_header_hit(event->x,event->y,false)==1)))return PN_OK;
+            if(event->kind==PN_DASYNC_KEY && event->key==PN_KEY_2 && event->key_event==PN_KEY_LONG)return PN_OK;
+        }
+        if(!e.navigation || !e.urgent || (event->kind==PN_DASYNC_KEY && (e.view&0xffffu)==PN_DASYNC_WALLPAPER))return PN_CANCELLED;
+    }
     }else if(status==PN_CANCELLED && e.pointer){*event=(pn_device_input_event_t){.kind=PN_DASYNC_TOUCH,.pointer=PN_JUI_POINTER_CANCEL};}
     return status;
 }
