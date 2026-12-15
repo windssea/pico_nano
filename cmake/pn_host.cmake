@@ -247,3 +247,8 @@ target_link_libraries(pn_core PUBLIC Threads::Threads)
 target_include_directories(pn_core PUBLIC ${PN_ROOT}/components/pn_qr/include PRIVATE ${PN_ROOT}/components/pn_qr/vendor)
 
 target_link_libraries(pn_core PUBLIC pn_cjson)
+
+if(PN_COUNTER_EVIDENCE_FILE)
+    include("${PN_ROOT}/cmake/pn_counter_evidence.cmake")
+    pn_counter_evidence("${PN_ROOT}/components/pn_storage/pn_journal.c")
+endif()

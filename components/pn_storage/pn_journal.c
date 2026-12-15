@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_journal.h"
 #include "pn_profile.h"
+#include "pn_identity.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -131,6 +132,47 @@ static bool counter_valid(const uint8_t *row){
     return !memcmp(row,"PNJR",4) && get_le(row+4,2)==1 && get_le(row+6,2)==168 && get_le(row+8,8) &&
            !memcmp(row+16,"PNRB",4) && get_le(row+20,4)==1 && get_le(row+184,4)==crc32(row,184);
 }
+// 目标和历史副本均先同步、读回，再原子改名并重新读回。/ Sync and verify staging, then rename and reread both live and archive files.
+#define PAIR_BYTES (8u+2u*COUNTER_ROW)
+static pn_status_t publish_counter(pn_journal_files_t *files,const char *root,const uint8_t *bytes,size_t size,pn_counter_admit_fn admit){
+    uint8_t check[PAIR_BYTES];size_t n;
+    pn_status_t s=admit?admit():PN_OK;
+    if(s!=PN_OK)return s;
+    snprintf(files->paths[1],sizeof files->paths[1],"%s/rs.restore",root);
+    s=file_write_impl(files,1,bytes,size);
+    for(int stage=1;stage>=0;stage--){
+        if(s==PN_OK)s=file_read_impl(files,(unsigned)stage,check,sizeof check,&n);
+        if(s!=PN_OK)return s;
+        if(n!=size || memcmp(check,bytes,n))return PN_CORRUPT;
+        if(stage && rename(files->paths[1],files->paths[0]))return PN_IO;
+    }
+    return PN_OK;
+}
+#ifdef PN_COUNTER_EVIDENCE
+// 私有诊断构建只接受逐条取证的精确记录对。/ Private diagnostic builds accept only exact pairs verified against local history.
+static pn_status_t archive_counter(pn_journal_files_t *files,const char *root,const uint8_t *old,const uint8_t *row,
+                                   unsigned slot,bool apply,pn_counter_admit_fn admit){
+    static const char evidence[]=PN_COUNTER_EVIDENCE;
+    if(!counter_valid(old) || memcmp(old+24,row+24,32) || get_le(old+8,8)>=get_le(row+8,8))return PN_STALE_JOB;
+    uint8_t pair[PAIR_BYTES]={'P','N','C','R',1,(uint8_t)slot,0,0},check[PAIR_BYTES];
+    memcpy(pair+8,old,COUNTER_ROW);memcpy(pair+8+COUNTER_ROW,row,COUNTER_ROW);
+    pn_book_id_t hash;char hex[65];
+    pn_status_t s=pn_identity_bytes(pair,sizeof pair,&hash);if(s!=PN_OK)return s;
+    for(unsigned k=0;k<32;k++)snprintf(hex+2*k,3,"%02x",hash.sha256[k]);
+    size_t i=0;
+    while(i+64<sizeof evidence && memcmp(evidence+i,hex,64))i+=64;
+    if(i+64>=sizeof evidence)return PN_STALE_JOB;
+    // 归档文件永不替换，发现分歧停止。/ Never overwrite an archive, stop on divergence.
+    size_t n,len=strlen(files->paths[0]);
+    if(len+5>sizeof files->paths[0])return PN_LIMIT;
+    memcpy(files->paths[0]+len,".old",5);
+    s=file_read_impl(files,0,check,sizeof check,&n);
+    if(s==PN_EMPTY)s=apply?publish_counter(files,root,pair,sizeof pair,admit):PN_OK;
+    else if(s==PN_OK && (n!=sizeof pair || memcmp(pair,check,n)))s=PN_STALE_JOB;
+    files->paths[0][len]=0;
+    return s;
+}
+#endif
 // 先核对所有桶，再逐桶恢复。旧版可能已写入独立分支，序号无法证明继承关系。
 // Preflight all buckets. Independent legacy writes mean sequence numbers cannot prove ancestry.
 static pn_status_t restore_bucket(pn_journal_files_t *files,const char *root,unsigned index,bool apply,pn_counter_admit_fn admit){
@@ -155,20 +197,20 @@ static pn_status_t restore_bucket(pn_journal_files_t *files,const char *root,uns
         snprintf(target,sizeof target,"%s/reading-%s.%c",root,hex,"ab"[slot]);
         strcpy(files->paths[0],target);
         s=file_read_impl(files,0,old,sizeof old,&n);
-        if(s==PN_EMPTY){
-            if(!apply)continue;
-            if(admit && (s=admit())!=PN_OK)return s;
-            // 只发布完整副本，中断后可由桶重建临时文件。/ Publish only a complete copy, retry staging after interruption.
-            snprintf(files->paths[1],sizeof files->paths[1],"%s/rs.restore",root);
-            s=file_write_impl(files,1,row,COUNTER_ROW);
-            if(s==PN_OK)s=file_read_impl(files,1,old,sizeof old,&n);
+        if(s==PN_OK){
+            if(n!=COUNTER_ROW)return PN_CORRUPT;
+            if(!memcmp(row,old,n))continue;
+#ifdef PN_COUNTER_EVIDENCE
+            s=archive_counter(files,root,old,row,slot,apply,admit);
             if(s!=PN_OK)return s;
-            if(n!=COUNTER_ROW || memcmp(row,old,n))return PN_CORRUPT;
-            if(rename(files->paths[1],target))return PN_IO;
-            s=file_read_impl(files,0,old,sizeof old,&n);
+#else
+            return PN_STALE_JOB;
+#endif
+        }else if(s!=PN_EMPTY)return s;
+        if(apply){
+            s=publish_counter(files,root,row,COUNTER_ROW,admit);
+            if(s!=PN_OK)return s;
         }
-        if(s!=PN_OK)return s;
-        if(n!=COUNTER_ROW || memcmp(row,old,n))return PN_STALE_JOB;
     }
     if(apply){
         s=allowed(files,true);if(s!=PN_OK)return s;
