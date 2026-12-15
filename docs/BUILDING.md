@@ -1,5 +1,19 @@
 # PicoNano 构建、运行与验证
 
+## 正式发布交接与本机收尾
+
+每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
+
+```powershell
+python tools/release_closeout.py v1.4.3
+```
+
+工具拒绝非正式版本、草稿、预发布和非最新标签。复用发布包及 OTA 公钥验签逻辑，匿名回读 GitHub 六个附件、Pages 安装器清单、九个固件文件与八个网页文件。逐字节匹配后自动清理，任一核验失败均停止。Gitee 镜像另行记录。工具不推送、不发布、不轮询，也不连接设备。仅做离线预览时追加 `--preview`。
+
+清理仅在本机 `build-dev` 内逐文件执行。按语义版本保护实际存在的最近三个正式版目录，兼容 `release-1.4.3`、`release-143` 与 `v143-release`。保留其余发行包、归档、签名、密钥、开发环境、备份、用户数据、脚本、性能和验收记录。仅考虑指定测试路径的生成帧、宣传工程的指定渲染帧和 webpack 缓存、已列入 Ninja 编译规则的指定对象、与保留 ZIP 内容相同的指定源码副本。报告中的文件名与摘要、抽检图、链接、近期文件、跟踪文件和不明确的项目均受保护。执行前请结束相关构建和渲染。工具使用互斥锁，删除前独占打开文件并复核身份与内容。
+
+交接时核对命令退出码和打印的 `build-dev/release-closeout/<标签>-<时间戳>/`。正式成功需有 `verified.json`、动作前的 `manifest.json`、逐项 `deleted.txt` 和 `report.json` 的 `complete` 状态。向用户报告版本、数量、逻辑字节、可用空间变化、跳过原因、异常与报告路径。核验失败或清理不完整时单独报告当前阶段和已完成数量，排除原因后重跑同一收尾命令，无需重新发布。
+
 ## AI看板
 
 Windows 桌面管理器可勾选 Codex、Antigravity、Grok Build、DeepSeek Harness，查看当前发送到设备的会话和更新时间。运行 `powershell -ExecutionPolicy Bypass -File tools/install_agent_dashboard.ps1` 安装到当前用户环境并创建「PicoNano AI看板」桌面快捷方式。安装器需要支持 Tk 的 Python 3、py 启动器与安装依赖所需的网络；可传 `-Python` 指定解释器。首次选择设备的 COM 端口后，「自动检测」会按设备 USB 序列号重新识别。管理器独占所选串口，切换前请退出旧的命令行桥接器。
