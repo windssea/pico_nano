@@ -47,6 +47,12 @@ with tempfile.TemporaryDirectory() as folder:
         if result.returncode!=0:
             assert not result.stdout, "Failed navigation must not publish partial JSON"
         return result
+    for label in ('字'*170+'Z','字'*200,'条目'*180,'x'*507+'🌙'*3):
+        write(ncx.replace('第二章',label))
+        entry=json.loads(run().stdout)['toc'][1]
+        expected=label if len(label.encode())<512 else label.encode()[:508].decode(errors='ignore')+'…'
+        assert entry['label']==expected and entry['path']=='OPS/Text/b.xhtml'
+    write(ncx.replace('第二章','条目'*180).replace('Text/b.xhtml','../../bad.xhtml'));run(False)
     write();result=run();entries=json.loads(result.stdout)["toc"]
     assert [e["label"] for e in entries]==["卷一 & Book","第二章"]
     assert [e["level"] for e in entries]==[0,1]
@@ -76,7 +82,7 @@ with tempfile.TemporaryDirectory() as folder:
                          (ncx.replace("Text/b.xhtml","https://example.invalid/book"),False),
                          (ncx.replace("Text/b.xhtml","../../escape.xhtml"),False),
                          (ncx.replace("第二章",""),False),
-                         (ncx.replace("第二章","字"*200),False),
+                         (ncx.replace("第二章","字"*1400),False),
                          (ncx.replace('http://www.daisy.org/z3986/2005/ncx/','urn:wrong'),False),
                          (ncx.replace('</navMap>', '</navMap><navMap/>'),False),
                          (nav.replace('e:type="toc"','e:type="landmarks"'),True),

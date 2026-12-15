@@ -14,7 +14,7 @@
 #define EPUB "http://www.idpf.org/2007/ops|"
 typedef struct {
     char *label,*path,*fragment;size_t label_size,label_capacity,spine_index;
-    unsigned level;bool target,label_seen,pending_space,located;uint64_t order;
+    unsigned level;bool target,label_seen,pending_space,located,clipped;uint64_t order;
 } entry_t;
 typedef struct {pn_pool_t *pool;pn_epub_t *epub;char base[PN_ZIP_PATH_MAX];entry_t *entries;size_t count,capacity;
     size_t range_index; ///< 上次命中的目录条目 / Last matched table of contents entry
@@ -22,7 +22,7 @@ typedef struct {pn_pool_t *pool;pn_epub_t *epub;char base[PN_ZIP_PATH_MAX];entry
 } toc_t;
 enum {OTHER,NCX_ROOT,MAP,POINT,LABEL,TEXT,HTML_ROOT,BODY,NAV,OL,LI,LINK,GROUP};
 typedef struct {unsigned tag;size_t index;bool body;} frame_t;
-typedef struct {toc_t *toc;frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,maps,label_depth;size_t label_index;bool nav,root;} parse_t;
+typedef struct {toc_t *toc;frame_t frames[PN_XML_DEPTH_MAX+1];unsigned depth,maps,label_depth;size_t label_index,label_bytes;bool nav,root;} parse_t;
 static const char *attr(const char *const *attrs,const char *name){
     for(size_t i=0;attrs[i];i+=2)if(!strcmp(attrs[i],name))return attrs[i+1];
     return NULL;
@@ -44,7 +44,15 @@ static pn_status_t add(parse_t *p,unsigned level,size_t *index){
     *index=t->count;t->entries[t->count++]=(entry_t){.level=level,.spine_index=SIZE_MAX};return PN_OK;
 }
 static pn_status_t label_byte(toc_t *t,entry_t *e,char c){
-    if(e->label_size>=PN_EPUB_META_MAX-1)return PN_LIMIT;
+    if(e->clipped)return PN_OK;
+    if(e->label_size>=PN_EPUB_META_MAX-1){
+        // 仅截短显示名，保留完整UTF-8字符；目标和整个XML流仍须通过验证。
+        // Clip display text at a UTF-8 boundary; still validate targets and the entire XML stream.
+        size_t n=PN_EPUB_META_MAX-sizeof "…";
+        while(n && ((unsigned char)e->label[n]&0xc0)==0x80)n--;
+        memcpy(e->label+n,"…",sizeof "…");
+        e->label_size=n+sizeof "…"-1;e->clipped=true;return PN_OK;
+    }
     if(e->label_size+1>=e->label_capacity){
         size_t next=e->label_capacity?e->label_capacity*2:64;if(next>PN_EPUB_META_MAX)next=PN_EPUB_META_MAX;
         char *value=pn_alloc_tagged(t->pool,PN_MEM_DOCUMENT,next);if(!value)return PN_NO_MEMORY;
@@ -55,6 +63,9 @@ static pn_status_t label_byte(toc_t *t,entry_t *e,char c){
 }
 static pn_status_t text(void *ctx,const char *value,size_t n){
     parse_t *p=ctx;if(!p->label_depth)return PN_OK;
+    // 单项输入上限独立于显示缓冲。/ Bound input per label independently of display capacity.
+    if(n>4096-p->label_bytes)return PN_LIMIT;
+    p->label_bytes+=n;
     toc_t *t=p->toc;entry_t *e=&t->entries[p->label_index];
     for(size_t i=0;i<n;i++){
         char c=value[i];if(c==' ' || c=='\t' || c=='\r' || c=='\n'){if(e->label_size)e->pending_space=true;continue;}
@@ -73,7 +84,7 @@ static pn_status_t target(parse_t *p,size_t index,const char *href){
 }
 static pn_status_t label(parse_t *p,size_t index){
     entry_t *e=&p->toc->entries[index];if(e->label_seen || p->label_depth)return PN_CORRUPT;
-    e->label_seen=true;p->label_depth=p->depth;p->label_index=index;return PN_OK;
+    e->label_seen=true;p->label_depth=p->depth;p->label_bytes=0;p->label_index=index;return PN_OK;
 }
 static pn_status_t start(void *ctx,const char *name,const char *const *attrs){
     parse_t *p=ctx;if(++p->depth>PN_XML_DEPTH_MAX)return PN_LIMIT;
