@@ -98,7 +98,7 @@ static void location_put(uint8_t *p, const pn_epub_location_t *v) {
     p[1045] = (uint8_t)v->version;
     p[1046] = v->chapter_start;
 }
-static bool location_get(const uint8_t *p, pn_epub_location_t *v, const pn_book_id_t *book) {
+static bool location_get(const uint8_t *p, pn_epub_location_t *v, const pn_book_id_t *book,bool successor) {
     if (!memchr(p, 0, 1024) || p[1046] > 1 || p[1047])
         return false;
     *v = (pn_epub_location_t){
@@ -107,7 +107,7 @@ static bool location_get(const uint8_t *p, pn_epub_location_t *v, const pn_book_
         .chapter_start = p[1046] != 0};
     strcpy(v->path, (const char *)p);
     pn_epub_progress_t progress = {.book = *book, .location = *v};
-    return pn_epub_progress_validate(&progress) == PN_OK;
+    return (successor?pn_epub_successor_validate(&progress):pn_epub_progress_validate(&progress)) == PN_OK;
 }
 static void page_put(uint8_t *h, const pn_resume_page_t *p) {
     h[72] = (uint8_t)p->format;
@@ -142,8 +142,8 @@ static bool page_get(resume_t *r, pn_resume_page_t *p) {
     p->epub_events=get(h+2192,8);
     if(p->epub_end_order>p->epub_events)return false;
     p->epub.has_next = h[84] != 0;
-    return location_get(h + 88, &p->epub.begin, &r->book) &&
-           (!p->epub.has_next || location_get(h + 1136, &p->epub.next, &r->book));
+    return location_get(h + 88, &p->epub.begin, &r->book,false) &&
+           (!p->epub.has_next || location_get(h + 1136, &p->epub.next, &r->book,true));
 }
 static bool paths(resume_t *r, unsigned slot) {
     char hex[65];
@@ -540,7 +540,7 @@ pn_status_t pn_resume_begin(pn_resume_t *h, unsigned slot, const pn_resume_page_
         if (pn_epub_progress_validate(&p) != PN_OK)
             return PN_INVALID;
         p.location = page->epub.next;
-        if (page->epub.has_next && pn_epub_progress_validate(&p) != PN_OK)
+        if (page->epub.has_next && pn_epub_successor_validate(&p) != PN_OK)
             return PN_INVALID;
     }
     if (r->phase)

@@ -9,3 +9,6 @@ endif()
 
 # 阻止单函数用掉产品任务一半以上栈；累计调用深度仍需真机水位验证。/ Reject frames exceeding half the product task stack; validate cumulative depth on-device.
 target_compile_options(${COMPONENT_LIB} PRIVATE -Werror=frame-larger-than=16384 -fstack-usage)
+
+# 仅管理、持久化和调度按体积优化。/ Favor size for management, persistence and scheduling.
+set_source_files_properties(pn_identity_cache.c pn_install_proof.c pn_reading_store.c pn_hot_session.c pn_bootstrap.c PROPERTIES COMPILE_OPTIONS "-Os")

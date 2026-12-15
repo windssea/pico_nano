@@ -1193,10 +1193,13 @@ static pn_status_t chapter_hint(app_t *a,const pn_epub_progress_t *p,bool write)
     pn_record_t prior;pn_book_id_t keys[2];position_hash(p,keys);
     s=pn_journal_load(&io,&prior);
     if(s!=PN_OK && s!=PN_EMPTY)return s;
-    if(s==PN_OK && prior.size!=sizeof keys)return PN_UNSUPPORTED;
-    bool match=s==PN_OK && !memcmp(prior.payload,keys,32);
-    if(!write && !match)return PN_EMPTY;
-    if(write && match)return PN_OK;
+    if(s==PN_EMPTY)prior.size=0;
+    else if(!prior.size || prior.size%sizeof keys)return PN_UNSUPPORTED;
+    // 同桶保留多个位置，不因打开另一本同桶书而丢掉上一册的提示。/ Keep multiple locations when two books share a bucket.
+    size_t at=0;
+    while(at<prior.size && memcmp(prior.payload+at,keys,32))at+=sizeof keys;
+    if(!write && at==prior.size)return PN_EMPTY;
+    if(write && at<prior.size)return PN_OK;
     size_t spine;uint32_t entry;uint64_t off,len;
     s=pn_epub_spine_find(&a->epub,p->location.path,&spine);
     if(s==PN_OK)s=pn_zip_find(&a->zip,p->location.path,&entry);
@@ -1211,8 +1214,13 @@ static pn_status_t chapter_hint(app_t *a,const pn_epub_progress_t *p,bool write)
         pn_identity_accumulator_update(&hash,buf,bytes);off+=bytes;len-=bytes;
     }
     pn_identity_accumulator_finish(&hash,keys+1);
-    if(write)return pn_journal_save(&io,(const uint8_t *)keys,sizeof keys);
-    if(memcmp(prior.payload,keys,sizeof keys))return PN_EMPTY;
+    if(write){
+        if(prior.size+sizeof keys>sizeof prior.payload)prior.size-=sizeof keys;
+        memmove(prior.payload+sizeof keys,prior.payload,prior.size);
+        memcpy(prior.payload,keys,sizeof keys);
+        return pn_journal_save(&io,prior.payload,prior.size+sizeof keys);
+    }
+    if(memcmp(prior.payload+at,keys,sizeof keys))return PN_EMPTY;
     uint64_t order;
     return pn_xhtml_order(a->pool,&a->epub,p->location.path,&p->location.position,a->salt,&order);
 }

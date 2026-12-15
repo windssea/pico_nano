@@ -346,6 +346,11 @@ pn_status_t pn_epub_reader_prepare_resume(pn_epub_reader_t *h,pn_read_intent_t i
     // 回翻必须精确命中已确认历史，且候选下一页就是当前页，不能用近似位置跳回。/ Reverse recovery must match confirmed history exactly, with the candidate's next page equal to the current page; never approximate a location.
     if(intent==PN_READ_PREVIOUS && (!r->has_visible || !r->history_count || !same_location(&a->begin,&r->history[r->history_count-1]) || !a->has_next || !same_location(&a->next,&r->visible.begin)))return PN_EMPTY;
     size_t index;pn_status_t s=check_location(r,&a->begin,&index);if(s==PN_OK && a->has_next)s=check_location(r,&a->next,&index);if(s!=PN_OK)return s;
+    if(a->has_next && a->next.chapter_start){
+        pn_epub_location_t successor;
+        s=next_chapter(r,a->begin.path,true,&successor);
+        if(s!=PN_OK || !same_location(&successor,&a->next))return s==PN_OK?PN_CORRUPT:s;
+    }
     prefetch_abort(r);r->page->valid=false;r->page->count=r->page->image_count=0;
     r->pending=(pn_epub_reader_receipt_t){h,r->token,r->next_ticket++,intent,*a};r->preparing=true;r->pending_resume=true;*out=r->pending;return PN_OK;
 }

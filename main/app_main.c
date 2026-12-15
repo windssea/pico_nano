@@ -2328,7 +2328,7 @@ static bool migrate_counter(void){
         if(s==PN_OK)s=pn_journal_counter_move(&files,slot,false);
         if(lease.ticket)(void)pn_media_release(&data_media,&lease);
         uint64_t space;
-        if(s!=PN_OK || index_space(NULL,&space)!=PN_OK || space<20u*4096u){closedir(counter_dir);counter_dir=NULL;done=true;}
+        if((s!=PN_OK && s!=PN_STALE_JOB && s!=PN_LIMIT && s!=PN_CORRUPT) || index_space(NULL,&space)!=PN_OK || space<20u*4096u){closedir(counter_dir);counter_dir=NULL;done=true;}
         return true;
     }
     return true;

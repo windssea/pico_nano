@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "pn_epub_app.h"
 #include "pn_font_asset.h"
+#include "pn_epub_progress.h"
 #include "pn_font_preferences.h"
 #include "pn_cancel.h"
 #include <assert.h>
@@ -46,6 +47,25 @@ int main(int argc,char **argv){
     assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,fast)==PN_OK && !memcmp(full,fast,sizeof full));
     pn_status_t s;unsigned steps=0;while((s=pn_epub_app_verify_step(&app))==PN_BUSY)steps++;
     assert(s==PN_EMPTY && !pn_epub_app_verify_pending(&app) && pn_epub_app_close(&app,now++)==PN_OK);
+    // 已有提示被同桶其他书挤到第二项，仍须命中原始章节。/ A second entry for the same bucket must not hide the original chapter.
+    {
+        char a[384],b[384];snprintf(a,sizeof a,"%s/anchor-%x.a",state,id.sha256[0]%16);
+        strcpy(b,a);b[strlen(b)-1]='b';
+        pn_media_t m;pn_media_init(&m);pn_media_lease_t lease;
+        assert(!pn_media_attach(&m,1) && !pn_media_acquire(&m,PN_MEDIA_WRITE,&lease));
+        pn_journal_files_t files;pn_journal_io_t io;pn_record_t record;
+        assert(!pn_journal_files_init(&files,&m,&lease,a,b,&io) && !pn_journal_load(&io,&record) && record.size==64);
+        memmove(record.payload+64,record.payload,64);record.payload[0]^=1;
+        assert(!pn_journal_save(&io,record.payload,128) && !pn_media_release(&m,&lease));
+        assert(!pn_epub_app_open_job_begin_trusted(&job,&pool,NULL,book,NULL,state,44,now++,&id,(uint64_t)size));
+        pn_epub_app_defer_identity(&job);assert(!finish(&job,&app) && pn_epub_app_restore_pending(&app));
+        assert(!pn_epub_app_discard_unshown(&app));
+        pn_epub_progress_t start={.location={.version=PN_XHTML_LOCATOR_VERSION,.chapter_start=true}};
+        strcpy(start.location.path,"OPS/next.xhtml");
+        assert(pn_epub_progress_validate(&start)==PN_INVALID && !pn_epub_successor_validate(&start));
+        start.location.position.offset=1;assert(pn_epub_successor_validate(&start)==PN_INVALID);
+        start.location.position.offset=0;strcpy(start.location.path,"../escape");assert(pn_epub_successor_validate(&start)==PN_INVALID);
+    }
     assert(!pn_epub_app_open_job_begin(&job,&pool,NULL,book,NULL,state,44,now++));
     pn_epub_app_defer_identity(&job);assert(finish(&job,&app)==PN_OK && pn_epub_app_provisional(&app));
     pn_book_id_t pending;

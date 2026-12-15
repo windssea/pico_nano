@@ -41,6 +41,15 @@ pn_status_t pn_epub_progress_validate(const pn_epub_progress_t *p){
     if(p->location.position.kind==PN_XHTML_ELEMENT && (p->location.position.run || p->location.position.offset))return PN_INVALID;
     return PN_OK;
 }
+pn_status_t pn_epub_successor_validate(const pn_epub_progress_t *p){
+    if(!p || !p->location.chapter_start)return pn_epub_progress_validate(p);
+    const pn_epub_location_t *v=&p->location;
+    if(v->version!=PN_XHTML_LOCATOR_VERSION)return PN_UNSUPPORTED;
+    const char *end=memchr(v->path,0,sizeof v->path);
+    if(!end || !path_valid(v->path,(size_t)(end-v->path)) || v->position.element || v->position.offset ||
+       v->position.run || v->position.kind!=PN_XHTML_ELEMENT)return PN_INVALID;
+    return PN_OK;
+}
 pn_status_t pn_epub_progress_save(const pn_journal_io_t *io,pn_pool_t *pool,const pn_epub_progress_t *progress){
     if(!io || !pool)return PN_INVALID;
     pn_status_t status=pn_epub_progress_validate(progress);if(status!=PN_OK)return status;

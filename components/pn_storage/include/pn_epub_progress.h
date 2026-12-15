@@ -16,6 +16,8 @@ typedef struct {
 /// 校验持久位置的版本、UTF8规范路径及位置字段；不能证明目标仍在原文中。
 /// Validate durable versions, canonical UTF-8 paths and fields; it does not prove the target still exists in text.
 pn_status_t pn_epub_progress_validate(const pn_epub_progress_t *);
+/// 仅续读包的后继指针可为严格零位置的章首，正文进度仍须是已显示元素。/ Only a resume successor may use a zero chapter start. Progress still requires a displayed element.
+pn_status_t pn_epub_successor_validate(const pn_epub_progress_t *);
 /// 保存最大1091byte载荷到PNBL A/B，不自动格式化。/ Save up to 1091 bytes in PNBL A/B without automatic formatting.
 pn_status_t pn_epub_progress_save(const pn_journal_io_t *,pn_pool_t *,const pn_epub_progress_t *);
 /// 错误保持输出，EMPTY仅表示双槽不存在；SHA不符STALE_JOB。
