@@ -460,40 +460,50 @@ static pn_status_t rotation_files(const pn_wallpaper_store_t *store,const pn_med
     return pn_journal_files_init(files,store->media,lease,a,b,io);
 }
 
-static pn_status_t rotation_read(const pn_journal_io_t *io,uint8_t *flags){
+static unsigned angle_shift(bool landscape,bool mask){return (landscape?4u:0u)+(mask?2u:0u);}
+uint8_t pn_wallpaper_rotation_angle(pn_wallpaper_rotation_t rotation,bool landscape,bool mask){
+    return (uint8_t)((rotation.angles>>angle_shift(landscape,mask))&3u);
+}
+static pn_status_t rotation_read(const pn_journal_io_t *io,pn_wallpaper_rotation_t *out){
     pn_record_t record;
     pn_status_t status=pn_journal_load(io,&record);
-    if(status==PN_EMPTY){*flags=0;return PN_OK;}
+    if(status==PN_EMPTY){*out=(pn_wallpaper_rotation_t){0};return PN_OK;}
     if(status!=PN_OK)return status;
-    if(record.size!=6 || memcmp(record.payload,"PNWR",4))return PN_CORRUPT;
-    if(record.payload[4]!=1)return PN_UNSUPPORTED;
-    if(record.payload[5]>(PN_WALLPAPER_ROTATE_WALL|PN_WALLPAPER_ROTATE_MASK))return PN_CORRUPT;
-    *flags=record.payload[5];
+    if(record.size<6 || memcmp(record.payload,"PNWR",4))return PN_CORRUPT;
+    unsigned v=record.payload[4];
+    if(v!=1 && v!=2)return PN_UNSUPPORTED;
+    if(record.size!=5+v || record.payload[5]>(PN_WALLPAPER_ROTATE_WALL|PN_WALLPAPER_ROTATE_MASK))return PN_CORRUPT;
+    *out=(pn_wallpaper_rotation_t){record.payload[5],v==2?record.payload[6]:0};
     return PN_OK;
 }
-
-pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,uint8_t *flags){
-    if(!flags)return PN_INVALID;
+pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_wallpaper_rotation_t *out){
+    if(!out)return PN_INVALID;
     pn_journal_files_t files;pn_journal_io_t io;
     pn_status_t status=rotation_files(store,lease,&files,&io);
-    return status==PN_OK?rotation_read(&io,flags):status;
+    return status==PN_OK?rotation_read(&io,out):status;
 }
-
-pn_status_t pn_wallpaper_rotation_toggle(const pn_wallpaper_store_t *store,uint8_t flag,uint8_t *flags){
-    if(!store || !store->media || !flags || (flag!=PN_WALLPAPER_ROTATE_WALL && flag!=PN_WALLPAPER_ROTATE_MASK))return PN_INVALID;
+pn_status_t pn_wallpaper_rotation_change(const pn_wallpaper_store_t *store,uint8_t flag,bool landscape,int angle,pn_wallpaper_rotation_t *out){
+    if(!store || !store->media || !out || angle < -1 || angle>3 || (flag!=PN_WALLPAPER_ROTATE_WALL && flag!=PN_WALLPAPER_ROTATE_MASK))return PN_INVALID;
     pn_media_lease_t lease;
     pn_status_t status=pn_media_acquire(store->media,PN_MEDIA_WRITE,&lease);
     if(status!=PN_OK)return status;
-    pn_journal_files_t files;pn_journal_io_t io;
+    pn_journal_files_t files;pn_journal_io_t io;pn_wallpaper_rotation_t next;
     status=rotation_files(store,&lease,&files,&io);
-    uint8_t current;
-    if(status==PN_OK)status=rotation_read(&io,&current);
+    if(status==PN_OK)status=rotation_read(&io,&next);
     if(status==PN_OK){
-        uint8_t next=current^flag;
-        const uint8_t payload[]={'P','N','W','R',1,next};
-        status=pn_journal_save(&io,payload,sizeof payload);
-        if(status!=PN_OK && rotation_read(&io,&current)==PN_OK && current==next)status=PN_OK;
-        if(status==PN_OK)*flags=next;
+        uint8_t old=next.angles;
+        if(angle<0)next.flags^=flag;
+        else{
+            unsigned shift=angle_shift(landscape,flag==PN_WALLPAPER_ROTATE_MASK);
+            next.angles=(uint8_t)((old&~(3u<<shift))|((unsigned)angle<<shift));
+        }
+        if(angle<0 || old!=next.angles){
+            const uint8_t payload[]={'P','N','W','R',2,next.flags,next.angles};
+            status=pn_journal_save(&io,payload,sizeof payload);
+            pn_wallpaper_rotation_t check;
+            if(status!=PN_OK && rotation_read(&io,&check)==PN_OK && check.flags==next.flags && check.angles==next.angles)status=PN_OK;
+        }
+        if(status==PN_OK)*out=next;
     }
     (void)pn_media_release(store->media,&lease);
     return status;
@@ -537,8 +547,15 @@ static void rotation_visit(void *ctx,const char *path){
     strcpy(scan->next[index].path,path);
 }
 
+pn_status_t pn_wallpaper_rotation_image(pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *lease,const char *path,
+    pn_wallpaper_rotation_t rotation,pn_frame_t *gray,pn_frame_t *alpha){
+    if(!pool || !gray)return PN_INVALID;
+    const pn_wallpaper_transform_t transform={.fit=PN_WALLPAPER_CONTAIN,
+        .rotation=pn_wallpaper_rotation_angle(rotation,gray->width>gray->height,alpha!=NULL)};
+    return prepare_file_ex(pool,media,lease,path,transform,lock_decode_budget(pool),gray,alpha,true);
+}
 pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,const char *dir,uint32_t seed,
-    uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen){
+    pn_wallpaper_rotation_t rotation,uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen){
     if(!pool || !media || !full_frame(frame) || !chosen)return PN_INVALID;
     if(!dir || !*dir)return PN_EMPTY;
     pn_media_lease_t lease;
@@ -561,12 +578,10 @@ pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,cons
     if(status==PN_OK){
         (void)pn_frame_bind(&gray,pixels,PN_WALLPAPER_BYTES,frame->width,frame->height);
         if(underlay)(void)pn_frame_bind(&alpha,opacity,PN_WALLPAPER_BYTES,frame->width,frame->height);
-        size_t budget=lock_decode_budget(pool);
-        const pn_wallpaper_transform_t transform={.fit=PN_WALLPAPER_CONTAIN};
         for(unsigned i=0;i<=ROTATION_TRIES;i++){
             const rotation_candidate_t *pick=i==ROTATION_TRIES?&scan->last:&scan->next[i];
             if(!pick->key)continue;
-            status=prepare_file_ex(pool,media,&lease,pick->path,transform,budget,&gray,underlay?&alpha:NULL,true);
+            status=pn_wallpaper_rotation_image(pool,media,&lease,pick->path,rotation,&gray,underlay?&alpha:NULL);
             if(status==PN_OK){selected=pick->key;break;}
             if(status==PN_CANCELLED || status==PN_STALE_MEDIA)break;
         }

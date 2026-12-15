@@ -1716,7 +1716,7 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(!s->frame.pixels){uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);if(!pixels)return PN_NO_MEMORY;pn_frame_bind(&s->frame,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height());}
     if(!s->font.impl){pn_text_source_t font=pn_font_builtin_source();status=pn_font_open(&s->font,s->pool,&font,32);}
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
-    uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;
+    pn_wallpaper_rotation_t rotation={0};uint64_t next_wallpaper=0,next_mask=0;
     if(status==PN_OK && s->wallpaper_store_ok){pn_media_lease_t lease;pn_status_t loaded=pn_media_acquire(&s->wallpaper_media,PN_MEDIA_READ,&lease);
         if(loaded==PN_OK){
             loaded=pn_wallpaper_load(&s->wallpaper_store,&lease,&selection,&s->frame);
@@ -1733,7 +1733,8 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
                     if(regen==PN_OK){
                         loaded=PN_OK;
                         pn_media_lease_t wl={0};
-                        if(pn_media_acquire(&s->wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&s->wallpaper_store,&wl,&selection,&s->frame);(void)pn_media_release(&s->wallpaper_media,&wl);}
+                        // 轮播时方向不匹配只在内存重建备用图。/ Keep fallback geometry regeneration in RAM during shuffle.
+                        if(!rotation.flags && pn_media_acquire(&s->wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&s->wallpaper_store,&wl,&selection,&s->frame);(void)pn_media_release(&s->wallpaper_media,&wl);}
                     }
                 }
             }
@@ -1744,9 +1745,9 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
     if(selection.mode==PN_LOCK_SIMPLE || selection.mode==PN_LOCK_BOOK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};
     uint32_t seed=(uint32_t)SDL_GetPerformanceCounter();
     char mask_sources[PN_WALLPAPER_PATH_MAX];
-    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && from_body && s->page_px &&
+    if(status==PN_OK && (rotation.flags&PN_WALLPAPER_ROTATE_MASK) && from_body && s->page_px &&
         sibling_image_dir(s->wallpaper_dir,"masks",mask_sources,sizeof mask_sources) &&
-        pn_wallpaper_rotation_prepare(s->pool,&s->media,mask_sources,seed,s->last_rotated_mask,s->page_px,&s->frame,&next_mask)==PN_OK){
+        pn_wallpaper_rotation_prepare(s->pool,&s->media,mask_sources,seed,rotation,s->last_rotated_mask,s->page_px,&s->frame,&next_mask)==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_MASK};
     }else if(status==PN_OK && mask_sel.mode==PN_LOCK_MASK && from_body && s->page_px){
         // 与设备一致，使用应用时写入壁纸分区的两平面。/ As on device, use the planes written to the wallpaper store on apply.
@@ -1755,8 +1756,8 @@ static pn_status_t lock_preview(library_t *s,uint64_t now){
         printf("lock_mask status=%d\n",(int)mask);pn_wallpaper_mask_close(&s->lock_mask);
         if(mask==PN_OK)selection=mask_sel;
     }
-    if(status==PN_OK && !(from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation&PN_WALLPAPER_ROTATE_WALL) &&
-        pn_wallpaper_rotation_prepare(s->pool,&s->media,s->wallpaper_dir,seed,s->last_rotated_wallpaper,NULL,&s->frame,&next_wallpaper)==PN_OK){
+    if(status==PN_OK && !(from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation.flags&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation.flags&PN_WALLPAPER_ROTATE_WALL) &&
+        pn_wallpaper_rotation_prepare(s->pool,&s->media,s->wallpaper_dir,seed,rotation,s->last_rotated_wallpaper,NULL,&s->frame,&next_wallpaper)==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_CUSTOM};
     }
     if(!reading(s))pn_wallpaper_mask_close(&s->lock_mask);

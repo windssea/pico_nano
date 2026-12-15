@@ -34,6 +34,7 @@
 #define PN_WUI_ANGLE 27 ///< 加0至3选择0°至270° / Add zero to three for 0 to 270 degrees
 #define PN_WUI_CONTAIN 31 ///< 遮罩完整显示 / Fit the entire mask
 #define PN_WUI_COVER 32 ///< 遮罩铺满裁切 / Fill the page with the mask
+#define PN_WUI_SAMPLE 34 ///< 按轮播角度全屏预览本页首图 / Preview the first image on this page at the shuffle angle
 #define PN_WUI_CENTER 33 ///< 裁切居中 / Center the crop
 typedef pn_status_t (*pn_wallpaper_present_fn)(void *,const pn_frame_t *,pn_refresh_t); ///< 与阅读呈现回调同签名 / Same signature as reader presentation callbacks
 /// 页面：列表或预览。/ Screen: list or preview.

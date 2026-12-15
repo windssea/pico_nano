@@ -255,5 +255,24 @@ int main(int argc,char **argv){
     /* 打开时每个分配点失败都完全回收。/ Every allocation failure while opening fully recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));assert(pn_wallpaper_ui_open(&ui,&probe,&sd,images,&store,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_wallpaper_ui_close(&ui);
     for(size_t fail=1;fail<=attempts;fail++){assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));probe.fail_at=fail;pn_status_t s=pn_wallpaper_ui_open(&ui,&probe,&sd,images,&store,present,NULL);if(s==PN_OK)pn_wallpaper_ui_close(&ui);else assert(!ui.impl);assert(!probe.used && !probe.live);}
+    // 旧开关记录升级，横竖及两种类别的角度互不覆盖。/ Migrate old flags without coupling orientations or image types.
+    {
+        pn_media_lease_t rw={0};pn_journal_files_t files;pn_journal_io_t io;
+        snprintf(a,sizeof a,"%s/rotation.a",state);snprintf(b,sizeof b,"%s/rotation.b",state);
+        assert(pn_media_acquire(&internal,PN_MEDIA_WRITE,&rw)==PN_OK);
+        assert(pn_journal_files_init(&files,&internal,&rw,a,b,&io)==PN_OK);
+        const uint8_t old[]={'P','N','W','R',1,3};
+        assert(pn_journal_save(&io,old,sizeof old)==PN_OK);
+        pn_wallpaper_rotation_t r;
+        assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==3 && !r.angles);
+        assert(pn_media_release(&internal,&rw)==PN_OK);
+        for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_change(&store,(k&1)?2:1,k>=2,k,&r)==PN_OK);
+        assert(pn_wallpaper_rotation_change(&store,2,false,-1,&r)==PN_OK && r.flags==1);
+        assert(pn_wallpaper_rotation_change(&store,1,true,4,&r)==PN_INVALID);
+        assert(pn_media_acquire(&internal,PN_MEDIA_READ,&rw)==PN_OK);
+        assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==1);
+        for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_angle(r,k>=2,(k&1)!=0)==k);
+        assert(pn_media_release(&internal,&rw)==PN_OK);
+    }
     free(px);assert(!pool.used && !pool.live);printf("wallpaper ui ok presents=%d attempts=%zu\n",presents,attempts);return 0;
 }

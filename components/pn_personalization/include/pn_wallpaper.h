@@ -132,13 +132,22 @@ enum {
     PN_WALLPAPER_ROTATE_WALL=1, ///< 锁屏壁纸随机轮播 / Random lock wallpaper rotation
     PN_WALLPAPER_ROTATE_MASK=2 ///< 阅读锁屏遮罩随机轮播 / Random reading lock mask rotation
 };
-/// 读取轮播开关，缺记录时两个均关闭。/ Load rotation flags, both off if no record exists.
-pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,uint8_t *flags);
-/// 切换指定开关，成功后返回已保存状态。/ Toggle one flag and return the persisted state on success.
-pn_status_t pn_wallpaper_rotation_toggle(const pn_wallpaper_store_t *store,uint8_t flag,uint8_t *flags);
+typedef struct {
+    uint8_t flags; ///< 轮播开关 / Shuffle flags
+    uint8_t angles; ///< 从低到高每两位为竖壁纸、竖遮罩、横壁纸、横遮罩 / Two bits each for portrait wall/mask then landscape wall/mask
+} pn_wallpaper_rotation_t;
+/// 缺记录默认关闭，旧版角度为零。/ Default off when absent; legacy angles are zero.
+pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *,const pn_media_lease_t *,pn_wallpaper_rotation_t *);
+/// -1切换开关，0至3保存指定方向的绝对角度。/ Toggle with -1 or save an absolute quarter turn (0..3).
+pn_status_t pn_wallpaper_rotation_change(const pn_wallpaper_store_t *,uint8_t flag,bool landscape,int angle,pn_wallpaper_rotation_t *);
+/// 读取对应类别与方向相对原图的顺时针角度。/ Clockwise quarter turns from the source for a category and orientation.
+uint8_t pn_wallpaper_rotation_angle(pn_wallpaper_rotation_t,bool landscape,bool mask);
+/// 轮播预览与锁屏共用解码，失败时丢弃临时画布。/ Shared preview and lock decode; discard scratch output on failure.
+pn_status_t pn_wallpaper_rotation_image(pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *path,
+    pn_wallpaper_rotation_t rotation,pn_frame_t *gray,pn_frame_t *alpha);
 /// 随机准备锁屏图。underlay 非空时从 PNG 遮罩合成到正文副本；成功才更新 frame 和 chosen。/ Prepare a random lock image. With an underlay, composite a PNG mask over a copy of the reading frame. Update frame and chosen only on success.
 pn_status_t pn_wallpaper_rotation_prepare(pn_pool_t *pool,pn_media_t *media,const char *dir,uint32_t seed,
-    uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen);
+    pn_wallpaper_rotation_t rotation,uint64_t previous,const uint8_t *underlay,pn_frame_t *frame,uint64_t *chosen);
 /// 选最高有效序号；自定义/已缓存书封把位图读入frame（整屏、stride 342）。EMPTY无记录；CORRUPT两槽皆坏；错误时frame可能变化不可呈现，选择不变。
 /// Pick the highest valid sequence; custom/cached-book modes read the bitmap into frame (full screen, stride 342). EMPTY without records; CORRUPT when both slots are bad; on error frame may change and must not be shown while selection stays unchanged.
 pn_status_t pn_wallpaper_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_lock_selection_t *selection,pn_frame_t *frame);

@@ -1252,7 +1252,7 @@ static void show_lock(const char *hint){
     status_page=true;shelf_mode=false;index_mode=false;search_mode=false;hub_mode=false;actions_mode=false;stats_mode=false;pn_excerpts_ui_close(&excerpts_ui);
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,PN_WALLPAPER_BYTES);pn_frame_t frame;pn_font_t font={0};
     pn_lock_selection_t selection={.mode=PN_LOCK_DEFAULT,.hint=false},mask_sel={.mode=PN_LOCK_DEFAULT,.hint=false};
-    uint8_t rotation=0;uint64_t next_wallpaper=0,next_mask=0;uint32_t seed=0;
+    pn_wallpaper_rotation_t rotation={0};uint64_t next_wallpaper=0,next_mask=0;uint32_t seed=0;
     pn_status_t status=pn_frame_bind(&frame,pixels,PN_WALLPAPER_BYTES,pn_ui_width(),pn_ui_height())?PN_OK:PN_NO_MEMORY;
     if(status==PN_OK && mount_wallpaper()){pn_wallpaper_store_t store;pn_media_lease_t lease;
         if(pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK && pn_media_acquire(&wallpaper_media,PN_MEDIA_READ,&lease)==PN_OK){
@@ -1270,17 +1270,18 @@ static void show_lock(const char *hint){
                     if(regen==PN_OK){
                         loaded=PN_OK;
                         pn_media_lease_t wl={0};
-                        if(pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&store,&wl,&selection,&frame);(void)pn_media_release(&wallpaper_media,&wl);}
+                        // 轮播时方向不匹配只在内存重建备用图。/ Keep fallback geometry regeneration in RAM during shuffle.
+                        if(!rotation.flags && pn_media_acquire(&wallpaper_media,PN_MEDIA_WRITE,&wl)==PN_OK){(void)pn_wallpaper_save(&store,&wl,&selection,&frame);(void)pn_media_release(&wallpaper_media,&wl);}
                     }
                 }
             }
             if(loaded!=PN_OK){if(loaded!=PN_EMPTY)ESP_LOGW(TAG,"Wallpaper record unusable: %d; default lock screen",(int)loaded);selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};}
             if(mask_loaded!=PN_OK)mask_sel=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};
             if(selection.mode==PN_LOCK_MASK)selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT};}}
-    if(rotation)esp_fill_random(&seed,sizeof seed);
+    if(rotation.flags)esp_fill_random(&seed,sizeof seed);
     pn_status_t rotated=PN_EMPTY,fixed=PN_EMPTY;
-    if(status==PN_OK && (rotation&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
-        rotated=pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,last_rotated_mask,page_copy,&frame,&next_mask);
+    if(status==PN_OK && (rotation.flags&PN_WALLPAPER_ROTATE_MASK) && lock_from_body && page_copy)
+        rotated=pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_MASKS,seed,rotation,last_rotated_mask,page_copy,&frame,&next_mask);
     if(rotated==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_MASK};
     }else if(status==PN_OK && mask_sel.mode==PN_LOCK_MASK && lock_from_body && page_copy && (pn_sd_resource_path(mask_sel.source,PN_SD_MASKS) || pn_sd_resource_path(mask_sel.source,PN_SD_WALLPAPERS) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_MASKS,mask_sel.source) || pn_scan_dirs_path_allowed(PN_SCAN_CAT_WALLPAPERS,mask_sel.source))){
@@ -1292,14 +1293,14 @@ static void show_lock(const char *hint){
         if(fixed==PN_OK)selection=mask_sel;
     }
 #if PN_DEVICE_TEST_CONSOLE && defined(ESP_PLATFORM)
-    if(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK)) && selection.mode!=PN_LOCK_MASK){
+    if(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation.flags&PN_WALLPAPER_ROTATE_MASK)) && selection.mode!=PN_LOCK_MASK){
         ESP_LOGW(TAG,"Reading mask fallback page_copy=%u fixed=%d rotation=%d pool_free=%u psram_largest=%u",
                  page_copy!=NULL,(int)fixed,(int)rotated,(unsigned)(pool.limit-pool.used),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
     }
 #endif
-    if(status==PN_OK && !(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation&PN_WALLPAPER_ROTATE_WALL) &&
-        pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,seed,last_rotated_wallpaper,NULL,&frame,&next_wallpaper)==PN_OK){
+    if(status==PN_OK && !(lock_from_body && (mask_sel.mode==PN_LOCK_MASK || (rotation.flags&PN_WALLPAPER_ROTATE_MASK))) && selection.mode!=PN_LOCK_MASK && (rotation.flags&PN_WALLPAPER_ROTATE_WALL) &&
+        pn_wallpaper_rotation_prepare(&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,seed,rotation,last_rotated_wallpaper,NULL,&frame,&next_wallpaper)==PN_OK){
         selection=(pn_lock_selection_t){.mode=PN_LOCK_CUSTOM};
     }
     if(selection.mode==PN_LOCK_SIMPLE || selection.mode==PN_LOCK_BOOK || (selection.mode==PN_LOCK_MASK && !(lock_from_body && page_copy)))selection=(pn_lock_selection_t){.mode=PN_LOCK_DEFAULT,.hint=false};

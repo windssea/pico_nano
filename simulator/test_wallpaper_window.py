@@ -1,5 +1,5 @@
 """SDL壁纸设置页：打开、预览、应用、取消与返回书架。 / SDL wallpaper page: open, preview, apply, cancel and back to the shelf."""
-import os,pathlib,struct,subprocess,sys,tempfile,zlib
+import os,pathlib,re,struct,subprocess,sys,tempfile,zlib
 
 def png(width,height,value):
     raw=b''.join(b'\0'+b''.join(bytes([value,255 if x<width//2 else 0]) for x in range(width)) for y in range(height))
@@ -137,4 +137,58 @@ with tempfile.TemporaryDirectory() as folder:
         for i in range(2):(directory/f'{i}.png').unlink()
     out=run('tap:100:500,lock,enter,back,quit',*rotation_opts)
     assert 'lock_preview status=0 mode=0 cached=0' in out,out
+    # 四象限原图和半透明遮罩，跨进程核对轮播与固定图分离。/ Quadrant images with alpha test shuffle and fixed settings across restarts.
+    sample=root/'angle-fixture';sample.mkdir()
+    for name in ('wallpapers','masks','internal'):(sample/name).mkdir()
+    for kind in ('wallpapers','masks'):
+        def pixel(x,y):
+            gray=((34,85),(153,204))[y>=60][x>=80]
+            alpha=255 if kind=='wallpapers' else 0 if x>110 else 128 if y>=60 else 255
+            return bytes([gray,alpha])
+        raw=b''.join(b'\0'+b''.join(pixel(x,y) for x in range(160)) for y in range(120))
+        def chunk(k,v):
+            return struct.pack('>I',len(v))+k+v+struct.pack('>I',zlib.crc32(k+v))
+        (sample/kind/'sample.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',160,120,8,4,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))
+    opts=('--wallpaper-dir',str(sample/'wallpapers'),'--wallpaper-store',str(sample/'internal'))
+    def check_angles(name,orientation,commands,expected):
+        frames=sample/name;frames.mkdir()
+        out=run('wallpaper,'+commands+',back,lock,enter,'+('tap:100:500' if orientation=='portrait' else 'tap:120:240')+',lock,enter,back,quit',*opts,'--orientation',orientation,frames=frames)
+        displayed=[]
+        for line in out.splitlines():
+            if line.startswith('ui_frame='):index=int(line.split('=')[1].split()[0])
+            if line.startswith(('wallpaper_ui command=34 status=0','lock_preview status=0')):
+                displayed.append((frames/f'frame-{index:04}.pgm').read_bytes().split(b'255\n',1)[1])
+        assert len(displayed)==4 and 'lock_preview status=0 mode=4' in out,out
+        wall,mask,wall_lock,mask_lock=displayed
+        assert wall==wall_lock
+        w,h=(684,1216) if orientation=='portrait' else (1216,684)
+        points=[(h//2+y)*w+w//2+x for y in (-100,100) for x in (-100,100)]
+        assert [wall[k] for k in points]==expected
+        assert mask!=mask_lock
+        # 不透明区域像素一致，透明区域保留不同底图。/ Opaque pixels agree while transparent regions retain their different underlays.
+        assert sum(a==b==34 or a==b==85 for a,b in zip(mask,mask_lock))>20000
+        return wall,mask
+    fixed=run('wallpaper,tap:100:440,tap:100:800,enter,back,quit',*opts)
+    assert 'command=11 status=0' in fixed
+    original=(sample/'internal/lock.a').read_bytes()
+    def lock_bitmap(folder):
+        dest=sample/folder;dest.mkdir()
+        out=run('lock,enter,quit',*opts,frames=dest)
+        assert 'lock_preview status=0 mode=1' in out,out
+        return (dest/'frame-0003.pgm').read_bytes()
+    baseline=lock_bitmap('baseline')
+    port=check_angles('port','portrait','tap:500:320,tap:206:382,tap:595:382,tap:320:739,tap:330:240,tap:500:320,tap:470:382,tap:595:382,tap:320:739',[153,34,204,85])
+    right=check_angles('right','landscape-r','tap:595:231,tap:1060:231,tap:520:510,tap:286:166,tap:344:232,tap:1060:231,tap:524:375',[204,153,85,34])
+    left=check_angles('left','landscape-l','tap:1060:231,tap:520:510,tap:286:166,tap:1060:231,tap:524:375',[204,153,85,34])
+    assert left==right
+    again=check_angles('again','portrait','tap:595:382,tap:320:739,tap:330:240,tap:595:382,tap:320:739',[153,34,204,85])
+    assert again==port
+    assert original==(sample/'internal/lock.a').read_bytes()
+    out=run('wallpaper,tap:500:320,tap:330:240,tap:500:320,back,lock,enter,quit',*opts)
+    assert 'lock_preview status=0 mode=1 cached=0' in out,out
+    assert baseline==lock_bitmap('fixed-again')
+    for folder in ('wallpapers','masks'):(sample/folder/'sample.png').unlink()
+    out=run('wallpaper,tap:500:320,tap:595:382,tap:330:240,tap:500:320,tap:595:382,back,lock,enter,quit',*opts)
+    assert 'command=34' not in out and 'lock_preview status=0 mode=1 cached=0' in out,out
+    assert baseline==lock_bitmap('empty')
 print('wallpaper window: default/custom choices, preview, mask reading/locking, missing-source fallback, cancel and option validation passed')
