@@ -19,7 +19,7 @@ typedef struct {char *id,*path;uint32_t index;uint64_t unpacked;pn_epub_media_t 
 typedef struct {char *idref;item_t *item;bool linear;} spine_t;
 typedef struct {
     pn_pool_t *pool;pn_zip_t *zip;pn_epub_info_t info;
-    item_t **items;size_t item_capacity;spine_t *spine;size_t spine_capacity;size_t *spine_by_path;bool has_svg_spine;
+    item_t **items;size_t item_capacity;spine_t *spine;size_t spine_capacity;size_t *spine_by_path;bool has_svg_spine,synthetic;
     uint8_t *chapter; ///< 单个已验证章节缓存 / One verified chapter cache
     size_t chapter_size,chapter_borrows; ///< 长度与活动借用数 / Size and active borrow count
     char chapter_path[PN_ZIP_PATH_MAX]; ///< 本会话的资源路径 / Resource path within this session
@@ -354,6 +354,18 @@ static pn_status_t encryption_text(void *ctx,const char *bytes,size_t n){
     return PN_OK;
 }
 static const pn_xml_hooks_t encryption_hooks={encryption_start,encryption_end,encryption_text};
+static void set_digest(epub_t *b,pn_book_id_t id){
+    static const char hex[]="0123456789abcdef";
+    char *dst=b->info.identifier;strcpy(dst,"sha256:");dst+=7;
+    for(size_t i=0;i<sizeof id.sha256;i++){
+        *dst++=hex[id.sha256[i]>>4];*dst++=hex[id.sha256[i]&15];
+    }
+    *dst=0;
+}
+void pn_epub_confirm_digest(pn_epub_t *epub,const pn_book_id_t *id){
+    epub_t *b=epub?epub->impl:NULL;
+    if(b && b->synthetic && id)set_digest(b,*id);
+}
 pn_status_t pn_epub_open(pn_epub_t *epub,pn_pool_t *pool,pn_zip_t *zip,const uint8_t salt[16]){
     return pn_epub_open_digest(epub,pool,zip,salt,NULL);
 }
@@ -452,12 +464,7 @@ pn_status_t pn_epub_job_step(pn_epub_job_t *job,pn_epub_t *epub){
         pn_book_id_t id=j->digest;s=j->supplied?PN_OK:pn_identity_job_step(&j->hash,&id);
         if(s==PN_BUSY || s==PN_CANCELLED)return s;
         if(s==PN_OK){
-            static const char hex[]="0123456789abcdef";
-            char *dst=j->book->info.identifier;strcpy(dst,"sha256:");dst+=7;
-            for(size_t i=0;i<sizeof id.sha256;i++){
-                *dst++=hex[id.sha256[i]>>4];*dst++=hex[id.sha256[i]&15];
-            }
-            *dst=0;j->phase=EJOB_INDEX;
+            j->book->synthetic=true;set_digest(j->book,id);j->phase=EJOB_INDEX;
         }
         break;
     }

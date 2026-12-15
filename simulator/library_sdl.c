@@ -1118,7 +1118,7 @@ static void opening_loading(library_t *s,const pn_catalog_item_t *book){
 static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64_t now,pn_status_t status){
     fprintf(stderr,"library_open prepare name=%s status=%d pool=%zu/%zu\n",book->name,(int)status,s->pool->used,s->pool->limit);
     if(status==PN_OK && !s->index_finishing && s->fallback_path)status=s->epub.impl?pn_epub_app_fallback_font(&s->epub,s->fallback_path):pn_reader_app_fallback_font(&s->reader,s->fallback_path);
-    if(status==PN_OK && book->identified){pn_book_id_t actual;status=s->epub.impl?pn_epub_app_identity(&s->epub,&actual):pn_reader_app_identity(&s->reader,&actual);if(status==PN_OK && memcmp(actual.sha256,book->expected.sha256,32))status=PN_STALE_JOB;printf("recent_identity status=%d\n",(int)status);}
+    if(status==PN_OK && book->identified && !pn_epub_app_provisional(&s->epub)){pn_book_id_t actual;status=s->epub.impl?pn_epub_app_identity(&s->epub,&actual):pn_reader_app_identity(&s->reader,&actual);if(status==PN_OK && memcmp(actual.sha256,book->expected.sha256,32))status=PN_STALE_JOB;printf("recent_identity status=%d\n",(int)status);}
     if(status==PN_OK && !s->index_wait && !s->pending_highlight_jump_id && s->epub.impl && pn_epub_app_restore_pending(&s->epub)){
         if(!s->opening_feedback_shown && pn_epub_app_verify_pending(&s->epub)){s->opening_feedback_shown=true;opening_loading(s,book);}
         pn_status_t restored=pn_epub_app_prepare_resume_unshown(&s->epub);
@@ -1189,6 +1189,7 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
         status=book->identified && book->size>=64u*1024u*1024u && pn_epub_saved_identity(s->state_dir,&book->expected)?
             pn_epub_app_open_job_begin_trusted(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now,&book->expected,book->size):
             pn_epub_app_open_job_begin(&s->foreground_open,s->pool,&s->media,book->path,s->font_path,s->state_dir,PN_STYLE_DEFAULT_PIXELS,now);
+        if(status==PN_OK && !s->pending_highlight_jump_id)pn_epub_app_defer_identity(&s->foreground_open);
         if(status==PN_OK){if(pn_epub_app_open_job_feedback_due(&s->foreground_open)){s->opening_feedback_shown=true;opening_loading(s,s->opening_book);}return PN_BUSY;}
         (void)opening_abort(s);
     }
@@ -2050,6 +2051,7 @@ static int library_worker(void *ctx){
                 do{resumed=s->epub.impl?pn_epub_app_resume_cache_idle(&s->epub):pn_reader_app_resume_cache_idle(&s->reader);}
                 while(resumed==PN_BUSY && ++steps<32u && SDL_GetTicks64()-batch_started<8u);
                 prefetch_work=prefetch_work || resumed==PN_BUSY;pn_status_t cached=resumed==PN_EMPTY && s->epub.impl && (pn_epub_app_cache_pending(&s->epub) || !pn_epub_app_prefetch_pending(&s->epub))?pn_epub_app_cache_idle(&s->epub,now):PN_EMPTY;if(cached==PN_OK)printf("semantic cache stored\n");
+                if(now>=font_activity && now-font_activity>=300u && pn_epub_app_verify_pending(&s->epub))(void)pn_epub_app_verify_step(&s->epub);
                 if(now>=font_activity && now-font_activity>=1500u){pn_status_t recent=s->epub.impl?pn_epub_app_recent_idle(&s->epub,now):pn_reader_app_recent_idle(&s->reader,now);if(recent==PN_OK)printf("recent record stored when idle\n");
                     if(!(s->epub.impl && pn_epub_app_bootstrap_pending(&s->epub)) && !(s->epub.impl?pn_epub_app_resume_cache_pending(&s->epub):pn_reader_app_resume_cache_pending(&s->reader)) && !(s->epub.impl?pn_epub_app_prefetch_pending(&s->epub):pn_reader_app_warm_pending(&s->reader)) && (s->epub.impl?pn_epub_app_index_pending(&s->epub):pn_reader_app_index_pending(&s->reader))){pn_book_index_state_t progress;pn_status_t indexed;unsigned steps=0;uint64_t began=SDL_GetTicks64();do{indexed=s->epub.impl?pn_epub_app_index_step(&s->epub,&progress):pn_reader_app_index_step(&s->reader,&progress);}while(indexed==PN_BUSY && ++steps<PN_BOOK_INDEX_STEP_MAX && SDL_GetTicks64()-began<8);prefetch_work=prefetch_work || indexed==PN_BUSY;if(indexed==PN_OK){profile_index_flush();printf("book_index background complete pages=%u\n",progress.pages);}}
 }}

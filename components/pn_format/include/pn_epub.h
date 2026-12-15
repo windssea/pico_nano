@@ -58,6 +58,8 @@ typedef struct {
 /// 复用同源摘要，只补未加密的缺失标识。/ Reuse a source digest for missing unencrypted identifiers only.
 pn_status_t pn_epub_open_digest(pn_epub_t *,pn_pool_t *,pn_zip_t *,const uint8_t[16],const pn_book_id_t *);
 /// 分步解析复用同源摘要。/ Reuse the source digest during stepped parsing.
+/// 只更新合成标识，保留原始 OPF 标识。/ Update synthetic identifiers only, preserving OPF identifiers.
+void pn_epub_confirm_digest(pn_epub_t *,const pn_book_id_t *);
 void pn_epub_job_digest(pn_epub_job_t *,const pn_book_id_t *);
 pn_status_t pn_epub_job_begin(pn_epub_job_t *,pn_pool_t *,pn_zip_t *,const uint8_t[16]);
 /// 每次一个阶段或4KiB XML；BUSY待续，OK才设置epub，输入前取消保留任务供暂停/关闭。

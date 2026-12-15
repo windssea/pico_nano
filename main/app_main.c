@@ -1346,7 +1346,7 @@ static bool stop_reader_impl(bool retain){
     pn_book_id_t id;bool identified=(epub.impl?pn_epub_app_identity(&epub,&id):pn_reader_app_identity(&reader,&id))==PN_OK;
     pn_recent_item_t preview;bool has_preview=retain && recent_loaded && recent_snapshot && recent_epoch==sd_media.epoch && (epub.impl?pn_epub_app_recent_item(&epub,&preview):pn_reader_app_recent_item(&reader,&preview))==PN_OK;
     pn_status_t status=PN_EMPTY;
-    if(retain && !toolbar_open && !footnote_ui.active && !lp_menu.active && !toc.active && !fonts.active && !styles.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED)
+    if(retain && !pn_epub_app_provisional(&epub) && !toolbar_open && !footnote_ui.active && !lp_menu.active && !toc.active && !fonts.active && !styles.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED)
         status=pn_hot_session_park(&hot_session,&pool,&sd_media,selected_path,1,now_ms(),&reader,&epub);
     if(status==PN_EMPTY || status==PN_BUSY){reader_checkpoint_current();status=active_close(now_ms());}
     if(status!=PN_OK && reader_active()){ESP_LOGE(TAG,"Save barrier failed: %d; session retained",(int)status);message("保存失败","仍保留当前位置\n修复内部存储后重试");return false;}
@@ -2373,7 +2373,7 @@ static void start_reader_impl(void){
     // Clicking a book already being precomputed: keep the job and show the loader; later ticks continue it instead of hashing the whole book synchronously here.
     const char *running_identity=pn_identity_cache_job_path(&identity_job);
     bool block_candidate=pn_book_is_archive(selected_format) && selected_identified && pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&selected_expected);
-    if(running_identity && *selected_path && !strcmp(running_identity,selected_path) && !block_candidate){
+    if(selected_format!=PN_BOOK_EPUB && running_identity && *selected_path && !strcmp(running_identity,selected_path) && !block_candidate){
         if(!loading_shown){
             pn_status_t loading=show_loading(selected_path);
             if(loading==PN_CANCELLED){identity_job_stop();return;}
@@ -2479,6 +2479,7 @@ static void start_reader_impl(void){
             ESP_LOGI(TAG,"Source proof miss injected=%d",pn_epub_diag_cold_source(&foreground_open));
         }
 #endif
+        if(!pending_highlight_jump_id)pn_epub_app_defer_identity(&foreground_open);
         opening_overlap_result=PN_BUSY;loading_layout_ready=false;
         // 第一轮耗时步骤之前提交反馈；字体已就绪时复用完整扫描重叠，否则只推进来源。/ Submit feedback before expensive steps; reuse full scan overlap when fonts are ready, otherwise advance sources only.
         if(need_loading){
@@ -2526,6 +2527,11 @@ static bool tick_prepare_book(uint64_t now){
     }
     if(hot_session.tried && hot_session.activity==last_input && hot_session.attempt_epoch==sd_media.epoch && hot_session.attempt_policy==1)return false;
     bool attempted=!hot_session.txt.impl && !hot_session.epub.impl && pool.used<=pool.limit && pool.limit-pool.used>=PN_HOT_PREPARE_HEADROOM;
+    if(attempted && shelf_covers->last.format==PN_BOOK_EPUB &&
+       !pn_source_blocks_hint(pn_page_index_tf_directory(),"/data/progress",&shelf_covers->last.expected)){
+        hot_session.tried=true;hot_session.activity=last_input;hot_session.attempt_epoch=sd_media.epoch;hot_session.attempt_policy=1;
+        return false;
+    }
     if(attempted)pn_device_power_busy(PN_POWER_PRODUCT,true);
     pn_status_t status=pn_hot_session_prepare_step(&hot_session,&pool,&sd_media,&shelf_covers->last,NULL,"/data/progress",PN_STYLE_DEFAULT_PIXELS,1,now,last_input);
     (void)status;
@@ -2600,6 +2606,7 @@ static bool tick_opening(void){
         }
         return true;
     }
+    if(s==PN_OK && pn_epub_app_provisional(&epub))selected_identified=false;
     if(s==PN_OK && selected_identified){
         pn_book_id_t actual;s=pn_epub_app_identity(&epub,&actual);
         if(s==PN_OK && memcmp(actual.sha256,selected_expected.sha256,32)){
@@ -2686,7 +2693,15 @@ static bool tick_reader_background(uint64_t now){
             if(s==PN_EMPTY && epub.impl && (pn_epub_app_cache_pending(&epub) || !pn_epub_app_prefetch_pending(&epub)))s=pn_epub_app_cache_idle(&epub,now_ms());
         }
         else if(slot==2 && now>=last_input && now-last_input>=300 && ((reader.impl && pn_reader_app_verify_pending(&reader)) || (epub.impl && (pn_epub_app_verify_pending(&epub) || pn_epub_app_font_recovery_pending(&epub))))){
+            bool pending=pn_epub_app_provisional(&epub);
             s=epub.impl?pn_epub_app_verify_step(&epub):pn_reader_app_verify_step(&reader);
+            if(pending && s==PN_OK && !pn_epub_app_provisional(&epub)){
+                uint64_t size;int64_t mtime;pn_book_id_t id;
+                if(pn_epub_app_identity(&epub,&id)==PN_OK && pn_identity_cache_stat(selected_path,&size,&mtime)){
+                    identity_cache_ready();
+                    if(identity_cache_loaded){pn_identity_cache_put(&identity_cache,selected_path,size,mtime,&id);identity_cache_store();}
+                }
+            }
             if(epub.impl && pn_epub_app_font_recovery_pending(&epub)){
                 pn_status_t repainted=active_step(PN_APP_OPEN,now_ms());report_reader_result(repainted);
             }else if(s==PN_OK)ESP_LOGI(TAG,"Fast-open verification complete");

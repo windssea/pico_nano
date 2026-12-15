@@ -46,6 +46,18 @@ int main(int argc,char **argv){
     assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,fast)==PN_OK && !memcmp(full,fast,sizeof full));
     pn_status_t s;unsigned steps=0;while((s=pn_epub_app_verify_step(&app))==PN_BUSY)steps++;
     assert(s==PN_EMPTY && !pn_epub_app_verify_pending(&app) && pn_epub_app_close(&app,now++)==PN_OK);
+    assert(!pn_epub_app_open_job_begin(&job,&pool,NULL,book,NULL,state,44,now++));
+    pn_epub_app_defer_identity(&job);assert(finish(&job,&app)==PN_OK && pn_epub_app_provisional(&app));
+    pn_book_id_t pending;
+    assert(pn_epub_app_identity(&app,&pending)==PN_EMPTY && pn_epub_app_verify_step(&app)==PN_BUSY);
+    assert(!pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,fast) && !memcmp(full,fast,sizeof full));
+    assert(!pn_epub_app_close(&app,now++));
+    assert(!pn_epub_app_open_job_begin(&job,&pool,NULL,book,NULL,state,44,now++));
+    pn_epub_app_defer_identity(&job);assert(!finish(&job,&app) && pn_epub_app_restore_pending(&app));
+    assert(!pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,fast));
+    while((s=pn_epub_app_verify_step(&app))==PN_BUSY){}
+    assert(!s && !pn_epub_app_identity(&app,&pending) && !memcmp(&pending,&id,sizeof id));
+    assert(!pn_epub_app_close(&app,now++) && !pool.used);
     pn_book_id_t wrong=id;wrong.sha256[31]^=0x80;
     assert(pn_epub_app_open_job_begin_trusted(&job,&pool,NULL,book,NULL,state,44,now++,&wrong,(uint64_t)size)==PN_OK && finish(&job,&app)==PN_OK);
     while((s=pn_epub_app_verify_step(&app))==PN_BUSY){}

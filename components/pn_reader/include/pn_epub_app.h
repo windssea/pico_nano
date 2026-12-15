@@ -190,6 +190,10 @@ pn_status_t pn_epub_app_toc_jump(pn_epub_app_t *,size_t,uint64_t,pn_reader_prese
 pn_status_t pn_epub_app_identity(const pn_epub_app_t *,pn_book_id_t *);
 /// 仅变化后完成整源SHA的新版本返回true，供控制层更新旧选择身份。/ True only after a changed version completes whole-source SHA, allowing the controller to update its old selection identity.
 bool pn_epub_app_source_reimported(const pn_epub_app_t *);
+/// 前台允许隔离阅读，须在首次推进前设置。/ Allow isolated foreground reading before the first step.
+void pn_epub_app_defer_identity(pn_epub_open_job_t *);
+/// 未核对完整来源时禁止身份交接。/ Withhold identity until source verification.
+bool pn_epub_app_provisional(const pn_epub_app_t *);
 /// 打开时所选字体缺失/被替换而暂用启动默认字体；记录未改。/ The saved font was missing or replaced at open, so the startup default is in use; the record is unchanged.
 bool pn_epub_app_font_unavailable(const pn_epub_app_t *);
 

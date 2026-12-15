@@ -163,6 +163,7 @@ int main(int argc, char **argv) {
             if(s==PN_BUSY)s=pn_hot_session_take_opening(&warm,&proof_media,argv[2],&id,1,0,&job);else if(s==PN_OK)s=PN_INVALID;
             pn_status_t dropped=pn_hot_session_drop(&warm);if(s==PN_OK)s=dropped;
         }else if(s==PN_OK)s=pn_epub_app_open_job_begin_trusted(&job,&pool,&proof_media,argv[2],argv[3],argv[4],44,0,&id,size);
+        if(s==PN_OK && getenv("PN_DEFER_ID"))pn_epub_app_defer_identity(&job);
         if(s==PN_OK){unsigned count=0;do{s=pn_epub_app_open_job_advance(&job,&epub);}while(s==PN_BUSY && ++count<20000);}
         (void)pn_epub_app_open_job_close(&job);
         if(s==PN_OK && getenv("PN_BOOTSTRAP_REOPEN")){
