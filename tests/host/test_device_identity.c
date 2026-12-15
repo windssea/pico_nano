@@ -37,7 +37,7 @@ void *heap_caps_aligned_alloc(size_t alignment,size_t size,uint32_t caps){
 }
 void *heap_caps_malloc(size_t size,uint32_t caps){
     if(caps&MALLOC_CAP_INTERNAL){
-        assert((caps&MALLOC_CAP_DMA) && size==32768 && borrowed==1 && !probe);
+        assert((caps&MALLOC_CAP_DMA) && size==(internal_end-internal_begin<=16384u?8192u:32768u) && borrowed==1 && !probe);
         probes++;
         if(largest<size+internal_end-internal_begin){refusals++;return NULL;}
         probe=malloc(size);assert(probe);return probe;
@@ -76,12 +76,17 @@ static void jobs(void){
     read_us=0;
     // 中等内部余量使用16/8KiB而非退到4KiB；单步后立即归还，完整摘要保持。/ Moderate headroom uses 16/8 KiB instead of 4 KiB; release after each step and preserve the complete digest.
     for(unsigned tier=0;tier<2;tier++){
-        size_t block=tier?8192u:16384u;largest=block+32u*1024u;free_bytes=block+48u*1024u;
+        size_t block=tier?8192u:16384u;largest=block+8192u;free_bytes=block+48u*1024u;
         pn_identity_job_t middle={0};assert(!pn_identity_job_begin(&middle,&pool,NULL,sizeof bytes,source));calls=0;maximum=0;
         assert(pn_identity_job_step(&middle,&actual)==PN_BUSY && maximum==block && calls==1 && !borrowed);
         pn_status_t s;do{s=pn_identity_job_step(&middle,&actual);}while(s==PN_BUSY);
         assert(s==PN_OK && !memcmp(&actual,&expected,sizeof actual) && !borrowed && !operations);pn_identity_job_close(&middle);
     }
+    // 连续余量差一字节时仍走有界退路。/ A one-byte shortfall still takes the bounded fallback.
+    largest=16383u;free_bytes=70000u;maximum=0;pn_identity_job_t tight={0};
+    assert(!pn_identity_job_begin(&tight,&pool,NULL,sizeof bytes,source));
+    assert(pn_identity_job_step(&tight,&actual)==PN_BUSY && maximum==4096 && !borrowed && !probe);
+    pn_identity_job_close(&tight);assert(!operations && !pool.used);
     free_bytes=200u*1024u;
     // 小块批次中途取消不得重复哈希前缀；外部栈仍只借4KiB，归还后可接续。/ Mid-batch cancellation must not hash a prefix twice; an external stack still borrows just 4 KiB and resumes after release.
     largest=0;external_stack=true;pn_identity_job_t partial={0};assert(!pn_identity_job_begin(&partial,&pool,NULL,sizeof bytes,source));
