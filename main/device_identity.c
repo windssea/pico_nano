@@ -79,10 +79,12 @@ static pn_status_t dma_stream(void *ctx,uint64_t size,pn_identity_read_fn read,p
 // 先借实际工作块，再确认剩余总量和连续空间。探测块在任何读盘或回调前归还，不遍历 TLSF。
 // Borrow the actual buffer first and check both remaining reserves. Release the probe before I/O or callbacks without walking TLSF.
 static uint8_t *stream_borrow(size_t bytes,uint32_t caps){
-    if(heap_caps_get_free_size(caps)<bytes+DMA_INTERNAL_RESERVE)return NULL;
+    // 单步小块在输入轮前归还，给显示与文件系统保留48 KiB及连续32 KiB。/ Short jobs return scratch before input, keeping 48 KiB free including 32 KiB contiguous.
+    const size_t reserve_bytes=bytes<=16384u?48u*1024u:DMA_INTERNAL_RESERVE;
+    if(heap_caps_get_free_size(caps)<bytes+reserve_bytes)return NULL;
     uint8_t *block=heap_caps_aligned_alloc(16,bytes,caps);
     if(!block)return NULL;
-    if(heap_caps_get_free_size(caps)>=DMA_INTERNAL_RESERVE){
+    if(heap_caps_get_free_size(caps)>=reserve_bytes){
         void *reserve=heap_caps_malloc(DMA_LARGEST_RESERVE,caps);
         if(reserve){heap_caps_free(reserve);return block;}
     }
@@ -136,7 +138,7 @@ __attribute__((noinline)) static pn_status_t job_small(void *state,void *ctx,uin
 }
 static pn_status_t job_step(void *state,void *ctx,uint64_t offset,size_t cap,pn_identity_read_fn read,size_t *got){
     const uint32_t caps=MALLOC_CAP_DMA|MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT;
-    // 大块不足时逐级降到16/8KiB，保留相同内部余量，不长期占用DMA内存。/ Fall back through 16/8 KiB while preserving the same internal reserves and no retained DMA scratch.
+    // 大块不足时逐级降到16/8KiB，保留小块内部余量，不长期占用DMA内存。/ Fall back through 16/8 KiB while preserving short-job reserves and no retained DMA scratch.
     const size_t sizes[]={DMA_STREAM_BYTES,16u*1024u,8u*1024u};
     for(unsigned i=0;cap>4096 && i<sizeof sizes/sizeof sizes[0];i++){
         uint8_t *block=stream_borrow(sizes[i],caps);

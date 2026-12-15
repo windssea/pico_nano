@@ -35,6 +35,33 @@ class FontView(unittest.TestCase):
             view.generate(self.source, self.base, b)
             self.assertEqual(a.read_bytes(), b.read_bytes())
 
+    def test_mask_preview_ui_coverage(self):
+        # 模拟器可回退到完整字库，直接检查设备 UI 字库的 BMP 映射。
+        # SDL may fall back to a full face. Check the device UI font's BMP mapping directly.
+        data = self.source.read_bytes()
+        def u16(at):
+            return struct.unpack_from('>H', data, at)[0]
+        def u32(at):
+            return struct.unpack_from('>I', data, at)[0]
+        cmap = next(u32(i+8) for i in range(12, 12+16*u16(4), 16) if data[i:i+4] == b'cmap')
+        table = next(cmap+u32(i+4) for i in range(cmap+4, cmap+4+8*u16(cmap+2), 8)
+                     if u16(i) == 3 and u16(i+2) == 1)
+        self.assertEqual(u16(table), 4)
+        stride = u16(table+6)
+        def glyph(cp):
+            end = next(i for i in range(table+14, table+14+stride, 2) if u16(i) >= cp)
+            start = u16(end+stride+2)
+            if cp < start:
+                return 0
+            delta, offset = u16(end+2*stride+2), end+3*stride+2
+            index = u16(offset+u16(offset)+2*(cp-start)) if u16(offset) else cp
+            return (index+delta) & 0xffff if index else 0
+        ui = (ROOT/'components/pn_personalization/pn_wallpaper_ui.c').read_text(encoding='utf8')
+        lines = ui.split('static const char *const lines[]={', 1)[1].split('};', 1)[0]
+        chars = {ord(c) for c in lines if ord(c) > 127}
+        self.assertGreater(len(chars), 20)
+        self.assertEqual([chr(cp) for cp in sorted(chars) if not glyph(cp)], [])
+
     def test_invalid_inputs(self):
         original = self.source.read_bytes()
         for size in (0, 8, 12, 100, len(original)-1):

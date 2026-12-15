@@ -151,9 +151,9 @@ static pn_status_t build_preview(ui_t *u){
     if(u->draft.mode==PN_LOCK_MASK){
         pn_frame_clear(&u->canvas,15);
         static const char *const lines[]={
-            "晨光越过窗沿，在翻开的书页上缓缓移动。远处的树影落进院子，风吹动了没有写完的信。",
-            "沿着河边的小路走了一段，才想起把夹在书中的那片叶子留给秋天。",
-            "过了桥便是老街。旧报纸贴着玻璃，抬头还能看见屋檐下昨夜落下的雨。"
+            "日光越过窗沿，在翻开的书页上缓缓移动。",
+            "沿着水边的小路走了一段，才想起把夹在书中的那片叶子带回家。",
+            "过了桥便是老书店。旧报纸贴着玻璃。"
         };
         int original=u->font.pixels;
         status=pn_font_size(&u->font,28);

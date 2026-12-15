@@ -76,7 +76,7 @@ static void jobs(void){
     read_us=0;
     // 中等内部余量使用16/8KiB而非退到4KiB；单步后立即归还，完整摘要保持。/ Moderate headroom uses 16/8 KiB instead of 4 KiB; release after each step and preserve the complete digest.
     for(unsigned tier=0;tier<2;tier++){
-        size_t block=tier?8192u:16384u;largest=block+32u*1024u;free_bytes=block+64u*1024u;
+        size_t block=tier?8192u:16384u;largest=block+32u*1024u;free_bytes=block+48u*1024u;
         pn_identity_job_t middle={0};assert(!pn_identity_job_begin(&middle,&pool,NULL,sizeof bytes,source));calls=0;maximum=0;
         assert(pn_identity_job_step(&middle,&actual)==PN_BUSY && maximum==block && calls==1 && !borrowed);
         pn_status_t s;do{s=pn_identity_job_step(&middle,&actual);}while(s==PN_BUSY);

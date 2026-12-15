@@ -165,6 +165,8 @@ with tempfile.TemporaryDirectory() as folder:
         points=[(h//2+y)*w+w//2+x for y in (-100,100) for x in (-100,100)]
         assert [wall[k] for k in points]==expected
         assert mask!=mask_lock
+        # 透明区应保留文字笔画和纸色。/ Transparent areas retain both ink and paper.
+        assert mask.count(0)>500 and mask.count(255)>500
         # 不透明区域像素一致，透明区域保留不同底图。/ Opaque pixels agree while transparent regions retain their different underlays.
         assert sum(a==b==34 or a==b==85 for a,b in zip(mask,mask_lock))>20000
         return wall,mask

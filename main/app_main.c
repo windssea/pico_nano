@@ -519,6 +519,8 @@ static void profile_emit(void *ctx,const pn_profile_event_t *e){
     if(e->status==PN_BUSY && ((!strcmp(e->phase,"epub.next") && atomic_load(&reading_presentation)) || (!strcmp(e->phase,"epub.prefetch") && (atomic_load(&reading_presentation) || reader_prefetch_batch))))return;
     // 空轮次不输出；完整计数仍在独立heap命令中，避免诊断自身主导响应。/ Skip empty ticks; explicit heap commands retain snapshots without diagnostics dominating responsiveness.
     if(e->status==PN_EMPTY && strncmp(e->phase,"resume.miss.",12) && strncmp(e->phase,"bootstrap.miss.",15) && strncmp(e->phase,"source.blocks.miss.",19) && (strncmp(e->phase,"idle.",5) || e->elapsed_us<8000u))return;
+    // 短预读轮次沿用累计计数，在阶段边界输出。/ Accumulate short warmup slices until the next phase boundary.
+    if(e->status==PN_OK && e->elapsed_us<16000u && !strcmp(e->phase,"idle.prepare"))return;
     profile_io_flush();
 #endif
     bool detailed=!strncmp(e->phase,"epub.open.",10) || !strncmp(e->phase,"content.sha-",12) || !strncmp(e->phase,"idle.",5) || !strncmp(e->phase,"storage.file-",13);
