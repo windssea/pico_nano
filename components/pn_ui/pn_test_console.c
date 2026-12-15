@@ -51,7 +51,7 @@ pn_status_t pn_tc_parse(const char *line,pn_tc_command_t *command){
         if(!number(&p,65534,&spine) || !number(&p,65535,&element))return PN_INVALID;
         c.kind=PN_TC_ANCHOR;c.phase=((spine+1u)<<16)|element;
     }
-    else if(!strcmp(verb,"cache")){uint32_t mode;if(!number(&p,3,&mode))return PN_INVALID;c.kind=PN_TC_CACHE;c.phase=(unsigned)mode;}
+    else if(!strcmp(verb,"cache")){uint32_t mode;if(!number(&p,5,&mode))return PN_INVALID;c.kind=PN_TC_CACHE;c.phase=(unsigned)mode;}
     else if(!strcmp(verb,"loading")){uint32_t phase;if(!number(&p,3,&phase))return PN_INVALID;c.kind=PN_TC_LOADING;c.phase=(unsigned)phase;}
     else if(!strcmp(verb,"tap") || !strcmp(verb,"long")){
         c.kind=verb[0]=='t'?PN_TC_TAP:PN_TC_LONG;

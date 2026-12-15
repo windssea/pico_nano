@@ -6,6 +6,11 @@
  * Frozen: paint only in rendering; no save before presentation; retain on close failure; never format.
  */
 #pragma once
+#include <stdbool.h>
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+/// 仅诊断主循环在无活动会话时调用，保留正常进度保存。/ Diagnostic owner only, between sessions; progress stays enabled.
+void pn_epub_diag_pause_recents(bool pause);
+#endif
 #include "pn_font_preferences.h"
 #include "pn_catalog.h"
 #include "pn_cover.h"

@@ -5207,6 +5207,12 @@ static void device_task(void *arg){
          }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
+            else if(mode==4 || mode==5){
+                if(pn_hot_session_drop_for_switch(&hot_session)==PN_OK){
+                    pn_epub_diag_pause_recents(mode==4);recent_loaded=false;last_read_known=false;
+                    ESP_LOGI(TAG,"Archive recent writes paused=%d",mode==4);
+                }
+            }
             else if(mode==3){fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
             else{fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
         }}

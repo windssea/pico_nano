@@ -259,7 +259,14 @@ pn_status_t pn_epub_app_recent_item(const pn_epub_app_t *app,pn_recent_item_t *o
     *out=(pn_recent_item_t){.book=a->book,.source_size=a->book_file.size,.format=a->info.cbz?PN_BOOK_CBZ:PN_BOOK_EPUB,.progress=a->recent_basis};
     strcpy(out->path,a->book_path);return PN_OK;
 }
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+static bool pause_recents;
+void pn_epub_diag_pause_recents(bool pause){pause_recents=pause;}
+#endif
 static pn_status_t recent(app_t *a){
+#if defined(ESP_PLATFORM) && defined(CONFIG_PN_TEST_CONSOLE) && CONFIG_PN_TEST_CONSOLE
+    if(pause_recents){a->recent_pending=false;a->recent_recorded=true;return PN_OK;}
+#endif
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"storage.recent");
     pn_recent_item_t item;pn_journal_files_t files;pn_journal_io_t io;
     pn_status_t status=pn_epub_app_recent_item(&(pn_epub_app_t){a},&item);

@@ -40,6 +40,10 @@ python tools/agent_workbench.py report codex trial close
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
 
+## 诊断版批量开书
+
+为避免挤出已满的最近列表，可在无活动阅读的主页发送 PNT 命令 `cache 4`，核对日志 `Archive recent writes paused=1` 后测试。此时归档书籍仍保存阅读进度和统计，内存可预览最近项，暂停写入最近列表。退出阅读后发送 `cache 5` 并核对 `paused=0`，重启也会自动恢复。切换会先关闭已停放的热会话。此功能仅限串口诊断镜像。
+
 ## 1.4.5 正式构建（2026-12-15）
 
 固件源码 `9fa02eaf96c7001c66d98dfcfcd002962287d595`。ESP-IDF v6.1 板级配置叠加 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，启用 NimBLE 与蓝牙翻页，PSRAM 120 MHz。应用 5,577,760 字节，SHA-256 为 `64571092a76c8125b3730d6b986d3cd95e4a70aee9ba711c78c9afdb2051d7f1`。6 MiB 槽剩余 713,696 字节，距 90% 上限 5,662,310 字节还有 84,550 字节。独立 CI 关闭蓝牙，PSRAM 80 MHz，应用 5,336,000 字节，SHA-256 为 `06579c08d1830655e86efd5c07edf5ce11b9f65db110df70e971d8750964d89b`。

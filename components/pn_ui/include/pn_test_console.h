@@ -36,7 +36,7 @@ typedef enum {
     PN_TC_HEAP, ///< 堆最大块/最低水位与任务栈；遍历堆会关中断，只在两显示job之间执行 / Heap largest/minimum and task stacks; heap walks mask interrupts, so it runs only between display jobs
     PN_TC_LOADING, ///< 诊断专用等待画面姿态，不打开书或保存记录 / Diagnostic-only waiting pose without opening a book or saving records
     PN_TC_ANCHOR, ///< 章节与元素定位 / Spine and element navigation
-    PN_TC_CACHE, ///< 缓存读故障0..2，3隔离开书 / Cache faults 0..2, 3 isolated open
+    PN_TC_CACHE, ///< 缓存读故障0..2，3隔离开书，4/5暂停/恢复归档近期写入 / Cache faults 0..2, 3 isolated open, 4/5 pause/resume archive recents
 } pn_tc_kind_t;
 
 /// 解析后的指令；手势坐标已按种类补全 / Parsed command with gesture coordinates resolved per kind
@@ -45,7 +45,7 @@ typedef struct {
     uint32_t seq; ///< 主机序号，回执原样带回 / Host sequence echoed in replies
     int x0,y0,x1,y1; ///< 起点与终点；点击/长按两点相同 / Start and end; equal for taps/long presses
     unsigned hold_ms; ///< 按住时长 / Hold duration
-    unsigned phase; ///< loading姿态0..3或cache模式0..3 / Loading pose or cache mode 0..3
+    unsigned phase; ///< loading姿态0..3或cache模式0..5 / Loading pose or cache mode 0..5
 } pn_tc_command_t;
 
 /// 合成触点状态机；由单一输入线程推进 / Synthetic contact state machine advanced by one input thread
