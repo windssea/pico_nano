@@ -78,10 +78,12 @@ with tempfile.TemporaryDirectory() as folder:
     land_state = root / "land-state"
     land_state.mkdir()
 
-    def landscape(script):
+    def landscape(script, capture=None, orientation="landscape-r"):
         env = dict(os.environ, SDL_VIDEODRIVER="dummy", PN_SIM_LIBRARY_SCRIPT="library," + script)
+        if capture is not None:
+            env["PN_SIM_FRAME_DIR"] = str(capture)
         result = subprocess.run(
-            [sys.argv[1], "--orientation", "landscape-r", "--library", str(books), "--state-dir", str(land_state)],
+            [sys.argv[1], "--orientation", orientation, "--library", str(books), "--state-dir", str(land_state)],
             env=env, capture_output=True, text=True, timeout=120,
         )
         assert result.returncode == 0 and "used=0 live=0" in result.stdout, (result.stdout, result.stderr)
@@ -96,5 +98,22 @@ with tempfile.TemporaryDirectory() as folder:
     assert out.count("library_open name=book00.txt") == 2, out
     out = landscape(settings + "tap:360:340,tap:1080:612,back,back,tap:51:312,back,quit")
     assert "settings command=1079 status=0" in out and "library_open name=book00.txt" in out, out
+
+    # 检查真实六列卡片和收藏切换，图标内部必须有墨迹。/ Exercise six-column tiles and favorite toggles, checking ink inside the icon.
+    for hand in ("landscape-r", "landscape-l"):
+        land_state = root / hand
+        land_state.mkdir()
+        frames = root / (hand+"-frames")
+        frames.mkdir()
+        toggle = "press:121:203,wait:800,release:121:203,tap:380:418,back,library,"
+        out = landscape(settings+"tap:1050:196,tap:1090:332,tap:650:454,tap:1060:530,back,back,library,"+toggle+toggle+"quit",frames,hand)
+        assert "active=1 favorite=1" in out and "active=1 favorite=0" in out, out
+        def area(number,x,y,w,h):
+            data=(frames/f"frame-{number:04}.pgm").read_bytes().split(b"\n255\n",1)[1]
+            return b"".join(data[row*1216+x:row*1216+x+w] for row in range(y,y+h))
+        for x in (306,1030):
+            assert area(8,x,266,140,96).count(0)>=100
+        assert area(15,83,142,16,16).count(0)>=20
+        assert area(11,78,138,24,24)==area(19,78,138,24,24)
 
 print("shelf appearance: persistence, dense shelf identities, menus, bidirectional paging and list density passed")

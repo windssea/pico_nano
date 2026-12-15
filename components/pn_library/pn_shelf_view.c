@@ -322,7 +322,8 @@ void pn_shelf_land_style_preview(pn_frame_t *f,unsigned style,unsigned columns,u
     if(style==PN_SHELF_SPINES){binding_preview(f,columns,x,y,w,h);return;}
     pn_shelf_appearance_t appearance=pn_shelf_appearance(style,overrides);
     int pitch=w/(int)columns,bw=pitch-(appearance.title?10:8);
-    int rows=h>=90?2:1,row_h=h/rows,bh=bw*4/3;
+    // 六列带标题时宽13，向上取整保留18像素的最小高度。/ Round up to keep 13 px covers at least 18 px tall in six titled columns.
+    int rows=h>=90?2:1,row_h=h/rows,bh=(bw*4+2)/3;
     if(bh>row_h-(appearance.title?17:9))bh=row_h-(appearance.title?17:9);
     int radius=appearance.rounded?4:0;
     if(bw<12 || bh<18)return;
@@ -355,7 +356,9 @@ static pn_status_t cover_or_placeholder(pn_font_t *font,pn_frame_t *frame,const 
 static void favorite_badge(pn_frame_t *frame,int x,int y,int size){
     pn_w_round_fill(frame,x,y,size,size,8,PN_UI_PAPER);
     pn_w_round_stroke(frame,x,y,size,size,8,1.5f,PN_UI_INK);
-    pn_w_icon(frame,PN_ICON_BOOKMARK,x+5,y+5,size-10,PN_UI_INK);
+    // 24像素角标须给图标留足16像素。/ Keep the icon at least 16 px inside a 24 px badge.
+    int inset=size==24?4:5;
+    pn_w_icon(frame,PN_ICON_BOOKMARK,x+inset,y+inset,size-2*inset,PN_UI_INK);
 }
 /// 封面右上角“已读”徽章：黑底白字加白边，深浅封面均清晰可读。/ Top-right "Read" cover badge: white text on ink with a paper halo for contrast on any cover.
 static pn_status_t read_badge(pn_font_t *font,pn_frame_t *frame,int x,int y,int w){

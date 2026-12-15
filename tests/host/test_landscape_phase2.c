@@ -483,6 +483,47 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     }
     opt.recent=false;opt.favorites=false;opt.landscape_appearance=0;
 
+    // 以真实卡片尺寸检查两个方向、每列两行及有无标题。/ Check both orientations and every row/column at production tile size.
+    for(unsigned cols=5;cols<=6;cols++){
+        lp.shelf_columns=(uint8_t)cols;pn_landscape_prefs_set_active(&lp);
+        for(unsigned i=0;i<sizeof styles/sizeof *styles;i++)for(unsigned corners=1;corners<=2;corners++)for(unsigned title=1;title<=2;title++){
+            pn_frame_clear(&frame,15);
+            pn_shelf_land_style_preview(&frame,styles[i],cols,(uint8_t)(corners+4*title),306,266,140,96);
+            for(int row=0;row<2;row++)for(int col=0;col<(int)cols;col++){
+                int x=306+col*(140/(int)cols)+2,y=266+row*48;
+                assert(pn_frame_get(&frame,x+6,y+9)<15);
+            }
+        }
+        pn_favorites_t fav={.count=1};
+        strcpy(fav.paths[0],page->items[0].path);
+        page->items[0].progress=10000;
+        opt.style=PN_SHELF_PAPER;opt.landscape_appearance=9;
+        int w=cols==5?128:114,left=(32+(1152/(int)cols-w)/2)&~1;
+        const size_t bytes=608u*684u;
+        uint8_t *board=malloc(bytes),*full=malloc(bytes),patch[288];
+        pn_frame_t region;assert(board && full && pn_frame_bind(&region,patch,sizeof patch,24,24));
+        pn_feedback_box_t box={.x=left+8,.y=138,.width=24,.height=24};
+        for(unsigned hand=0;hand<2;hand++){
+            pn_orientation_t orientation=hand?PN_ORIENT_LANDSCAPE_L:PN_ORIENT_LANDSCAPE_R;
+            pn_ui_set_orientation(orientation);
+            opt.favorite_items=NULL;
+            assert(pn_shelf_render_ex(page,font,&frame,-1,false,true,NULL,&opt)==PN_OK);
+            assert(pn_device_frame_copy_orient(orientation,&frame,board,bytes)==PN_OK);
+            opt.favorite_items=&fav;
+            assert(pn_shelf_render_ex(page,font,&frame,-1,false,true,NULL,&opt)==PN_OK);
+            int ink=0;
+            for(int y=142;y<158;y++)for(int x=left+12;x<left+28;x++)ink+=pn_frame_get(&frame,x,y)<8;
+            assert(ink>32 && pn_frame_get(&frame,left+w-48,149)<8);
+            // 仅补左上角标应与整帧转换逐字节一致，右上已读不受影响。/ Patching only the top-left badge must match a full frame including the read badge.
+            assert(pn_device_frame_copy_orient(orientation,&frame,full,bytes)==PN_OK);
+            assert(pn_device_frame_extract_orient(orientation,full,bytes,box,&region)==PN_OK);
+            assert(pn_device_frame_patch_orient(orientation,&region,box,board,bytes)==PN_OK);
+            assert(!memcmp(full,board,bytes));
+        }
+        free(full);free(board);opt.favorite_items=NULL;
+    }
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);opt.landscape_appearance=0;
+
     // 3. 2-col list mode (6/page)
     opt.list_mode = true;
     assert(pn_shelf_capacity(&opt) == 6u);
