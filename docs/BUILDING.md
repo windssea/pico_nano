@@ -20,6 +20,10 @@ python3 tools/counter_evidence.py before/progress during/progress after/progress
 
 私有诊断构建可显式增加 `-DPN_DIAG_VOLATILE=ON`。仅在确认统计恢复完成、首页空闲且热会话已释放后，用控制台 `cache 4` 激活。确认串口出现 `Volatile journal until reboot=1` 后才开始隔离测试。它借用 96 KiB PSRAM 保存 `/data/progress/` 下通过普通日志接口写入的测试记录，读取优先查副本，空间不足返回错误，不落盘。`cache 5` 只恢复最近列表更新策略，内存副本一直持续到重启。TF 传输、可再生缓存、启动阶段统计恢复和绕过日志接口的文件操作不在保护范围内。禁止用此模式代替持久化验收，结束后重启并核验数据，不能作为正式镜像。
 
+设备诊断控制台可用 `heap-start` 和 `heap-stop` 包围单个操作。须确认前者返回 `window=1`，后者返回 `window=0`，重复启动或无窗口停止会被拒绝。不要与其他使用 IDF 局部水位监测的任务并用。输出的 imin 和 dmin 是该区间各匹配堆独立最低水位之和，不能当作实时总可用量的精确最小值。停止时 IDF 合并原历史。窗口包括无线栈、其他任务和监测自身的开销。诊断版另在 HTTP 状态处理前后输出最大连续块和当前值。
+
+仅私有隔离验收配置接受 `counter-check`。在不传输的空闲首页、统计加载后，以只读租约遍历并校验原版单书统计槽五遍，每条记录复用实际恢复中的调度点。此命令会占用产品任务一段时间，不写入或还原统计桶。只能用来检查读取负载下的调度行为，不等价于重新执行分桶迁移。
+
 ## 正式发布交接与本机收尾
 
 每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
