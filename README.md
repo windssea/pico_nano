@@ -2,7 +2,7 @@
 
 基于 ESP32-S3 的独立墨水屏阅读器固件。核心、解析、字体、排版与界面在设备和 PC 模拟器中共用源码，固定目标为 RDP-G01-W/E0470A01、684×1216、16 灰阶、8MiB PSRAM、16MiB Flash。对外品牌在所有语言中统一为 **PicoNano**。
 
-当前正式版本为 **1.4.5**。竖屏设置按用途分组，横屏设置用侧栏切换分类。从正文字体返回时直接回到原来的排版页。正式包内置蓝牙翻页功能。[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.4.5)
+本地候选版本为 **1.4.6**，改进 EPUB 兼容性，修复横屏书库图标，壁纸和阅读遮罩支持独立设置轮播角度。当前正式版本为 **1.4.5**。[GitHub 发布页](https://github.com/windssea/pico_nano/releases/tag/v1.4.5)
 
 开发与模拟器入口见[构建文档](docs/BUILDING.md#开发时保持可见模拟器)，可运行`tools/run_sim.ps1 -Demo`使用原创演示资源，无需私人书籍或完整字库。
 
