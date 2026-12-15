@@ -5,7 +5,7 @@
 每次正式发布都要把下列命令交给本机发布人。将示例标签换成本次正式标签，在 Windows 的 `D:\dev\windssea\pico_nano` 主工作树、`main` 分支执行，使用装有 `tools/requirements-ota.txt` 的 Python 3.11+ 环境。先等 GitHub Release 公开和 Pages 部署成功。GitHub Actions 在云端运行，无法触发本机磁盘清理。此命令接替过去临时编写的线上回读脚本，无需另行调用删除命令。
 
 ```powershell
-python tools/release_closeout.py v1.4.3
+python tools/release_closeout.py v1.4.4
 ```
 
 工具拒绝非正式版本、草稿、预发布和非最新标签。复用发布包及 OTA 公钥验签逻辑，匿名回读 GitHub 六个附件、Pages 安装器清单、九个固件文件与八个网页文件。逐字节匹配后自动清理，任一核验失败均停止。Gitee 镜像另行记录。工具不推送、不发布、不轮询，也不连接设备。仅做离线预览时追加 `--preview`。
@@ -39,6 +39,12 @@ python tools/agent_workbench.py report codex trial close
 自动接入时，运行 `python tools/agent_workbench.py config codex`（也可选 `antigravity`、`grok`、`deepseek`），在实际运行该客户端的电脑生成命令。把输出**合并**到该客户端的 hook 配置，保留已有规则，并按客户端提示启用或信任。脚本仅输出配置，不修改用户目录。Codex 使用 `~/.codex/hooks.json`；Antigravity 使用工作区 `.agents/hooks.json` 或 `~/.gemini/config/hooks.json`；Grok Build 终端使用 `~/.grok/hooks/piconano.json`。仅通过命令行桥接器接收 DeepSeek hook 时，可启用 `@deepseek-ai/dsh-hooks-codex` 并将 `configPath` 指向独立生成的 DeepSeek 配置。各客户端和桌面版本所发事件不同。[Codex Hooks](https://learn.chatgpt.com/docs/hooks) · [Antigravity Hooks](https://antigravity.google/docs/hooks) · [Grok 终端 Hooks](https://docs.grok.com/build/features/hooks) · [DeepSeek Harness 适配](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/experimental/hooks-codex/README.md)
 
 开发预览可运行 `python tools/dev.py sdl-run` 后使用 `tools/run_sim.ps1 -Demo`，进入同一入口。要在可见模拟器接收本机事件，将桥接命令改为 `python tools/agent_workbench.py bridge --snapshot-file build-dev/workbench.pnw`。模拟器用文件替换 USB 端口。退出AI看板或锁屏会结束设备接收；刷机、诊断或 USB 传书前先在电脑用 Ctrl+C 结束桥接。
+
+## 1.4.4 正式构建（2026-12-15）
+
+固件源码 `d85be7fc95a10b37926e990fae2fc1ac6cbdc781`。ESP-IDF v6.1 板级配置叠加 `sdkconfig.defaults` 和 `sdkconfig.ble-turner`，启用 NimBLE 与蓝牙翻页，PSRAM 120 MHz。应用 5,577,168 字节，SHA-256 为 `ef04908761d526a15c8bd8119e7829dd31923e9409cef68df2147ae74d2df773`。6 MiB 槽剩余 714,288 字节，距 90% 上限 5,662,310 字节还有 85,142 字节。独立 CI 关闭蓝牙，PSRAM 80 MHz，应用 5,335,376 字节，SHA-256 为 `0cfeae89056d2437c264c9af96076535180a2e06e1117e0d2a6794b086db2a5e`。
+
+两种配置均关闭诊断控制台与性能计时。完整安装沿用 1.4.3 已资格引导，签名 OTA 用上一版 P-256 公钥验签。正式镜像未上板，硬件验收标记保持 false。双栏往返与预览首次返回的既有真机记录来自 1.4.3-diag。
 
 ## 1.4.3 正式构建（2026-12-15）
 
