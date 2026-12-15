@@ -10,6 +10,8 @@
 #include "pn_upload.h"
 #include "pn_network_store.h"
 #include "device_wifi.h"
+/// 诊断镜像的阶段堆快照。/ Phase heap snapshot on diagnostic builds.
+void pn_transfer_memory_stage(const char *phase);
 /// 配网请求出口：HTTP任务只复制请求，由主任务写内部存储。/ Network-provisioning outlet: the HTTP task only copies requests; the main task writes internal storage.
 typedef struct {
  void *ctx; ///< 控制层上下文 / Controller context

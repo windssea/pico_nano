@@ -152,7 +152,21 @@ static pn_upload_kind_t resource_route(const char *uri,const char **query){
 }
 static const char *kind_name(pn_upload_kind_t value){return value==PN_UPLOAD_BOOK?"book":value==PN_UPLOAD_FONT?"font":value==PN_UPLOAD_COVER?"cover":value==PN_UPLOAD_WALLPAPER?"wallpaper":value==PN_UPLOAD_BACKGROUND?"background":value==PN_UPLOAD_BANNER?"banner":value==PN_UPLOAD_MASK?"mask":value==PN_UPLOAD_DICT?"dict":"";}
 static esp_err_t execute(http_t *s,httpd_req_t *r,pn_transfer_command_t *command,unsigned success){
+#ifdef ESP_PLATFORM
+ // 仅在创建会话前背压，不打断已接收的分块、校验、取消或断点续传。
+ // Push back before session creation only, keeping chunk, verification, cancellation and resume available.
+ if(command->operation==PN_TRANSFER_BEGIN && heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT)<8192)
+  return error(r,503,messages[PN_NO_MEMORY]);
+#if CONFIG_PN_TEST_CONSOLE
+ bool sample=command->operation==PN_TRANSFER_BEGIN || command->operation==PN_TRANSFER_COMPLETE ||
+   (command->operation==PN_TRANSFER_CHUNK && (!command->offset || command->offset/(8u<<20)!=(command->offset+command->length)/(8u<<20)));
+ if(sample)pn_transfer_memory_stage(command->operation==PN_TRANSFER_COMPLETE?"verify-start":command->operation==PN_TRANSFER_BEGIN?"begin":"chunk");
+#endif
+#endif
  pn_transfer_reply_t reply;pn_status_t status=pn_transfer_worker_execute(s->worker,command,&reply);
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+ if(sample)pn_transfer_memory_stage(command->operation==PN_TRANSFER_COMPLETE?"verify-end":"reply");
+#endif
  if(status!=PN_OK)return error(r,status<=PN_MISSING_CONTENT?statuses[status]:503,status<=PN_MISSING_CONTENT?messages[status]:"传输服务不可用");
  // 安装事务已确认后才通知主任务；只复制身份，不在此写内部存储。/ Notify the main task only after the install commits; copy identity only, never write internal storage here.
  if(command->operation==PN_TRANSFER_COMPLETE && reply.request.has_digest){

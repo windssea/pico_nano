@@ -139,9 +139,8 @@ pn_status_t pn_device_wifi_open_detailed(pn_device_wifi_t *out,const pn_device_w
   if(result==ESP_OK)result=config->mode==PN_WIFI_AP?esp_wifi_set_default_wifi_ap_handlers():esp_wifi_set_default_wifi_sta_handlers();
  }
  if(result==ESP_OK){wifi_init_config_t init=WIFI_INIT_CONFIG_DEFAULT();init.nvs_enable=0;
-  // 静态收发缓冲设为6个恰好覆盖6包BA窗且不挤爆传书期片内连续DMA堆；动态RX(PSRAM)保持24、管理帧缓冲12。
-  // Keep static RX/TX buffers at 6 to cover the 6-packet BA window without exhausting internal contiguous DMA heap during transfer; keep dynamic RX (PSRAM) at 24 and mgmt buffers at 12.
-  init.static_rx_buf_num=6;init.dynamic_rx_buf_num=24;init.static_tx_buf_num=6;init.dynamic_tx_buf_num=16;init.rx_ba_win=6;init.mgmt_sbuf_num=12;
+  // 同步缩小静态接收队列和聚合窗，保留发送缓冲和动态接收容量。/ Match RX aggregation to the smaller static queue, preserving TX and dynamic RX capacity.
+  init.static_rx_buf_num=4;init.dynamic_rx_buf_num=24;init.static_tx_buf_num=6;init.dynamic_tx_buf_num=16;init.rx_ba_win=4;init.mgmt_sbuf_num=12;
   result=esp_wifi_init(&init);if(result==ESP_OK)s->initialized=true;}
  if(result==ESP_OK)result=esp_wifi_set_storage(WIFI_STORAGE_RAM);
  if(result==ESP_OK)result=esp_wifi_set_mode(config->mode==PN_WIFI_AP?WIFI_MODE_AP:WIFI_MODE_STA);

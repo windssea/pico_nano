@@ -97,32 +97,38 @@ static pn_status_t sink_status(void *ctx,char ssid[PN_NETWORK_SSID_MAX+1],bool *
 }
 static bool stopping(transfer_t *s){lock(s);bool value=s->stop;unlock(s);return value;}
 static void stage(transfer_t *s,unsigned value){lock(s);s->state.stage=value;unlock(s);}
-static void memory_stage(const char *phase){
+void pn_transfer_memory_stage(const char *phase){
  (void)phase;
 #ifdef ESP_PLATFORM
- // 启停时只读取计数器，避免跨任务遍历整个堆。/ Read counters only during transitions to avoid cross-task heap walks.
- // 同时记录MALLOC_CAP_DMA：ESP32-S3的RTC Fast RAM属于INTERNAL但不支持DMA，单看INTERNAL会掩盖SDMMC/Wi-Fi的DMA耗尽。
- // Also log MALLOC_CAP_DMA: ESP32-S3 RTC Fast RAM is INTERNAL but non-DMA, so INTERNAL alone can mask SDMMC/Wi-Fi DMA exhaustion.
- ESP_LOGI("pn_transfer","phase=%s internal_free=%zu minimum=%zu dma_free=%zu dma_min=%zu psram_free=%zu stack_hwm=%u",phase,heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_minimum_free_size(MALLOC_CAP_DMA|MALLOC_CAP_8BIT),heap_caps_get_free_size(MALLOC_CAP_SPIRAM),(unsigned)uxTaskGetStackHighWaterMark(NULL));
+#if CONFIG_PN_TEST_CONSOLE
+ // 只在阶段边界查最大块，禁止每包遍历堆。/ Inspect largest blocks at phase boundaries only, never per packet.
+ const uint32_t caps[]={MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT,MALLOC_CAP_DMA|MALLOC_CAP_8BIT};
+ for(unsigned i=0;i<2;i++){
+  multi_heap_info_t info;heap_caps_get_info(&info,caps[i]);
+  ESP_LOGI("pn_transfer","phase=%s region=%s free=%zu largest=%zu min=%zu stack=%u",phase,i?"dma":"internal",
+           info.total_free_bytes,info.largest_free_block,info.minimum_free_bytes,(unsigned)uxTaskGetStackHighWaterMark(NULL));
+ }
+#endif
 #else
  (void)phase;
 #endif
 }
 static pn_status_t cleanup(transfer_t *s){
  pn_status_t status=PN_OK;
- if(s->http.impl){status=pn_device_transfer_http_close(&s->http);if(status!=PN_OK)return status;}
- if(s->worker.impl){status=pn_transfer_worker_close(&s->worker);if(status!=PN_OK)return status;}
- if(s->wifi.impl){status=pn_device_wifi_close(&s->wifi);if(status!=PN_OK)return status;}
+ if(s->http.impl){status=pn_device_transfer_http_close(&s->http);if(status!=PN_OK)return status;pn_transfer_memory_stage("http-closed");}
+ if(s->worker.impl){status=pn_transfer_worker_close(&s->worker);if(status!=PN_OK)return status;pn_transfer_memory_stage("worker-closed");}
+ if(s->wifi.impl){status=pn_device_wifi_close(&s->wifi);if(status!=PN_OK)return status;pn_transfer_memory_stage("wifi-closed");}
  return pn_media_active(s->media)?PN_BUSY:PN_OK;
 }
 static void run(transfer_t *s){
- memory_stage("starting");
+ pn_transfer_memory_stage("starting");
  pn_upload_files_options_t options;
  pn_status_t cause=pn_device_upload_storage_options(&s->storage,s->media,s->root,&options);
  if(cause==PN_OK && !stopping(s)){stage(s,1);cause=pn_transfer_worker_open(&s->worker,s->media,&options,6u*1024u*1024u,NULL,NULL,NULL);}
+ pn_transfer_memory_stage("worker-open");
  if(cause==PN_OK && !stopping(s)){stage(s,2);int error=0;cause=pn_device_wifi_open_detailed(&s->wifi,&s->config,&error);lock(s);s->state.network.error=error;unlock(s);}
  if(cause==PN_OK)stage(s,3);
- memory_stage("wifi-open");
+ pn_transfer_memory_stage("wifi-open");
  volatile uint8_t *secret=(volatile uint8_t *)s->config.password;for(size_t i=0;i<sizeof s->config.password;i++)secret[i]=0;
  uint64_t network_generation=0,card_error_since=0;
  char network_address[16]={0};
@@ -146,7 +152,7 @@ static void run(transfer_t *s){
   if(!s->http.impl && network.phase==PN_WIFI_READY && !stopping(s)){
    stage(s,4);
    cause=pn_device_transfer_http_open(&s->http,&s->worker,network.address,80);
-   memory_stage("http-open");
+   pn_transfer_memory_stage("http-open");
    if(cause!=PN_OK)break;
    cause=pn_device_transfer_http_network(&s->http,&s->sink);
    if(cause!=PN_OK)break;
@@ -189,9 +195,9 @@ pn_status_t pn_device_transfer_open(pn_device_transfer_t *out,pn_media_t *media,
  transfer_t *s=allocate(sizeof *s);if(!s)return PN_NO_MEMORY;memset(s,0,sizeof *s);s->media=media;s->config=*config;strcpy(s->root,root);s->state.phase=PN_DTRANSFER_STARTING;s->state.network.mode=config->mode;s->network_last=PN_EMPTY;s->sink=(pn_device_network_sink_t){s,sink_submit,sink_status};s->install_sink=(pn_device_transfer_install_sink_t){s,install_note};
 #ifdef ESP_PLATFORM
  s->mutex=xSemaphoreCreateMutex();if(!s->mutex){release(s);return PN_NO_MEMORY;}
- // 监督任务只做状态轮询与接口启停，8 KiB片内栈足以覆盖phy_init且为Wi-Fi静态DMA缓冲留足片内连续堆。
- // The supervisor only polls state and opens/closes subsystems; an 8 KiB internal stack covers phy_init while leaving contiguous internal heap for Wi-Fi static DMA buffers.
- bool created=xTaskCreatePinnedToCore(entry,"pn_transfer_ctl",8192,s,4,&s->task,0)==pdPASS;
+ // 监督任务只做状态轮询与接口启停，6 KiB片内栈足以覆盖phy_init且为Wi-Fi静态DMA缓冲留足片内连续堆。
+ // The supervisor only polls state and opens/closes subsystems; a 6 KiB internal stack covers phy_init while leaving contiguous internal heap for Wi-Fi static DMA buffers.
+ bool created=xTaskCreatePinnedToCore(entry,"pn_transfer_ctl",6144,s,4,&s->task,0)==pdPASS;
 #else
  if(pthread_mutex_init(&s->mutex,NULL)){release(s);return PN_NO_MEMORY;}
  bool created=pthread_create(&s->task,NULL,entry,s)==0;
