@@ -72,7 +72,6 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     bool global_style_known; ///< 全局排版存储可读 / Global style storage readable
     uint8_t global_style_tab; ///< 全局排版当前分页（0基础排版，1样式与显示）/ Active global typesetting tab (0 basic, 1 style & display)
     uint8_t margin_step_mult; ///< 全局边距步进倍率（0/1=×1即2px，5=×5即10px，10=×10即20px）/ Global margin step multiplier (1=2px, 5=10px, 10=20px)
-    bool global_from_home; ///< 首页排版返回来源 / Home typesetting return route
     unsigned quick_slot; ///< 当前快捷位置 / Active shortcut slot
     char motto_draft[PN_HOME_HEADER_MAX]; ///< 编辑中的主页左上角文案 / Draft custom Home top-left text
     pn_media_t *wallpaper_media; ///< 可选壁纸介质，不持长期租约 / Optional wallpaper media without long-lived leases
@@ -1051,7 +1050,7 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
     return s;
 }
 static pn_status_t draw_global_style(pn_settings_ui_t *ui,su_t *u){
-    pn_typeset_panel_t panel={.from_home=u->global_from_home,.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1,.tab=u->global_style_tab};
+    pn_typeset_panel_t panel={.from_home=ui->global_from_home,.body=pn_font_asset_font(&u->sample_body),.sample_fallback=pn_font_asset_font(&u->sample_fallback),.bar_summary=pn_status_bar_ui_summary(&ui->status_bar,false),.font_label="管理全局字体",.selected_command=-1,.tab=u->global_style_tab};
     pn_status_t status=pn_typeset_panel_draw(&u->font,&u->canvas,&u->global_style,&panel);
     if(status==PN_OK){
         const char *msg=*u->message?u->message:"全局排版自动保存，对未单独设置的书籍生效。";
@@ -2384,7 +2383,6 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
         u->about.internal[sizeof u->about.internal-1]=0;u->about.screen[sizeof u->about.screen-1]=0;
     }
     if(snapshot && snapshot->has_initial_screen){
-        u->global_from_home=snapshot->global_from_home;
         switch(snapshot->initial_screen){
             case PN_SETUI_APPEARANCE:
                 u->screen=SCREEN_APPEARANCE;
@@ -2402,6 +2400,15 @@ pn_status_t pn_settings_ui_open_fast(pn_settings_ui_t *ui,pn_pool_t *pool,pn_med
         }
     }
     *ui=(pn_settings_ui_t){.impl=u,.active=true,.flags=flags,.shelf=shelf,.home=home,.landscape=landscape,.pending_orientation=pn_ui_orientation(),.index_wait=index_wait,.vertical_turn=vertical_turn,.auto_lock_minutes=auto_lock_minutes,.status_bar=status_bar,.gestures=gestures};
+    if(snapshot && snapshot->font_media)
+        pn_settings_ui_set_font_catalog(ui,snapshot->font_media,snapshot->font_directory);
+    if(u->screen==SCREEN_GLOBAL_STYLE){
+        // 直达与字体管理返回都在首次绘制前读取最新正文偏好。/ Reload the body face before the first direct or returning frame.
+        ui->global_from_home=snapshot && snapshot->global_from_home;
+        pn_status_t prepared=prepare_global_sample_faces(u,true);
+        if(prepared==PN_CANCELLED){pn_settings_ui_close(ui);return prepared;}
+        if(prepared!=PN_OK)snprintf(u->message,sizeof u->message,"样张字体暂不可用");
+    }
     (void)show(ui,present,ctx);return PN_OK;
 }
 pn_status_t pn_settings_ui_open_cached(pn_settings_ui_t *ui,pn_pool_t *pool,pn_media_t *state,const char *dir,pn_font_t *return_slot,pn_settings_present_fn present,void *ctx){
@@ -2717,7 +2724,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     }
     if(command==PN_SETUI_BACK){
         if(u->screen==SCREEN_GLOBAL_GUIDE || (u->screen==SCREEN_GLOBAL_PREVIEW && u->global_preview_return_screen!=SCREEN_GLOBAL_GUIDE)){pn_style_fonts_close(&u->sample_faces);}
-        if(u->screen==SCREEN_GLOBAL_STYLE){close_sample_body(u);if(u->global_from_home){ui->request=PN_SETUI_HOME;return PN_OK;}}
+        if(u->screen==SCREEN_GLOBAL_STYLE){close_sample_body(u);if(ui->global_from_home){ui->request=PN_SETUI_HOME;return PN_OK;}}
         if(u->screen==SCREEN_GLOBAL_PREVIEW)pn_paper_close(&u->sample_paper);
         if(u->screen==SCREEN_GLOBAL_BG)pn_background_gallery_close(&u->paper_gallery);
         if(u->screen==SCREEN_STATUS_BAR && u->sbar_pick_slot>=0){u->sbar_pick_slot=-1;return show(ui,present,ctx);}

@@ -243,6 +243,8 @@ typedef struct {
     bool has_home;pn_home_prefs_t home;
     bool has_global_style;pn_style_t global_style;
     bool has_about;pn_settings_about_t about;
+    pn_media_t *font_media; ///< 首帧前准备样张字体 / Prepare sample faces before first paint
+    const char *font_directory; ///< 借用字体目录 / Borrowed font directory
     bool global_from_home; ///< 从首页直达全局排版 / Global typesetting opened from Home
     bool has_initial_screen;int initial_screen;uint8_t initial_tab; ///< 可选直达子页命令与分页，避免跨页签切换时闪现主页 / Optional direct-entry screen command and tab to avoid flashing root
 } pn_settings_snapshot_t;
@@ -258,6 +260,7 @@ typedef struct {
 typedef struct {
     void *impl; ///< 初始NULL / Initially NULL
     bool active; ///< 返回后false / False after Back
+    bool global_from_home; ///< 全局排版的返回来源 / Return route for global typesetting
     bool presented; ///< 最近绘制已呈现 / Latest drawing was presented
     int request; ///< 0或导航/对时请求，调用方处理后清零 / Zero or a navigation/time request; callers clear it after handling
     bool index_wait; ///< 开启等待完整索引，关闭首屏后后台构建 / Wait for a full index when on, build after the first frame when off

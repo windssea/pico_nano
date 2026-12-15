@@ -194,6 +194,8 @@ typedef struct {
     bool files_open; ///< 存储卡文件管理页正显示 / TF card file manager is showing
     pn_file_manager_t *file_manager; ///< 按需分配的文件管理状态 / On-demand file manager state
     char storage[64]; ///< 书库所在磁盘容量说明 / Capacity note of the library disk
+    uint8_t settings_style_tab; ///< 字体管理前的排版页签 / Typesetting tab before font management
+    bool settings_style_home; ///< 排版来自首页快捷入口 / Typesetting came from Home
     int settings_parent; ///< 返回设置首页或全局排版的命令，0 表示书架 / Settings root or global typesetting return command, zero for shelf
     pn_jump_ui_t jumpui; ///< 进度跳转面板 / Progress jump panel
     pn_search_ui_t search; ///< 搜索页输入状态 / Search page input state
@@ -335,6 +337,8 @@ static pn_status_t present_raw(library_t *s,const pn_frame_t *frame){
             uint8_t row[1216]; // 行批量写，适配竖屏684与横屏1216宽度。/ Write rows in batches, supporting both 684 portrait and 1216 landscape widths.
             for(int y=0;frame->width<=(int)sizeof row && y<frame->height;y++){for(int x=0;x<frame->width;x++)row[x]=(uint8_t)(pn_frame_get(frame,x,y)*17u);if(fwrite(row,1,(size_t)frame->width,file)!=(size_t)frame->width)break;}
             fclose(file);
+            printf("ui_frame=%u settings=%d tab=%d fonts=%d\n",index,s->settings.impl?pn_settings_ui_screen(&s->settings):-1,
+                   pn_settings_ui_tab(&s->settings),s->font_manage.impl!=NULL);
             if(getenv("PN_SIM_CAPTURE_READING") && reading(s) && !s->locked && !s->toolbar && !s->footnote_ui.active && !s->lp_menu.active && !s->styles.active && !s->fonts.active && !(s->foreground_open.impl || s->index_gate))printf("reading_frame=%u\n",index);
         }
     }
@@ -787,12 +791,16 @@ static pn_status_t open_settings_at(library_t *s,int initial_screen,uint8_t init
     snprintf(snap.about.internal,sizeof snap.about.internal,"%s",s->state_dir?"可用（--state-dir）":"未指定 --state-dir");
     snprintf(snap.about.screen,sizeof snap.about.screen,"%d×%d · 16 级灰阶（模拟）",pn_ui_width(),pn_ui_height());
     snap.has_about=true;
-    if(initial_screen){snap.global_from_home=s->home && initial_screen==PN_SETUI_GLOBAL_STYLE;snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
+    snap.font_media=&s->media;snap.font_directory=s->font_dir;
+    if(initial_screen==PN_SETUI_GSTYLE_FONTS){
+        initial_screen=PN_SETUI_GLOBAL_STYLE;
+        snap.global_from_home=s->settings_style_home;
+    }else snap.global_from_home=s->home && initial_screen==PN_SETUI_GLOBAL_STYLE;
+    if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     pn_status_t status=pn_settings_ui_open_fast(&s->settings,s->pool,&s->state_media,s->state_dir,s->pool->limit>=4u*1024u*1024u?&s->font:NULL,&snap,NULL,present,s);
     if(status==PN_OK){
         pn_settings_time_t clock={0};time_t utc=time(NULL);if(utc>=1704067200 && (uint64_t)utc<=4102444799u)(void)pn_settings_time_format(&clock,(uint32_t)utc);snprintf(clock.message,sizeof clock.message,"模拟器显示本机时间，联网校时需在阅读器验证。");pn_settings_ui_set_time(&s->settings,&clock);
         pn_settings_update_t update={0};snprintf(update.message,sizeof update.message,"PC 模拟器只展示同源升级界面，不连接 Gitee 或写入设备 Flash。设备 OTA 需完成签名配置与真机回滚验收。");pn_settings_ui_set_update(&s->settings,&update);
-        pn_settings_ui_set_font_catalog(&s->settings,&s->media,s->font_dir);
         pn_settings_ui_set_wallpaper_dir(&s->settings,&s->media,s->wallpaper_dir);
         if(s->wallpaper_dir){
             char bdir[PN_WALLPAPER_PATH_MAX];
@@ -2736,7 +2744,12 @@ static int library_worker(void *ctx){
                     printf("orientation_changed=%u\n",(unsigned)s->settings.pending_orientation);
                     pn_settings_ui_close(&s->settings);running=false;continue;
                 }
-                if(request || !s->settings.active){pn_settings_ui_close(&s->settings);
+                if(request || !s->settings.active){
+                    if(request==PN_SETUI_GSTYLE_FONTS){
+                        s->settings_style_tab=(uint8_t)pn_settings_ui_tab(&s->settings);
+                        s->settings_style_home=s->settings.global_from_home;
+                    }
+                    pn_settings_ui_close(&s->settings);
                     bool fonts=request==PN_SETUI_FONTS || request==PN_SETUI_GSTYLE_FONTS;
                     s->settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(fonts || request==PN_SETUI_WALLPAPER)?PN_SETUI_BACK:0;
                     if(request==PN_SETUI_TRANSFER)status=open_hub(s);
@@ -2763,12 +2776,10 @@ static int library_worker(void *ctx){
                         status=open_settings_at(s,PN_SETUI_APPEARANCE,(uint8_t)(req-PN_APPEARANCE_NAV));
                     }else if(req==PN_FMU_TAB_APPEARANCE){
                         status=open_settings_at(s,PN_SETUI_APPEARANCE,0);
+                    }else if(parent==PN_SETUI_GLOBAL_STYLE){
+                        status=open_settings_at(s,PN_SETUI_GSTYLE_FONTS,s->settings_style_tab);
                     }else if(parent){
                         status=open_settings(s);
-                        if(status==PN_OK && parent==PN_SETUI_GLOBAL_STYLE){
-                            status=pn_settings_ui_event(&s->settings,parent,present,s);
-                            if(status==PN_OK)status=pn_settings_ui_event(&s->settings,PN_SETUI_GSTYLE_TAB+PN_TYPESET_TAB_STYLE,present,s);
-                        }
                     }else (void)draw(s);
                 }}
             continue;

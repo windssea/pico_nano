@@ -86,6 +86,8 @@ set_tests_properties(shelf_appearance_window PROPERTIES LABELS "library;ui;stora
 set_tests_properties(settings_window PROPERTIES LABELS "ui;storage")
 add_test(NAME font_manage_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_font_manage_window.py $<TARGET_FILE:pn_sim>)
 set_tests_properties(font_manage_window PROPERTIES LABELS "ui;storage")
+add_test(NAME font_return_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_font_return_window.py $<TARGET_FILE:pn_sim>)
+set_tests_properties(font_return_window PROPERTIES LABELS "ui;storage")
 add_test(NAME wallpaper_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_wallpaper_window.py $<TARGET_FILE:pn_sim>)
 set_tests_properties(wallpaper_window PROPERTIES LABELS "ui;storage")
 add_test(NAME cover_window COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cover_window.py $<TARGET_FILE:pn_sim>)

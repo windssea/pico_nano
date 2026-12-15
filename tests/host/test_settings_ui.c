@@ -751,7 +751,14 @@ int main(int argc,char **argv){
         assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==5);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
         pn_settings_ui_close(&ui);
-        snap=(pn_settings_snapshot_t){.has_initial_screen=true,.initial_screen=PN_SETUI_GLOBAL_STYLE,.initial_tab=1u};
+        // 恢复时只提交样式页，保留首页与设置两种来源。/ Resume in one frame with either return origin.
+        shown=presents;
+        snap=(pn_settings_snapshot_t){.has_initial_screen=true,.initial_screen=PN_SETUI_GLOBAL_STYLE,.initial_tab=1u,.global_from_home=true};
+        assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK);
+        assert(presents==shown+1 && pn_settings_ui_screen(&ui)==9 && pn_settings_ui_tab(&ui)==1);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && ui.request==PN_SETUI_HOME && presents==shown+1);
+        pn_settings_ui_close(&ui);
+        snap.global_from_home=false;
         assert(pn_settings_ui_open_fast(&ui,&pool,&media,root,NULL,&snap,NULL,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==9 && pn_settings_ui_tab(&ui)==1);
         assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==0);
         pn_settings_ui_close(&ui);

@@ -253,6 +253,8 @@ static int shelf_focus=-1; ///< 三键书架焦点（-1无）/ Three-key shelf f
 static int pending_shelf_focus=-2; ///< 书架选择态跨页翻页后的目标焦点（-2默认清除，-3末项）/ Target shelf focus after selection-mode paging (-2 clear, -3 last item)
 static uint32_t shelf_draw_revision; ///< 已确认底图所属页面代次 / View revision of the confirmed base
 static pn_w_status_snapshot_t shelf_draw_status; ///< 确认时的状态带 / Status band at confirmation
+static uint8_t settings_style_tab; ///< 字体管理前的排版页签 / Typesetting tab before font management
+static bool settings_style_home; ///< 排版来自首页快捷入口 / Typesetting came from Home
 static int settings_parent; ///< 返回设置首页或全局排版的命令，0 表示书架 / Settings root or global typesetting return command, zero for shelf
 static bool fav_mode; ///< 书架“收藏”分类 / Shelf Favorites category
 static size_t fav_start;static pn_favorites_t *favorites;
@@ -2922,7 +2924,12 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
         if(home_prefs_loaded){snap.has_home=true;snap.home=home_prefs;}
         if(global_style_loaded){snap.has_global_style=true;snap.global_style=global_style_cache;}
     }
-    if(initial_screen){snap.global_from_home=home_mode && initial_screen==PN_SETUI_GLOBAL_STYLE;snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
+    snap.font_media=&sd_media;snap.font_directory=PN_SD_MOUNT "/" PN_SD_FONTS;
+    if(initial_screen==PN_SETUI_GSTYLE_FONTS){
+        initial_screen=PN_SETUI_GLOBAL_STYLE;
+        snap.global_from_home=settings_style_home;
+    }else snap.global_from_home=home_mode && initial_screen==PN_SETUI_GLOBAL_STYLE;
+    if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
     {const esp_app_desc_t *app=esp_app_get_description();if(app){char version[24];memcpy(version,app->version,sizeof version-1);version[sizeof version-1]=0;snprintf(snap.about.version,sizeof snap.about.version,"版本 %.20s",version);}
      storage_note(snap.about.storage,sizeof snap.about.storage);snprintf(snap.about.internal,sizeof snap.about.internal,"%s",data_ready?"可用（阅读记录、书签与设置）":"不可用");
      snprintf(snap.about.screen,sizeof snap.about.screen,"%s",pn_ui_landscape()?"4.7 英寸 · 1216×684（横屏）· 16 级灰阶":"4.7 英寸 · 684×1216 · 16 级灰阶");snap.has_about=true;}
@@ -2936,7 +2943,6 @@ static void begin_settings_at(int initial_screen,uint8_t initial_tab){
     update_time_ui(false);update_ota_ui(false);
     pn_device_ble_sync_settings(&settings_ui,now_ms());
     if(pn_device_ble_toolbar_status()[0] && pn_settings_ui_screen(&settings_ui)==0)(void)pn_settings_ui_present(&settings_ui,present,NULL);
-    pn_settings_ui_set_font_catalog(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_FONTS);
     pn_settings_ui_set_wallpaper_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS);
     pn_settings_ui_set_banner_dir(&settings_ui,&sd_media,PN_SD_MOUNT "/" PN_SD_BANNERS);
     status_page=true;shelf_mode=false;index_mode=false;search_mode=false;hub_mode=false;actions_mode=false;stats_mode=false;pn_excerpts_ui_close(&excerpts_ui);
@@ -2965,12 +2971,10 @@ static void end_fonts(void){
         begin_settings_at(PN_SETUI_APPEARANCE,(uint8_t)(req-PN_APPEARANCE_NAV));
     }else if(req==PN_FMU_TAB_APPEARANCE){
         begin_settings_at(PN_SETUI_APPEARANCE,0);
+    }else if(parent==PN_SETUI_GLOBAL_STYLE){
+        begin_settings_at(PN_SETUI_GSTYLE_FONTS,settings_style_tab);
     }else if(parent){
         begin_settings();
-        if(parent==PN_SETUI_GLOBAL_STYLE && settings_ui.impl){
-            (void)pn_settings_ui_event(&settings_ui,parent,present,NULL);
-            (void)pn_settings_ui_event(&settings_ui,PN_SETUI_GSTYLE_TAB+PN_TYPESET_TAB_STYLE,present,NULL);
-        }
     }else if(*selected_path)start_reader();else show_shelf("",false);
 }
 static pn_status_t begin_toc(void){
@@ -4735,7 +4739,12 @@ static void apply_selection_inner(int selection){
             esp_restart();
 #endif
         }
-        else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper_ex(true);else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts_ex(request==PN_SETUI_FONTS);}
+        else if(settings_ui.request){int request=settings_ui.request;sync_settings_prefs();
+            if(request==PN_SETUI_GSTYLE_FONTS){
+                settings_style_tab=(uint8_t)pn_settings_ui_tab(&settings_ui);
+                settings_style_home=settings_ui.global_from_home;
+            }
+            pn_settings_ui_close(&settings_ui);settings_parent=request==PN_SETUI_GSTYLE_FONTS?PN_SETUI_GLOBAL_STYLE:(request==PN_SETUI_WALLPAPER || request==PN_SETUI_FONTS)?PN_SETUI_BACK:0;if(request==PN_SETUI_WALLPAPER)begin_wallpaper_ex(true);else if(request==PN_SETUI_LAN)begin_transfer(true);else if(request==PN_SETUI_SHELF || request==PN_SETUI_HOME){home_mode=request==PN_SETUI_HOME;selected_path[0]=0;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}else if(request==PN_SETUI_TRANSFER){atomic_store(&mgmt_root_switch,true);show_hub();}else begin_fonts_ex(request==PN_SETUI_FONTS);}
         else if(!settings_ui.active)end_settings();}
     else if(footnote_ui.active){
         if(selection==PN_FNUI_CLOSE || selection==PN_FNUI_DISMISS)footnote_close(true);
