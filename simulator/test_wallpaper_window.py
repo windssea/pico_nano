@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as folder:
     record=store/'lock.a';assert record.exists() and record.stat().st_size<415872,list(store.iterdir())
     saved=record.read_bytes();assert saved[:6]==b'PNWP\x03\x00' and zlib.crc32(saved[:-4])==int.from_bytes(saved[-4:],'little')
     # 预览后Esc取消不写新记录。/ Esc after previewing cancels without a new record.
-    before=record.read_bytes();out=run('wallpaper,tap:600:240,back,back,quit',*opts)
+    before=record.read_bytes();out=run('wallpaper,tap:600:240,tap:600:80,back,back,quit',*opts)
     assert 'wallpaper_ui command=15 status=0 screen=1 active=1' in out and 'wallpaper_ui command=12 status=0 screen=0 active=1' in out,out
     assert record.read_bytes()==before and not (store/'lock.b').exists()
     # 无记录目录：应用返回不支持。/ Without a record directory, apply reports unsupported.
@@ -75,13 +75,13 @@ with tempfile.TemporaryDirectory() as folder:
     right=(*opts,'--orientation','landscape-r')
     left=(*opts,'--orientation','landscape-l')
     pick='wallpaper,tap:290:165,tap:120:300,'
-    out=run(pick+'tap:1100:272,tap:1150:330,tap:850:210,tap:940:210,tap:1030:210,tap:1130:210,tap:848:44,back,quit',*right)
+    out=run(pick+'tap:1100:272,tap:1150:330,tap:850:210,tap:940:210,tap:1030:210,tap:848:44,tap:1130:210,tap:930:585,back,quit',*right)
     for command in (27,28,29,30,32,9):
         assert f'wallpaper_ui command={command} status=0 screen=1 active=1' in out,out
     land_record=store/'mask_land.a'
     before=land_record.read_bytes()
     assert before[6:10]==bytes([4,1,3,0])
-    out=run(pick+'tap:940:210,back,back,quit',*left)
+    out=run(pick+'tap:940:210,tap:848:44,tap:930:500,back,back,quit',*left)
     assert 'wallpaper_ui command=12 status=0 screen=0 active=1' in out and land_record.read_bytes()==before,out
     out=run('wallpaper,tap:290:165,tap:740:165,back,quit',*left)
     assert 'wallpaper_ui command=4 status=0 screen=0 active=1' in out and (store/'mask_land.b').read_bytes()[6]==0,out
@@ -94,7 +94,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'wallpaper_ui command=4 status=0 screen=0 active=1' in out,out
     # 书签模式无需图片/联网；应用、跨进程重开与锁解锁逐像素恢复。/ Bookmark needs no image/network: apply, reopen across processes, and restore body pixels exactly.
     captures=root/'bookmark-frames';captures.mkdir()
-    out=run('wallpaper,tap:600:240,enter,back,tap:100:500,lock,enter,back,quit',*opts,frames=captures)
+    out=run('wallpaper,tap:600:240,tap:600:1160,back,tap:100:500,lock,enter,back,quit',*opts,frames=captures)
     assert 'wallpaper_ui command=15 status=0 screen=1 active=1' in out and 'lock_preview status=0 mode=5 cached=0' in out and 'lock_preview wake status=0' in out,out
     pages=[p.read_bytes().split(b'255\n',1)[1] for p in sorted(captures.glob('frame-*.pgm'))]
     assert any(pages[i-1]==pages[i+1] and pages[i]!=pages[i-1] for i in range(1,len(pages)-1)),(len(pages),out)

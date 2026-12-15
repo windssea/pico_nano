@@ -542,9 +542,25 @@ pn_status_t pn_style_ui_render(void *ctx,pn_font_t *font,pn_font_t *metadata,pn_
 #define GSHEET_Y 616
 #define GSHEET_STYLE_Y 698
 #define GSHEET_STYLE_H 82
-#define GSHEET_ROW0_Y 796
+#define GSHEET_ROW0_Y 788
 #define GSHEET_ROW_H 106
-#define GSHEET_ROW_PITCH 120
+#define GSHEET_ROW_PITCH 110
+// 操作与调整区域同栏，返回不提交。/ Keep actions below the adjustments and leave Back non-committing.
+enum { GUIDE_ACTION_H=60, GUIDE_ACTION_W=292, GUIDE_ACTION_GAP=20 };
+static int guide_action_x(void){return pn_ui_landscape()?588:40;}
+static int guide_action_y(void){return pn_ui_landscape()?602:1148;}
+static pn_status_t guide_actions(pn_font_t *font,pn_frame_t *frame,bool panel){
+    int x=guide_action_x(),y=guide_action_y();
+    pn_status_t s=pn_font_size(font,25);
+    if(s==PN_OK)s=pn_w_button(font,frame,"用全局",x,y,GUIDE_ACTION_W,GUIDE_ACTION_H,0);
+    if(s==PN_OK)s=pn_w_button(font,frame,panel?"完成":"保存",x+GUIDE_ACTION_W+GUIDE_ACTION_GAP,y,GUIDE_ACTION_W,GUIDE_ACTION_H,PN_W_SELECTED);
+    return s;
+}
+// 关闭时禁用全部微调，实线禁用线段与间隔。/ Disable adjustments when off and dash controls for solid lines.
+static bool guide_row_enabled(const pn_style_ui_t *u,unsigned row){
+    unsigned mode=u->draft.reading_line;
+    return mode!=0 && (row!=1 || mode==1 || mode==2);
+}
 static pn_status_t guide_stepper(pn_font_t *font,pn_frame_t *frame,const char *label,const char *value,bool choice,bool dimmed,int x,int y){
     pn_w_round_fill(frame,x,y,CELL_W,GSHEET_ROW_H,12,PN_UI_PAPER);
     pn_w_round_stroke(frame,x,y,CELL_W,GSHEET_ROW_H,12,1.5f,dimmed?11:8);
@@ -569,8 +585,7 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
     static const char *const style_labels[4]={"关闭","实线","虚线","点线"};
     static const char *const shades[4]={"浅","中","深","黑"};
     char val[32];
-    bool off=u->draft.reading_line==0;
-    bool dash_active=u->draft.reading_line==1 || u->draft.reading_line==2;
+    bool off=!guide_row_enabled(u,0),dash_active=guide_row_enabled(u,1);
     if(frame->width==1216 && frame->height==684){
         // 横屏右侧半屏实时控制面板（左侧保留当前书页实时正文）。/ Landscape right-side live reading-line control panel.
         const int px=568;
@@ -580,13 +595,10 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
         pn_status_t s=pn_font_size(font,24);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"返回":"取消",px+50,47,76,PN_ALIGN_LEFT,PN_UI_MUTED,false);
         if(s==PN_OK)s=pn_font_size(font,25);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读线微调",px+128,36,260,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读线微调",px+128,36,392,PN_ALIGN_CENTER,PN_UI_INK,true);
         if(s==PN_OK)s=pn_font_size(font,17);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"本书排版草稿":indep?"当前：本书独立":"当前：跟随全局",px+128,63,260,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
-        pn_w_round_stroke(frame,964,16,110,48,12,1.5f,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"用全局",964,48,110,PN_ALIGN_CENTER,PN_UI_INK,false);}
-        pn_w_round_fill(frame,1086,16,104,48,12,PN_UI_INK);
-        if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"完成":"保存",1086,49,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);}
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"本书排版草稿":indep?"当前：本书独立":"当前：跟随全局",px+128,63,392,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
+        if(s==PN_OK)s=guide_actions(font,frame,u->guide_from_panel);
         pn_frame_rect(frame,px+20,76,1216-px-40,1,12);
         for(unsigned i=0;i<4 && s==PN_OK;i++){
             int sx=588+(int)i*156,sw=144,sy=94,sh=78;
@@ -613,25 +625,20 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
         if(s==PN_OK)s=guide_stepper(font,frame,"上下偏移",val,false,off,588,428);
         if(s==PN_OK)s=guide_stepper(font,frame,"对齐范围",u->draft.reading_line_follow?"跟随字体":"通栏固定",true,off,900,428);
         if(s==PN_OK)s=pn_font_size(font,21);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:u->guide_from_panel?"完成后回到排版，点「应用到本书」保存":"实时预览左侧书页 · 点右上「保存」生效",588,588,612,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:u->guide_from_panel?"完成后回到排版，点「应用到本书」保存":"实时预览左侧书页 · 点下方「保存」生效",588,588,612,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
         pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
     }
     pn_frame_rect(frame,0,GSHEET_Y,684,1216-GSHEET_Y,PN_UI_PAPER);
     pn_frame_rect(frame,0,GSHEET_Y,684,2,PN_UI_INK);
-    // 顶部栏：< 取消 | 阅读线微调（含作用域标注） | 用全局 | 保存。/ Header bar: < Cancel | Reading Line (with scope) | Global | Save.
+    // 顶栏只显示导航与范围。/ Header shows navigation and scope only.
     pn_w_icon(frame,PN_ICON_BACK,32,GSHEET_Y+24,28,PN_UI_INK);
     pn_status_t s=pn_font_size(font,24);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"返回":"取消",62,GSHEET_Y+47,82,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读线微调",148,GSHEET_Y+36,264,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读线微调",148,GSHEET_Y+36,388,PN_ALIGN_CENTER,PN_UI_INK,true);
     if(s==PN_OK)s=pn_font_size(font,18);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"本书排版草稿":indep?"当前：本书独立排版":"当前：跟随全局 · 保存转为本书独立",136,GSHEET_Y+64,288,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
-    pn_w_round_stroke(frame,426,GSHEET_Y+16,110,48,12,1.5f,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,23);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,"用全局",426,GSHEET_Y+48,110,PN_ALIGN_CENTER,PN_UI_INK,false);
-    pn_w_round_fill(frame,548,GSHEET_Y+16,104,48,12,PN_UI_INK);
-    if(s==PN_OK)s=pn_font_size(font,26);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"完成":"保存",548,GSHEET_Y+49,104,PN_ALIGN_CENTER,PN_UI_PAPER,true);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->guide_from_panel?"本书排版草稿":indep?"当前：本书独立排版":"当前：跟随全局 · 保存转为本书独立",148,GSHEET_Y+64,388,PN_ALIGN_CENTER,indep?PN_UI_INK:PN_UI_MUTED,indep);
+    if(s==PN_OK)s=guide_actions(font,frame,u->guide_from_panel);
     pn_frame_rect(frame,32,GSHEET_Y+76,620,1,12);
     // 第一行：四档样式卡（关闭/实线/虚线/点线），带实时线条图例。/ Row 1: 4 style pills (Off/Solid/Dashed/Dotted) with inline line previews.
     for(unsigned i=0;i<4 && s==PN_OK;i++){
@@ -660,7 +667,7 @@ static pn_status_t paint_guide_sheet(void *ctx,pn_font_t *font,pn_font_t *metada
     if(s==PN_OK)s=guide_stepper(font,frame,"上下偏移",val,false,off,32,GSHEET_ROW0_Y+GSHEET_ROW_PITCH*2);
     if(s==PN_OK)s=guide_stepper(font,frame,"对齐范围",u->draft.reading_line_follow?"跟随字体":"通栏固定",true,off,352,GSHEET_ROW0_Y+GSHEET_ROW_PITCH*2);
     if(s==PN_OK)s=pn_font_size(font,22);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:u->guide_from_panel?"完成后回到排版，点「应用到本书」保存":"实时预览上方书页 · 点右上「保存」生效",32,1190,620,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,u->notice?u->notice:u->guide_from_panel?"完成后回到排版，点「应用到本书」保存":"实时预览上方书页 · 点下方「保存」生效",32,1138,620,PN_ALIGN_CENTER,u->notice?PN_UI_INK:PN_UI_MUTED,u->notice!=NULL);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 static pn_status_t present_guide_sheet(pn_style_ui_t *u,uint64_t now,pn_reader_present_fn present,void *ctx){
@@ -772,7 +779,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
                 u->draft.reading_line_dash=global.reading_line_dash;
                 u->draft.reading_line_gap=global.reading_line_gap;
                 u->guide_restored_global=true;
-                u->notice=u->guide_from_panel?"已载入全局阅读线":"已载入全局阅读线 · 点右上「保存」生效";
+                u->notice=u->guide_from_panel?"已载入全局阅读线":"已载入全局阅读线 · 点下方「保存」生效";
             }else u->notice="无法读取全局阅读线";
             return present_guide_sheet(u,now,present,ctx);
         }
@@ -788,6 +795,7 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         }
         if(command>=PN_SUI_GUIDE_ADJ && command<PN_SUI_GUIDE_ADJ+12){
             unsigned item=(unsigned)(command-PN_SUI_GUIDE_ADJ)/2;bool up=((command-PN_SUI_GUIDE_ADJ)&1)!=0;
+            if(!guide_row_enabled(u,item/2u))return PN_EMPTY;
             pn_style_t next=u->draft;
             switch(item){
                 case 0:{int v=(int)next.reading_line_thickness_extra+(up?1:-1);if(v<0 || v>2)status=PN_EMPTY;else next.reading_line_thickness_extra=(uint8_t)v;break;}
@@ -1149,12 +1157,16 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
     if(u->profiles.active)return pn_layout_picker_hit(&u->profiles,x,y);
     if(u->preview)return PN_SUI_FORM;
     if(u->guide_sheet){
+        int ax=guide_action_x(),ay=guide_action_y();
+        if(y>=ay && y<ay+GUIDE_ACTION_H){
+            if(x>=ax && x<ax+GUIDE_ACTION_W)return PN_SUI_GUIDE_GLOBAL;
+            ax+=GUIDE_ACTION_W+GUIDE_ACTION_GAP;
+            return x>=ax && x<ax+GUIDE_ACTION_W?PN_SUI_APPLY:-1;
+        }
         if(pn_ui_landscape()){
             if(x<568)return -1;
             if(y<76){
                 if(x<700)return PN_SUI_CANCEL;
-                if(x>=956 && x<1078)return PN_SUI_GUIDE_GLOBAL;
-                if(x>=1082)return PN_SUI_APPLY;
                 return -1;
             }
             if(y>=94 && y<172 && x>=588 && x<1200){
@@ -1165,7 +1177,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
             }
             for(unsigned row=0;row<3;row++){
                 int top=188+(int)row*120;
-                if(y>=top && y<top+GSHEET_ROW_H){
+                if(y>=top && y<top+GSHEET_ROW_H && guide_row_enabled(u,row)){
                     for(unsigned col=0;col<2;col++){
                         int left=588+(int)col*312;unsigned item=row*2+col;
                         if(x>=left && x<left+MHIT_W)return PN_SUI_GUIDE_ADJ+(int)item*2;
@@ -1178,8 +1190,6 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         if(y<GSHEET_Y)return -1;
         if(y<GSHEET_Y+76){
             if(x<148)return PN_SUI_CANCEL;
-            if(x>=420 && x<540)return PN_SUI_GUIDE_GLOBAL;
-            if(x>=544)return PN_SUI_APPLY;
             return -1;
         }
         if(y>=GSHEET_STYLE_Y && y<GSHEET_STYLE_Y+GSHEET_STYLE_H && x>=32 && x<652){
@@ -1190,7 +1200,7 @@ int pn_style_ui_hit(const pn_style_ui_t *u,int x,int y){
         }
         for(unsigned row=0;row<3;row++){
             int top=GSHEET_ROW0_Y+(int)row*GSHEET_ROW_PITCH;
-            if(y>=top && y<top+GSHEET_ROW_H){
+            if(y>=top && y<top+GSHEET_ROW_H && guide_row_enabled(u,row)){
                 for(unsigned col=0;col<2;col++){
                     int left=32+(int)col*CELL_PITCH;unsigned item=row*2+col;
                     if(x>=left && x<left+MHIT_W)return PN_SUI_GUIDE_ADJ+(int)item*2;

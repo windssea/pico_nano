@@ -19,7 +19,7 @@ typedef struct {pn_wallpaper_ui_t *ui;pn_status_t failure;bool first;} busy_prob
 // 等待帧期间重复点击无效；取消回执不得开始保存。/ Repeated taps during the busy frame are ignored; a cancelled receipt must never start saving.
 static pn_status_t busy_probe(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     busy_probe_t *p=ctx;
-    if(!p->first){p->first=true;assert(pn_wallpaper_ui_hit(p->ui,600,60)==-1);assert(pn_wallpaper_ui_event(p->ui,PN_WUI_APPLY,present,NULL)==PN_BUSY);return p->failure;}
+    if(!p->first){p->first=true;assert(pn_wallpaper_ui_hit(p->ui,600,1160)==-1);assert(pn_wallpaper_ui_event(p->ui,PN_WUI_APPLY,present,NULL)==PN_BUSY);return p->failure;}
     return present(NULL,frame,profile);
 }
 int main(int argc,char **argv){
@@ -45,7 +45,7 @@ int main(int argc,char **argv){
     /* 真图片：预览→铺满→右移→旋转→应用。/ Real image: preview → cover → shift right → rotate → apply. */
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_WALLPAPER,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK && ui.screen==PN_WUI_PREVIEW);
-    assert(pn_wallpaper_ui_hit(&ui,100,800)==PN_WUI_FIT && pn_wallpaper_ui_hit(&ui,100,855)==-1 && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_CANCEL && pn_wallpaper_ui_hit(&ui,600,60)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_hit(&ui,100,800)==PN_WUI_FIT && pn_wallpaper_ui_hit(&ui,100,855)==-1 && pn_wallpaper_ui_hit(&ui,100,60)==PN_WUI_CANCEL && pn_wallpaper_ui_hit(&ui,600,60)==-1 && pn_wallpaper_ui_hit(&ui,600,1160)==PN_WUI_APPLY);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_LEFT,present,NULL)==PN_EMPTY);
     busy_probe_t cancelled_preview={.ui=&ui,.failure=PN_CANCELLED};assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,busy_probe,&cancelled_preview)==PN_CANCELLED && ui.screen==PN_WUI_PREVIEW && ui.presented && pn_wallpaper_ui_hit(&ui,500,900)==-1);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_FIT,present,NULL)==PN_OK && pn_wallpaper_ui_hit(&ui,500,900)==PN_WUI_RIGHT);
@@ -166,6 +166,14 @@ int main(int argc,char **argv){
     assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.transform.rotation==1 && mcur.transform.shift==2);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_MASK,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_event(&ui,PN_WUI_ROW+1,present,NULL)==PN_OK);
+    // 旧顶栏、按钮间隔和隐藏偏移都不能提交。/ Former header, spacing and hidden offsets must not submit.
+    assert(pn_wallpaper_ui_hit(&ui,848,44)==-1 && pn_wallpaper_ui_hit(&ui,800,500)==-1);
+    assert(pn_wallpaper_ui_hit(&ui,672,548)==PN_WUI_APPLY && pn_wallpaper_ui_hit(&ui,1183,623)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_hit(&ui,671,548)==-1 && pn_wallpaper_ui_hit(&ui,1184,623)==-1 && pn_wallpaper_ui_hit(&ui,800,624)==-1);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CONTAIN,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,850,330)==-1 && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_COVER,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,850,330)==PN_WUI_LEFT && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY);
     for(int angle=0;angle<4;angle++){
         int command=pn_wallpaper_ui_hit(&ui,820+angle*95,209);
         assert(command==PN_WUI_ANGLE+angle && pn_wallpaper_ui_event(&ui,command,present,NULL)==PN_OK);
@@ -180,6 +188,9 @@ int main(int argc,char **argv){
     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_L);
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
     assert(pn_wallpaper_ui_mask(&ui,&mcur) && mcur.mode==PN_LOCK_MASK && mcur.transform.rotation==2);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_BOOKMARK,present,NULL)==PN_OK);
+    assert(pn_wallpaper_ui_hit(&ui,848,44)==-1 && pn_wallpaper_ui_hit(&ui,930,585)==PN_WUI_APPLY && pn_wallpaper_ui_hit(&ui,900,420)==-1);
+    assert(pn_wallpaper_ui_event(&ui,PN_WUI_CANCEL,present,NULL)==PN_OK);
     pn_wallpaper_ui_close(&ui);
     pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
     assert(pn_wallpaper_ui_open(&ui,&pool,&sd,images,&store,present,NULL)==PN_OK);
