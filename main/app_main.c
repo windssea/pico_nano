@@ -1383,7 +1383,14 @@ static bool reading_stats_clock(uint64_t now,uint64_t *utc){
 }
 static pn_status_t index_space(void *ctx,uint64_t *available);
 /// 统计恢复按文件检查余量，给原有进度留出写空间。/ Check every restore write to reserve room for existing progress.
-static pn_status_t reading_stats_admit(void){
+static pn_status_t reading_stats_admit(bool publishing){
+    if(!publishing){
+        // 旧开发版大批量恢复同一目录，给 IDLE1 留出运行时间。/ Let IDLE1 run during long legacy directory scans.
+#ifdef ESP_PLATFORM
+        vTaskDelay(1);
+#endif
+        return PN_OK;
+    }
     uint64_t available=0;
     pn_status_t s=index_space(NULL,&available);
     if(s!=PN_OK)return s;

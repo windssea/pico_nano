@@ -55,7 +55,7 @@ static void monthly(pn_media_t *media){
     assert(month.day_ms[30]==1000);
     cleanup(root);
 }
-static pn_status_t deny_restore(void){return PN_LIMIT;}
+static pn_status_t deny_restore(bool publishing){return publishing?PN_LIMIT:PN_OK;}
 int main(void){
     char path[]="/tmp/pn-reading-XXXXXX";assert(mkdtemp(path));pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,1)==PN_OK);
     pn_book_id_t a={{1}},b={{2}};pn_reading_stats_t s=fresh(&media,path);assert(!s.loaded && !s.has_book && !s.dirty);

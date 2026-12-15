@@ -32,8 +32,8 @@ typedef struct {
     pn_media_lease_t lease; ///< 调用期间必须有效 / Must remain valid during calls
     char paths[2][PN_JOURNAL_PATH_MAX]; ///< 调用方专有路径 / Caller-owned paths
 } pn_journal_files_t;
-/// 恢复新文件前检查介质余量。/ Check available capacity before restoring a file.
-typedef pn_status_t (*pn_counter_admit_fn)(void);
+/// 每行检查前允许调度，发布前另查容量。/ Yield before each row check and gate capacity before publication.
+typedef pn_status_t (*pn_counter_admit_fn)(bool publishing);
 /// 独占恢复历史统计桶，分歧原样保留。/ Recover old counter buckets exclusively, preserving divergent copies.
 pn_status_t pn_journal_restore_counters(pn_media_t *media,const char *root,pn_counter_admit_fn admit);
 /// 读取最新完整记录；错误不改输出；未知版本和I/O错误阻止猜测。

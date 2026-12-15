@@ -136,7 +136,7 @@ static bool counter_valid(const uint8_t *row){
 #define PAIR_BYTES (8u+2u*COUNTER_ROW)
 static pn_status_t publish_counter(pn_journal_files_t *files,const char *root,const uint8_t *bytes,size_t size,pn_counter_admit_fn admit){
     uint8_t check[PAIR_BYTES];size_t n;
-    pn_status_t s=admit?admit():PN_OK;
+    pn_status_t s=admit?admit(true):PN_OK;
     if(s!=PN_OK)return s;
     snprintf(files->paths[1],sizeof files->paths[1],"%s/rs.restore",root);
     s=file_write_impl(files,1,bytes,size);
@@ -188,6 +188,7 @@ static pn_status_t restore_bucket(pn_journal_files_t *files,const char *root,uns
        get_le(buf+4,4)!=len || get_le(buf+8,4)!=crc32(buf+COUNTER_HEADER,len-COUNTER_HEADER) ||
        get_le(buf+12,4)!=crc32(buf,12))return PN_CORRUPT;
     for(size_t i=COUNTER_HEADER;i<len;i+=COUNTER_ROW){
+        if(admit && (s=admit(false))!=PN_OK)return s;
         const uint8_t *row=buf+i,*id=row+24;
         if(!counter_valid(row) || id[0]%8!=index/2)return PN_CORRUPT;
         for(size_t j=COUNTER_HEADER;j<i;j+=COUNTER_ROW)

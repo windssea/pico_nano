@@ -18,7 +18,8 @@ static void check_bytes(const char *name,const uint8_t *data,size_t n){
     uint8_t bytes[384];FILE *f=fopen(name,"rb");
     assert(f && fread(bytes,1,n,f)==n && !memcmp(bytes,data,n) && fgetc(f)==EOF && !ferror(f) && !fclose(f));
 }
-static pn_status_t stop_after_archive(void){
+static pn_status_t stop_after_archive(bool publishing){
+    if(!publishing)return PN_OK;
     static unsigned calls;
     return ++calls==1?PN_OK:PN_LIMIT;
 }
