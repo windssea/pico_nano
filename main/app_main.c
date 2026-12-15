@@ -353,6 +353,7 @@ static pn_catalog_page_t *shelf_page;
 static pn_recent_snapshot_t *recent_snapshot;
 static bool recent_mode,selected_identified;
 #if PN_DEVICE_TEST_CONSOLE
+static bool cold_proof_next; ///< 仅诊断下一次旧书整源扫描 / Diagnostic full scan for the next legacy book
 static bool fresh_next,fresh_active; ///< 仅下一次归档诊断跳过状态目录 / Omit persistent state for one diagnostic archive open
 #endif
 static uint64_t selected_size; ///< 最近记录中的原书大小，快开门槛 / Source size from the recent record, gating fast opening
@@ -2382,7 +2383,7 @@ static void start_reader_impl(void){
     if(transfer.impl || usb.open)return;
     bool isolated=false;
 #if PN_DEVICE_TEST_CONSOLE
-    isolated=fresh_next && pn_book_is_archive(selected_format);
+    isolated=(fresh_next && pn_book_is_archive(selected_format)) || (cold_proof_next && selected_format==PN_BOOK_EPUB);
 #endif
     if(!isolated && !reader_active() && *selected_path){
         if(pn_hot_session_source_selected(&hot_session,&sd_media,selected_path,selected_format,selected_identified?&selected_expected:NULL,1,now_ms())){
@@ -2457,13 +2458,19 @@ static void start_reader_impl(void){
         bool fast=selected_identified && selected_size && strcmp(trust_failed_path,selected_path);
         const char *archive_state="/data/progress";
 #if PN_DEVICE_TEST_CONSOLE
-        if(isolated){
+        if(isolated && fresh_next){
             fresh_next=false;fresh_active=true;fast=false;selected_identified=false;archive_state=NULL;
             ESP_LOGI(TAG,"Isolated archive open without persistent state");
         }
 #endif
         pn_status_t status=fast?pn_epub_app_open_job_begin_trusted(&foreground_open,&pool,&sd_media,selected_path,font,"/data/progress",PN_STYLE_DEFAULT_PIXELS,now_ms(),&selected_expected,selected_size)
             :pn_epub_app_open_job_begin(&foreground_open,&pool,&sd_media,selected_path,font,archive_state,PN_STYLE_DEFAULT_PIXELS,now_ms());if(status!=PN_OK){reader_open_result(status);return;}
+#if PN_DEVICE_TEST_CONSOLE
+        if(cold_proof_next && selected_format==PN_BOOK_EPUB){
+            cold_proof_next=false;
+            ESP_LOGI(TAG,"Source proof miss injected=%d",pn_epub_diag_cold_source(&foreground_open));
+        }
+#endif
         opening_overlap_result=PN_BUSY;loading_layout_ready=false;
         // 第一轮耗时步骤之前提交反馈；字体已就绪时复用完整扫描重叠，否则只推进来源。/ Submit feedback before expensive steps; reuse full scan overlap when fonts are ready, otherwise advance sources only.
         if(need_loading){
@@ -5210,14 +5217,16 @@ static void device_task(void *arg){
          }}
         {unsigned mode;if(pn_device_test_console_take_cache(&mode)){
             if(locked || opening || reader_active())ESP_LOGW(TAG,"Bootstrap test rejected: return to idle home first");
+            else if(mode==6){fresh_next=false;cold_proof_next=true;ESP_LOGI(TAG,"Source miss armed");}
             else if(mode==4 || mode==5){
+                cold_proof_next=false;
                 if(pn_hot_session_drop_for_switch(&hot_session)==PN_OK){
                     pn_epub_diag_pause_recents(mode==4);recent_loaded=false;last_read_known=false;
                     ESP_LOGI(TAG,"Archive recent writes paused=%d",mode==4);
                 }
             }
-            else if(mode==3){fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
-            else{fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
+            else if(mode==3){cold_proof_next=false;fresh_next=true;ESP_LOGI(TAG,"Isolated archive open armed");}
+            else{cold_proof_next=false;fresh_next=false;pn_bootstrap_diag_fault(mode);ESP_LOGI(TAG,"Bootstrap test fault=%u (read-only injection)",mode);}
         }}
         if(locked)loading_preview_active=false;
         {unsigned pose;
@@ -5239,7 +5248,12 @@ static void device_task(void *arg){
             // Loading owns content routing: urgent keys/power run first; ordinary shelf contacts and background draws never reach the old page.
             if(!async_port.input_active && hardware.touch_ready){cst836u_touch_t touch={0};bool ending=false;bool valid=cst836u_read(hardware.touch,&touch)==ESP_OK && pn_device_touch_normalize(&touch,&ending)==PN_OK;int key=-1;pn_key_event_t event=pn_key_feed(&keys,touch.count,touch.x,touch.y,valid,now_ms(),&key);if(event!=PN_KEY_NONE)handle_key(key,event);}
             if(opening && available==PN_EMPTY){power_idle=0;pn_device_power_busy(PN_POWER_PRODUCT,true);(void)tick_opening();}
-            if(++background_rounds>=50u){background_rounds=0;pn_device_async_wait(&async_port,10);}else pn_device_async_wait(&async_port,1);
+            // 顺序整书校验每轮仍检查输入，每四轮让出一拍。其他加载任务保留原等待策略。
+            // Poll input every batch during sequential hashing, sleep one tick every fourth batch.
+            uint64_t hashed,total;
+            if(available==PN_EMPTY && pn_epub_app_open_job_progress(&foreground_open,&hashed,&total)==PN_OK && hashed && hashed<total){
+                if(++background_rounds>=4u){background_rounds=0;pn_device_async_wait(&async_port,1);}
+            }else if(++background_rounds>=50u){background_rounds=0;pn_device_async_wait(&async_port,10);}else pn_device_async_wait(&async_port,1);
             continue;
         }
         if(reader_active() && !locked){pn_status_t saved=epub.impl?pn_epub_app_tick(&epub,now_ms()):pn_reader_app_tick(&reader,now_ms());if(saved==PN_OK)progress_save_failed=false;else if(saved!=PN_BUSY){progress_save_failed=true;ESP_LOGW(TAG,"Pending progress save: %d",(int)saved);}}

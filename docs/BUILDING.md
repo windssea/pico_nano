@@ -42,6 +42,8 @@ python tools/agent_workbench.py report codex trial close
 
 ## 诊断版批量开书
 
+诊断模式 `cache 6` 只为下一次从最近记录打开的整书 SHA 身份 EPUB 模拟来源证明和启动包缺失，保留原进度和样式，仍计算整书和分块 SHA，不覆盖两份证明。先发 `cache 4`，再发 `cache 6`，确认开书日志 `Source proof miss injected=1`。未命中该日志的操作不计入无证明样本。此模式不清理字体、排版或 TF 缓存。
+
 为避免挤出已满的最近列表，可在无活动阅读的主页发送 PNT 命令 `cache 4`，核对日志 `Archive recent writes paused=1` 后测试。此时归档书籍仍保存阅读进度和统计，内存可预览最近项，暂停写入最近列表。退出阅读后发送 `cache 5` 并核对 `paused=0`，重启也会自动恢复。切换会先关闭已停放的热会话。此功能仅限串口诊断镜像。
 
 ## 1.4.5 正式构建（2026-12-15）

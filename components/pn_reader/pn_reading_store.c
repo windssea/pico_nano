@@ -65,7 +65,8 @@ static bool owned(const char *name,bool state){
 static unsigned retention(const char *name,bool state){
     size_t n=strlen(name);if(n>=4 && !strcmp(name+n-4,".tmp"))return 0;
     bool backup=n>=4 && !strcmp(name+n-4,".bak");
-    if(!strncmp(name+64,state?".pnbt":".pnbs",5) || !strncmp(name+64,state?".pnst":".pnsv",5))return backup?5:6;
+    if(!strncmp(name+64,state?".pnst":".pnsv",5))return backup?7:8;
+    if(!strncmp(name+64,state?".pnbt":".pnbs",5))return backup?5:6;
     return name[65]=='1'?(backup?1:2):(backup?3:4);
 }
 #define ROOM_CANDIDATES 4u
@@ -179,6 +180,12 @@ static pn_status_t admission_advance(admission_t *a){
     case ROOM_VERIFY:
         if(a->removed>=128)return PN_EMPTY;
         if(!a->kept){if(!a->eligible)return PN_EMPTY;a->phase=ROOM_OPEN;return PN_BUSY;}
+        // 空间紧张时拒绝可选缓存，不能为小帧或启动包丢失跨书来源证明。
+        // Decline optional writes under space pressure. Only another proof at quota can replace a source proof.
+        if(a->candidates[0].rank>=7){
+            const char *target=strrchr(v->target,'/');target=target?target+1:v->target;
+            if(!a->quota_cleanup || !owned(target,v->state) || retention(target,v->state)<7)return PN_EMPTY;
+        }
         s=joined(v,a->candidates[0].name,path);if(s!=PN_OK)return s;
         if(store_stat(path,&st))return PN_IO;
         // 目标变化就放弃本次快照，不能删掉换代或被替换的文件。/ Abandon a changed candidate; never delete a replaced or new-generation file.

@@ -1500,7 +1500,20 @@ typedef struct {
     bool sample; ///< 首开大归档的独立采样命名空间 / Separate sampled namespace on a large cold open
     bool bootstrap_prechecked,identity_ready,identity_only; ///< 可信命中先于中央目录，冷源仍先完整SHA / Trusted hits precede the directory, while cold sources still require full SHA
     uint64_t started,active_us,max_step_us; ///< 跨让出累计诊断，不保留栈scope / Diagnostics across yields without retained stack scopes
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+    bool cold_source; ///< 仅模拟缺少来源和启动包 / Simulate missing source and bootstrap proofs only
+#endif
 } open_job_t;
+#if defined(ESP_PLATFORM) && CONFIG_PN_TEST_CONSOLE
+bool pn_epub_diag_cold_source(pn_epub_open_job_t *job){
+    open_job_t *r=job?job->impl:NULL;
+    if(!r || !r->fast || r->bootstrap_prechecked || !memcmp(r->expected.sha256,"PNE1",4))return false;
+    r->cold_source=r->bootstrap_probed=true;return true;
+}
+static bool cold_source(const open_job_t *r){return r->cold_source;}
+#else
+static bool cold_source(const open_job_t *r){(void)r;return false;}
+#endif
 static pn_status_t bootstrap_probe(open_job_t *r){
     if(r->bootstrap_probed || !r->has_state || r->app->verify_book)return PN_EMPTY;
     pn_profile_span_t span;pn_profile_begin(&span,r->app->pool,"bootstrap.load");
@@ -1648,7 +1661,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
             r->sample=large_archive(r->app,r->source.size) &&
                 (pn_cbz_path(r->app->book_path) || !r->fast || !memcmp(r->expected.sha256,"PNE1",4));
             if(r->sample)r->fast=false;
-            if(r->fast){
+            if(r->fast && !cold_source(r)){
                 pn_book_id_t actual;pn_status_t known=pn_text_file_identity_cached(&r->source,&actual);
                 if(known==PN_CANCELLED){r->bootstrap_prechecked=false;return known;}
                 if(known!=PN_OK && known!=PN_EMPTY){r->status=known;return known;}
@@ -1669,7 +1682,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
                 pn_text_source_t wrapped;s=pn_source_blocks_capture(&r->app->blocks,r->app->pool,r->app->media,&r->app->book_lease,&r->source,&wrapped);
                 if(s==PN_OK)r->app->book_source=r->source=wrapped;
             }
-            if(!r->identity_ready && r->fast && r->has_state && pn_bootstrap_hint(r->state,&r->expected)){
+            if(!r->identity_ready && r->fast && !cold_source(r) && r->has_state && pn_bootstrap_hint(r->state,&r->expected)){
                 r->tap=(tap_t){r->source.ctx,r->source.read_at,NULL,&r->app->blocks};s=pn_identity_job_begin(&r->hash,r->app->pool,&r->tap,r->source.size,tap_read);
                 if(s==PN_CANCELLED)return s;
                 if(s!=PN_OK){r->status=s;return s;}r->identity_only=true;r->stage=2;return PN_BUSY;
@@ -1703,7 +1716,8 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
             if(r->fast && memcmp(r->app->book.sha256,r->expected.sha256,32))r->app->source_reimported=true;
             // 分步摘要也发布同代完整证明，重启后只在每书首次复核，不在随后换书时重算。/ Publish stepped full-source proof too, so only the first open per book re-hashes after reboot.
             s=pn_text_file_identity_complete(&r->app->raw_book_source,&r->app->book);if(s==PN_CANCELLED)return s;if(s!=PN_OK){r->status=s;return s;}
-            pn_source_blocks_finish(&r->app->blocks,&r->app->book);
+            // 诊断对照保留同一遍整书与分块 SHA，但不发布替代表。/ Keep both SHA passes over the same bytes without publishing a replacement table in the diagnostic control.
+            if(!cold_source(r))pn_source_blocks_finish(&r->app->blocks,&r->app->book);
             pn_identity_job_close(&r->hash);r->identity_ready=true;r->stage=r->identity_only?0:3;return PN_BUSY;
         }
     }else if(r->stage==3){
@@ -1728,7 +1742,7 @@ static pn_status_t open_job_step(pn_epub_open_job_t *job,pn_epub_app_t *out){
         else if(!r->publication.impl)s=pn_epub_job_begin(&r->publication,r->app->pool,&r->app->zip,r->app->salt);
         if(s==PN_OK && !r->app->epub.impl)s=pn_epub_job_step(&r->publication,&r->app->epub);
         if(s==PN_BUSY || s==PN_CANCELLED)return s;
-        if(s==PN_OK){r->app->bootstrap_dirty=!r->app->sampled;r->stage++;return PN_BUSY;}
+        if(s==PN_OK){r->app->bootstrap_dirty=!r->app->sampled && !cold_source(r);r->stage++;return PN_BUSY;}
     }else if(r->stage==5){
         s=open_metadata(r->app);if(s==PN_OK){r->stage++;return PN_BUSY;}
     }else if(r->stage==6){
