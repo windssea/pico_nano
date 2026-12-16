@@ -588,7 +588,7 @@ static pn_frame_t home_spine_frame(pn_frame_t *frame){
 static size_t home_spine_layout(const pn_catalog_page_t *page,binding_t *books){
     size_t count=page->count<PN_SPINES_PER_ROW?page->count:PN_SPINES_PER_ROW;
     const uint8_t face[]={0};
-    binding_layout(face,1,books,count,true);
+    binding_layout(face,1,books,count,true,false);
     return count;
 }
 static pn_status_t home_spine_row(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *o,int selected){
@@ -1413,7 +1413,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     bool bindings=!list && options->style==PN_SHELF_SPINES && count;
     binding_t books[PN_CATALOG_PAGE_MAX];
     if(bindings){
-        binding_layout(page->face_indices,page->face_count,books,count,false);
+        binding_layout(page->face_indices,page->face_count,books,count,false,true);
         for(unsigned row=0;row<BINDING_ROWS && binding_first(count,row)<count;row++)binding_background(frame,row);
     }else if(!list && options->style==PN_SHELF_WOOD){
         for(size_t first=0;first<count;first+=columns_of(options)){grid_box_t b=grid_box(first,options);ledge(frame,24,b.y+b.h+1,636);}
@@ -1422,7 +1422,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     for(size_t i=0;i<page->count && i<visible && s==PN_OK;i++){
         const pn_catalog_item_t *item=&page->items[i];if(strnlen(item->name,sizeof item->name)>=sizeof item->name)return PN_INVALID;
         bool favorite=pn_favorites_contains(options->favorite_items,item->path);
-        if(bindings)s=binding_item(item,covers,&books[i],pn_shelf_item_cover_slot(page,i),font,frame,(int)i==selected,favorite,options);
+        if(bindings)s=binding_item(item,covers,&books[i],books[i].front?pn_shelf_item_cover_slot(page,i):i,font,frame,(int)i==selected,favorite,options);
         else if(list)s=list_item(item,covers,i,font,frame,(int)i==selected,favorite,pn_read_marks_is_read(options->read_marks,item->path,item->identified || item->has_progress,item->progress));
         else s=grid_item(item,covers,i,font,frame,(int)i==selected,favorite,options);
     }
@@ -1480,7 +1480,7 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
         // 选中标记只占搁板表面三行像素。/ Focus occupies only three scanlines on the ledge.
         if(before>=0)binding_clear_focus(frame,(unsigned)before/PN_SPINES_PER_ROW);
         if(after>=0){
-            binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,visible,false);
+            binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,visible,false,true);
             binding_focus(frame,&books[after]);
         }
         return PN_OK;
@@ -1686,7 +1686,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         if(y<LIST_Y)return -1;
         if(!options->list_mode && options->style==PN_SHELF_SPINES){
             size_t cap=pn_shelf_capacity(options),count=page->count<cap?page->count:cap;
-            binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,count,false);
+            binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,count,false,true);
             return binding_hit(books,count,x,y);
         }
         {int slot=import_slot(page,options,true);if(slot>=0){grid_box_t b=grid_box((size_t)slot,options);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return PN_SHELF_IMPORT;}}

@@ -103,5 +103,34 @@ int main(int argc,char **argv){
         assert(covers->state[0]==PN_COVER_READY && !memcmp(oracle,covers->pixels[0],PN_COVER_BYTES));
         assert(!pool.used && !pn_media_active(&media));
     }
+    // 24 本交替来源覆盖所有半字节和槽边界，重绑尾页后旧书背不可见。/ Alternate sources across all strip boundaries, then rebind a short page.
+    {
+        pn_cover_work_t work={0};bool changed=false;pn_frame_t strip;
+        memset(page,0,sizeof *page);page->count=page->per_page=PN_CATALOG_PAGE_MAX;
+        page->face_count=2;page->face_indices[0]=1;page->face_indices[1]=12;
+        for(size_t i=0;i<page->count;i++){
+            page->items[i].format=i%2?PN_BOOK_EPUB:PN_BOOK_TXT;
+            snprintf(page->items[i].path,sizeof page->items[i].path,"%s",argv[i%2?1:2]);
+        }
+        assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,NULL,&changed)==PN_OK);
+        current=0;
+        while(pn_shelf_covers_pending(covers,page)){
+            pn_status_t result=step(&work,covers,page,&pool,&media,&changed);
+            assert((result==PN_BUSY || result==PN_OK) && current<65536);
+        }
+        for(size_t i=0;i<page->count;i++){
+            if(i==1 || i==12){assert(!pn_shelf_spine_frame(covers,i,&strip));continue;}
+            assert(pn_shelf_spine_frame(covers,i,&strip));
+            size_t bytes=strip.stride*strip.height;
+            if(i==0)memcpy(marker,strip.pixels,bytes);
+            if(i==3){memcpy(oracle,strip.pixels,bytes);assert(memcmp(marker,oracle,bytes));}
+            assert(!memcmp(i%2?oracle:marker,strip.pixels,bytes));
+        }
+        pn_cover_work_abort(&work);
+        page->count=1;page->face_count=1;page->face_indices[0]=0;
+        assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,NULL,&changed)==PN_OK);
+        for(size_t i=0;i<PN_CATALOG_PAGE_MAX;i++)assert(!pn_shelf_spine_frame(covers,i,&strip));
+        assert(!pool.used && !pn_media_active(&media));
+    }
     free(marker);free(oracle);free(covers);free(page);puts("cover work: independent full-image oracle, no provisional slots, per-phase cancel/USB cleanup and media-epoch barriers passed");return 0;
 }

@@ -202,18 +202,49 @@ static const pn_catalog_item_t *page_slot_item(const pn_catalog_page_t *page,siz
     size_t index=pn_shelf_face_cover_slots(page)?page->face_indices[slot]:slot;
     return index<page->count?&page->items[index]:NULL;
 }
+// 3–10 号槽各存三条，11 号槽逐本解码及写回，12 号继续阅读不变。/ Slots 3–10 hold three strips each, 11 stages decoding and writes, 12 remains continue-reading.
+enum { SPINE_STAGE=PN_COVER_SLOT_LAST-1, STRIP_W=92, STRIP_H=168, STRIP_BYTES=STRIP_W*STRIP_H/2 };
+_Static_assert(3*STRIP_BYTES<=PN_COVER_BYTES && (SPINE_STAGE-PN_SPINE_ROWS)*3>=PN_CATALOG_PAGE_MAX,"Spine storage");
+static uint8_t *strip_pixels(const pn_shelf_covers_t *c,size_t i){
+    return (uint8_t *)c->pixels[PN_SPINE_ROWS+i/3]+(i%3)*STRIP_BYTES;
+}
+bool pn_shelf_spine_frame(const pn_shelf_covers_t *c,size_t i,pn_frame_t *frame){
+    if(!c || !frame || i>=PN_CATALOG_PAGE_MAX || !(c->spine_ready&(1u<<i)))return false;
+    return pn_frame_bind(frame,strip_pixels(c,i),STRIP_BYTES,STRIP_W,STRIP_H);
+}
+static void spine_store(pn_shelf_covers_t *c){
+    // 保留中央 140×256，最终按书脊内框再居中裁。/ Keep the central 140x256 and crop to each binding at paint time.
+    const uint8_t *src=c->pixels[SPINE_STAGE];
+    uint8_t *dst=strip_pixels(c,c->spine_next);
+    for(int y=0;y<STRIP_H;y++)for(int x=0;x<STRIP_W;x++){
+        int sum=0,n=0;
+        for(int v=y*PN_COVER_HEIGHT/STRIP_H;v<(y+1)*PN_COVER_HEIGHT/STRIP_H;v++)
+            for(int u=22+x*140/STRIP_W;u<22+(x+1)*140/STRIP_W;u++){
+                sum+=(src[v*(PN_COVER_WIDTH/2)+u/2]>>((u&1)*4))&15;n++;
+            }
+        uint8_t g=(uint8_t)((sum+n/2)/n);
+        if(x&1){*dst|=(uint8_t)(g<<4);dst++;}else *dst=g;
+    }
+    c->spine_ready|=1u<<c->spine_next;
+}
 static const pn_catalog_item_t *slot_item(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page,size_t slot){
     if(slot==PN_COVER_SLOT_LAST)return covers->has_last?&covers->last:NULL;
+    if(slot==SPINE_STAGE && covers->spine_active && page && covers->spine_next<page->count)
+        return &page->items[covers->spine_next];
     return page_slot_item(page,slot);
 }
-bool pn_shelf_covers_pending(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page){
+static bool slots_pending(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page){
     if(!covers || !page || page->count>PN_CATALOG_PAGE_MAX)return false;
     for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++)if(slot_item(covers,page,i) && covers->state[i]==PN_COVER_PENDING)return true;
     return false;
 }
+bool pn_shelf_covers_pending(const pn_shelf_covers_t *covers,const pn_catalog_page_t *page){
+    return slots_pending(covers,page) || (covers && page && page->count<=PN_CATALOG_PAGE_MAX && covers->spine_next<page->count && page->per_page==PN_CATALOG_PAGE_MAX && page->face_count);
+}
 void pn_shelf_covers_reset(pn_shelf_covers_t *covers,const pn_catalog_page_t *page){
     if(!covers)return;
     covers->resident_valid=covers->resident_deferred=0;covers->resident_media=NULL;covers->resident_epoch=covers->resident_media_id=0;
+    covers->spine_next=PN_CATALOG_PAGE_MAX;covers->spine_ready=0;covers->spine_active=false;
     covers->cache_dirty=0;
     for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++){
         // page为NULL表示停止全部提取，包括继续阅读槽。/ A NULL page stops all extraction, including the continue-reading slot.
@@ -531,6 +562,14 @@ pn_status_t pn_shelf_covers_bind(pn_shelf_covers_t *c,const pn_catalog_page_t *p
         resident_preserve(c,items,i);c->resident_valid&=(uint16_t)~(1u<<i);c->cache_dirty&=(uint16_t)~(1u<<i);
         memset(&c->display[i],0,sizeof c->display[i]);c->state[i]=coverable(items[i])?PN_COVER_PENDING:PN_COVER_NONE;c->reason[i]=PN_EMPTY;
     }
+    c->spine_ready=0;c->spine_active=false;c->spine_next=PN_CATALOG_PAGE_MAX;
+    if(page->per_page==PN_CATALOG_PAGE_MAX && page->face_count && page->face_count<=PN_SPINE_ROWS){
+        c->spine_next=0;
+        for(size_t i=PN_SPINE_ROWS;i<=SPINE_STAGE;i++){
+            c->resident_valid&=(uint16_t)~(1u<<i);c->cache_dirty&=(uint16_t)~(1u<<i);
+            c->state[i]=PN_COVER_NONE;
+        }
+    }
     c->resident_deferred=(uint16_t)(c->cache_dirty&c->resident_valid&~wanted);c->cache_dirty&=wanted;c->has_last=last!=NULL;if(last)c->last=*last;
     if(cache_dir)for(size_t i=0;i<=PN_COVER_SLOT_LAST;i++)if((keyed&(1u<<i)) && c->state[i]==PN_COVER_PENDING){
         cover_key_t key=decode_key(keys[i]);s=resident_load(c,items[i],&key,i,pool,media,&lease,cache_dir,changed);if(s==PN_STALE_MEDIA)break;
@@ -611,22 +650,52 @@ static pn_status_t covers_idle(pn_cover_write_t *write,pn_cover_work_t *work,pn_
         return s==PN_CANCELLED || s==PN_STALE_MEDIA?s:PN_BUSY;
     }
     // 产品先提取所有可见结论，再写缓存，慢fsync不能挡住下一张封面。/ Extract all visible outcomes before persisting product caches, so slow fsync cannot delay the next cover.
-    if(work && pn_shelf_covers_pending(covers,page))return covers_step(write,work,covers,page,pool,media,cache_dir,salt,budget,changed);
+    if(work && slots_pending(covers,page))return covers_step(write,work,covers,page,pool,media,cache_dir,salt,budget,changed);
     // 新输入释放写入暂存后，同页已验证像素可重新快照，不再解码。/ After input releases staging, snapshot verified pixels again on the same page without decoding.
     for(size_t i=0;cache_dir && i<=PN_COVER_SLOT_LAST;i++)if(covers->cache_dirty&(1u<<i)){
         const pn_catalog_item_t *item=slot_item(covers,page,i);cover_key_t now;uint8_t encoded[KEY_BYTES];pn_status_t s=item?cover_key(media,item,&now):PN_EMPTY;
         if(s==PN_OK)encode_key(encoded,&now);
         if(s!=PN_OK || memcmp(encoded,covers->cache_key[i],sizeof encoded)){
+            if(i==SPINE_STAGE && covers->spine_active){
+                covers->spine_ready&=~(1u<<covers->spine_next);*changed=true;
+            }
             covers->cache_dirty&=(uint16_t)~(1u<<i);if(item)covers->state[i]=PN_COVER_PENDING;return PN_BUSY;
         }
         cover_key_t key=decode_key(covers->cache_key[i]);s=cover_write_begin(write,pool,media,cache_dir,item,&key,covers->state[i],covers->reason[i],covers->pixels[i],&covers->display[i],covers->cache_budget[i],i);
         if(s!=PN_OK)covers->cache_dirty&=(uint16_t)~(1u<<i);
         return s==PN_STALE_MEDIA || s==PN_CANCELLED?s:PN_BUSY;
     }
+    // 展开书和继续阅读优先；写回完成才让下一本复用暂存。/ Serve faces and continue-reading first, recycling staging only after persistence.
+    if(work && covers->spine_next<page->count){
+        if(covers->spine_active){
+            covers->resident_valid&=(uint16_t)~(1u<<SPINE_STAGE);
+            covers->state[SPINE_STAGE]=PN_COVER_NONE;
+            covers->spine_active=false;covers->spine_next++;
+        }
+        while(covers->spine_next<page->count){
+            size_t i=covers->spine_next;
+            if(coverable(&page->items[i]) && pn_shelf_item_cover_slot(page,i)==SIZE_MAX){
+                covers->spine_active=true;covers->state[SPINE_STAGE]=PN_COVER_PENDING;
+                memset(&covers->display[SPINE_STAGE],0,sizeof covers->display[0]);
+                return PN_BUSY;
+            }
+            covers->spine_next++;
+        }
+        return PN_OK;
+    }
     return covers_step(write,work,covers,page,pool,media,cache_dir,salt,budget,changed);
 }
 pn_status_t pn_shelf_covers_idle(pn_cover_write_t *write,pn_shelf_covers_t *covers,const pn_catalog_page_t *page,pn_pool_t *pool,pn_media_t *media,const char *cache_dir,const uint8_t salt[16],size_t budget,bool *changed){return covers_idle(write,NULL,covers,page,pool,media,cache_dir,salt,budget,changed);}
-pn_status_t pn_shelf_covers_work(pn_cover_work_t *work,pn_shelf_covers_t *covers,const pn_catalog_page_t *page,pn_pool_t *pool,pn_media_t *media,const char *cache_dir,const uint8_t salt[16],size_t budget,bool *changed){if(!work)return PN_INVALID;return covers_idle(&work->writer,work,covers,page,pool,media,cache_dir,salt,budget,changed);}
+pn_status_t pn_shelf_covers_work(pn_cover_work_t *work,pn_shelf_covers_t *covers,const pn_catalog_page_t *page,pn_pool_t *pool,pn_media_t *media,const char *cache_dir,const uint8_t salt[16],size_t budget,bool *changed){
+    if(!work)return PN_INVALID;
+    pn_status_t status=covers_idle(&work->writer,work,covers,page,pool,media,cache_dir,salt,budget,changed);
+    // 只发布完整缩图，写盘尚未完成时也能合并补绘。/ Publish complete strips before deferred writes finish.
+    if(status==PN_OK && covers->spine_active && covers->spine_next<page->count){
+        *changed=covers->state[SPINE_STAGE]==PN_COVER_READY;
+        if(*changed)spine_store(covers);
+    }
+    return status;
+}
 bool pn_shelf_cover_frame(const pn_shelf_covers_t *covers,size_t index,pn_frame_t *frame){
     if(!covers || !frame || index>PN_COVER_SLOT_LAST || covers->state[index]!=PN_COVER_READY)return false;
     return pn_frame_bind(frame,(uint8_t *)covers->pixels[index],PN_COVER_BYTES,PN_COVER_WIDTH,PN_COVER_HEIGHT);

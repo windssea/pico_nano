@@ -43,7 +43,7 @@ static inline unsigned pn_cover_idle_delay_ms(const pn_catalog_page_t *page){
 static inline bool pn_shelf_face_cover_slots(const pn_catalog_page_t *page){
     return page && (page->face_count || page->per_page==PN_CATALOG_PAGE_MAX);
 }
-/// 书脊页仅加载朝前的书，其他页面依书目顺序加载。/ Spine pages load only face-out books; other pages use catalog order.
+/// 书脊页仅为展开书保留完整槽。/ Only face-out books retain full slots on spine pages.
 static inline size_t pn_shelf_page_cover_count(const pn_catalog_page_t *page){
     if(!page)return 0;
     if(pn_shelf_face_cover_slots(page))return page->face_count<=PN_SPINE_ROWS?page->face_count:0;
@@ -78,7 +78,13 @@ typedef struct {
     uint64_t resident_writes[PN_COVER_SLOT_LAST+1]; ///< 各槽来源键验证时介质的替换租约计数；未变则书与旁图不可能变化 / Per-slot media replacing-lease count when its source key was verified; unchanged means the book and sidecars cannot have changed
     uint16_t resident_valid; ///< 路径、来源键和当前像素/结论一致的槽 / Slots whose path, source key and current pixels/outcome agree
     uint16_t resident_deferred; ///< 离页暂停的待写资格，重绑回来再写 / Pending persistence paused off-page, resumed when rebound
+    uint32_t spine_ready; ///< 当前页已验证的书背位图 / Verified spine strips by page index
+    uint8_t spine_next; ///< 待处理书目下标，满页上限表示结束 / Next catalog index or page capacity when done
+    bool spine_active; ///< 临时整图槽正在服务收起书 / Temporary full slot serves a closed book
 } pn_shelf_covers_t;
+
+/// 借用当前绑定页的书背像素，重绑后失效。/ Borrow spine pixels until the next page bind.
+bool pn_shelf_spine_frame(const pn_shelf_covers_t *covers,size_t index,pn_frame_t *frame);
 
 typedef struct {
     pn_book_display_t display; ///< 完整来源复核后的标题/作者 / Title and author after complete source checks
