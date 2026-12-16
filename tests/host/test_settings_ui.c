@@ -48,7 +48,7 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
         bool is_top_tab=(cmd>=PN_SETUI_KEYS_TAB && cmd<PN_SETUI_KEYS_TAB+4)
             || (cmd>=PN_SETUI_ABOUT_TAB && cmd<PN_SETUI_ABOUT_TAB+2)
             || (cmd>=PN_SETUI_NET_TAB && cmd<PN_SETUI_NET_TAB+2)
-            || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB
+            || cmd==PN_SETUI_LOCK_TAB || cmd==PN_SETUI_FONTS_TAB || cmd==PN_SETUI_SHELF_TAB
             || (pn_settings_ui_screen(ui)==4 && cmd==PN_SETUI_FONTS)
             || (pn_settings_ui_screen(ui)==5 && cmd==PN_SETUI_WALLPAPER);
         if(is_top_tab)assert(max_y[i]-min_y[i]+2>=72);
@@ -466,7 +466,7 @@ int main(int argc,char **argv){
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_STANDARD)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_DARK)>pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW));
      assert(pn_home_banner_shade(4,PN_HOME_BANNER_DEPTH_RAW)==4);}
-    assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,910)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,1010)==PN_SETUI_HOME_BANNER);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_FONTS_TAB,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,200,630)==PN_SETUI_HOME_MOTTO && pn_settings_ui_hit(&ui,200,720)==PN_SETUI_HOME_BANNER);
     {
         int taps[][2]={{580,90},{75,450},{240,230},{75,450}};
         for(unsigned i=0;i<4;i++){
@@ -482,10 +482,10 @@ int main(int argc,char **argv){
     }
     {const int xs[]={260,370,480,590};
      for(unsigned i=0;i<PN_HOME_RECENT_COUNT;i++){
-         int cmd=pn_settings_ui_hit(&ui,xs[i],1088);
+         int cmd=pn_settings_ui_hit(&ui,xs[i],856);
          assert(cmd==PN_SETUI_HOME_RECENT_STYLE+(int)i && pn_settings_ui_event(&ui,cmd,present,NULL)==PN_OK && ui.home.recent_style==i);
      }
-     assert(pn_settings_ui_hit(&ui,540,1150)==PN_SETUI_HOME_RHYTHM+1);
+     assert(pn_settings_ui_hit(&ui,540,962)==PN_SETUI_HOME_RHYTHM+1);
      assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM+1,present,NULL)==PN_OK);
      pn_home_prefs_t hp={0};assert(pn_home_prefs_load_dir(&media,root,&hp)==PN_OK && hp.recent_style==PN_HOME_RECENT_MINIMAL && hp.rhythm==PN_HOME_RHYTHM_MONTH);
      assert(pn_settings_ui_event(&ui,PN_SETUI_HOME_RECENT_STYLE,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_HOME_RHYTHM,present,NULL)==PN_OK);}
@@ -723,36 +723,58 @@ int main(int argc,char **argv){
     assert(ui.shelf.columns==3 && ui.shelf.style==PN_SHELF_DEFAULT);
     assert(pn_settings_ui_event(&ui,PN_SETUI_APPEARANCE,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==4);
     {
+        assert(pn_settings_ui_event(&ui,PN_SETUI_FONTS_TAB,present,NULL)==PN_OK);
         static const int app_cmds[]={
-            PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,
+            PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,PN_SETUI_SHELF_TAB,
             PN_SETUI_SYSTEM_SIZE,PN_SETUI_SYSTEM_SIZE+1,PN_SETUI_SYSTEM_SIZE+2,
             PN_SETUI_SYSTEM_DEPTH,PN_SETUI_SYSTEM_DEPTH+1,PN_SETUI_SYSTEM_DEPTH+2,
-            PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,
-            PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER,
             PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,PN_SETUI_QUICK_OPEN,
             PN_SETUI_HOME_RECENT_STYLE,PN_SETUI_HOME_RECENT_STYLE+1,PN_SETUI_HOME_RECENT_STYLE+2,PN_SETUI_HOME_RECENT_STYLE+3,
             PN_SETUI_HOME_RHYTHM,PN_SETUI_HOME_RHYTHM+1
         };
         scan_settings_hitboxes(&ui,app_cmds,sizeof app_cmds/sizeof app_cmds[0]);
     }
-    assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_FONTS_TAB);
-    assert(pn_settings_ui_hit(&ui,590,284)==PN_SETUI_SYSTEM_SIZE+2);
-    assert(pn_settings_ui_hit(&ui,590,348)==PN_SETUI_SYSTEM_DEPTH+2);
+    assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_SHELF_TAB);
+    assert(pn_settings_ui_hit(&ui,590,324)==PN_SETUI_SYSTEM_SIZE+2);
+    assert(pn_settings_ui_hit(&ui,590,422)==PN_SETUI_SYSTEM_DEPTH+2);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+2,present,NULL)==PN_OK);
     pn_home_prefs_t appearance;
     assert(pn_home_prefs_load_dir(&media,root,&appearance)==PN_OK && appearance.ui_depth==2 && appearance.ui_size==0);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+1,present,NULL)==PN_OK);
-    assert(pn_settings_ui_hit(&ui,310,456)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,456)==PN_SETUI_COLUMNS+1);
-    assert(pn_settings_ui_hit(&ui,100,570)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,570)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,570)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,724)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,724)==PN_SETUI_STYLE_PAPER);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SHELF_TAB,present,NULL)==PN_OK);
+    const int shelf_cmds[]={PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,PN_SETUI_SHELF_TAB,PN_SETUI_QUICK_OPEN,
+        PN_SETUI_COLUMNS,PN_SETUI_COLUMNS+1,PN_SETUI_STYLE,PN_SETUI_STYLE+1,PN_SETUI_STYLE+2,PN_SETUI_STYLE+3,PN_SETUI_STYLE_PAPER};
+    scan_settings_hitboxes(&ui,shelf_cmds,sizeof shelf_cmds/sizeof *shelf_cmds);
+    assert(pn_settings_ui_hit(&ui,310,320)==PN_SETUI_COLUMNS && pn_settings_ui_hit(&ui,550,320)==PN_SETUI_COLUMNS+1);
+    assert(pn_settings_ui_hit(&ui,100,470)==PN_SETUI_STYLE && pn_settings_ui_hit(&ui,330,470)==PN_SETUI_STYLE+1 && pn_settings_ui_hit(&ui,550,470)==PN_SETUI_STYLE+2 && pn_settings_ui_hit(&ui,100,640)==PN_SETUI_STYLE+3 && pn_settings_ui_hit(&ui,550,640)==PN_SETUI_STYLE_PAPER);
     assert(pn_settings_ui_hit(&ui,340,646)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
     for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE+PN_SHELF_SPINES,present,NULL)==PN_OK);
+    // 每种可见组合隐藏后再开启，禁用项不可命中或绕过。/ Hide and restore each combination, including direct command rejection.
+    for(unsigned i=0;i<4;i++){
+        unsigned flags=(i^(i>>1))*2;
+        if(i)assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,110,i==2?1050:950),present,NULL)==PN_OK);
+        for(unsigned hidden=0;hidden<2;hidden++){
+            pn_shelf_prefs_t stored;
+            assert(pn_settings_load_shelf(&media,root,&stored)==PN_OK && stored.columns==4);
+            uint8_t slot=stored.landscape_appearance[PN_SHELF_SPINES];
+            assert((slot&3)<=2 && (slot>>2)<=2 && pn_spine_flags(slot)==flags+hidden);
+            if(hidden){
+                assert(pn_settings_ui_hit(&ui,110,950)<0 && pn_settings_ui_hit(&ui,110,1050)<0);
+                assert(pn_settings_ui_event(&ui,PN_SETUI_SPINE+2,present,NULL)==PN_EMPTY);
+            }
+            assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,110,856),present,NULL)==PN_OK);
+        }
+    }
+    assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,520,1050),present,NULL)==PN_OK && !ui.shelf.landscape_appearance[PN_SHELF_SPINES]);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE_PAPER,present,NULL)==PN_OK && pn_settings_ui_hit(&ui,110,950)<0);
     pn_shelf_prefs_t prefs;assert(pn_settings_load_shelf(&media,root,&prefs)==PN_OK && prefs.columns==4 && prefs.style==PN_SHELF_PAPER);
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_COLUMNS,present,NULL)==PN_BUSY && ui.shelf.columns==4);
     assert(pn_media_release(&media,&writer)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && ui.active);
     assert(pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL)==PN_OK && !ui.active);pn_settings_ui_close(&ui);pn_settings_ui_close(&ui);assert(!pool.used && !pool.live);
-    /* 验证无闪烁直达打开（has_initial_screen）：直接打开 界面与书架 / 锁屏与唤醒 / 全局排版样式页签，返回时回到设置首页。
+    /* 验证无闪烁直达打开（has_initial_screen）：直接打开 书架 / 锁屏与唤醒 / 全局排版样式页签，返回时回到设置首页。
      * Verify zero-flash direct open (has_initial_screen): Appearance / Lock / Global Style Tab 1, and Back returns to Settings root. */
     {
         pn_settings_snapshot_t snap={.has_initial_screen=true,.initial_screen=PN_SETUI_APPEARANCE};

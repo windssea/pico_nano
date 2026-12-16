@@ -350,8 +350,8 @@ static pn_status_t draw_screen(fm_t *f,pn_font_manage_screen_t screen){
         size_t rows=fm_list_rows(f);
         s=pn_w_header(&f->ui,&f->canvas,f->tabbed?"< 设置":"< 返回",f->tabbed?"字体与界面":"字体管理",NULL);
         if(s==PN_OK && f->tabbed){
-            static const char *const tabs[2]={"字体管理","界面与书架"};
-            s=pn_w_tabs(&f->ui,&f->canvas,tabs,2u,0u,PN_W_TABS_Y,PN_W_TABS_H);
+            static const char *const tabs[3]={"字体","界面","书架"};
+            s=pn_w_tabs(&f->ui,&f->canvas,tabs,3u,0u,PN_W_TABS_Y,PN_W_TABS_H);
         }
         // 上方“当前字体”：系统字体（界面）与阅读字体（未单独设置的书），各带重置按钮恢复固件字体；下方TF卡字体都是备选。
         // Top "current fonts": the system font (UI) and the reading font (books without their own choice), each with a reset to the firmware face; TF-card fonts below are alternates.
@@ -537,7 +537,7 @@ pn_status_t pn_font_manage_event(pn_font_manage_t *ui,int command,pn_font_manage
         f->message[0]=0;
         if(command==PN_FMU_BACK){ui->request=0;ui->active=false;return PN_OK;}
         if(command==PN_FMU_TAB_FONTS && f->tabbed)return PN_OK;
-        if(f->tabbed && pn_ui_landscape() && command>=PN_APPEARANCE_NAV && command<PN_APPEARANCE_NAV+PN_APPEARANCE_COUNT){
+        if(f->tabbed && command>=PN_APPEARANCE_NAV && command<PN_APPEARANCE_NAV+PN_APPEARANCE_COUNT){
             if(command!=PN_APPEARANCE_NAV+PN_APPEARANCE_FONTS){ui->request=command;ui->active=false;}
             return PN_OK;
         }
@@ -611,9 +611,10 @@ int pn_font_manage_hit(const pn_font_manage_t *ui,int x,int y){
     if(ui->screen==PN_FMU_LIST){
         if(pn_w_settings_header_hit(x,y,false)==1)return PN_FMU_BACK;
         if(f->tabbed){
-            int tab=pn_w_tabs_hit(2u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
+            int tab=pn_w_tabs_hit(3u,PN_W_TABS_Y,PN_W_TABS_H,x,y);
             if(tab==0)return PN_FMU_TAB_FONTS;
-            if(tab==1)return PN_FMU_TAB_APPEARANCE;
+            if(tab==1)return PN_APPEARANCE_NAV+PN_APPEARANCE_DISPLAY;
+            if(tab==2)return PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF;
         }
         if(x<32 || x>=652)return -1;
         int default_y=fm_default_card_y(f),list_y=fm_list_row_y(f);

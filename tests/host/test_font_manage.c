@@ -1,5 +1,6 @@
 /* 字体管理页：列表/坏字体/详情/全局默认/删除确认/占用/删除后阅读回退。/ Font management: list/bad font/detail/global default/delete confirm/busy/reading fallback after deletion. */
 #include "pn_font_manage.h"
+#include "pn_appearance_nav.h"
 #include "pn_reader_app.h"
 #include <assert.h>
 #include <stdio.h>
@@ -94,15 +95,15 @@ int main(int argc,char **argv){
     assert(pn_font_manage_event(&ui,PN_FMU_ROW+2,present,NULL)==PN_OK && ui.screen==PN_FMU_DETAIL);
     assert(pn_font_manage_hit(&ui,500,1000)==-1 && pn_font_manage_event(&ui,PN_FMU_DELETE,present,NULL)==PN_UNSUPPORTED && ui.screen==PN_FMU_DETAIL && access(protected_path,F_OK)==0);
     assert(pn_font_manage_event(&ui,PN_FMU_CONFIRM,present,NULL)==PN_EMPTY && access(protected_path,F_OK)==0);pn_font_manage_close(&ui);assert(!pool.live);
-    /* V2 字体与界面双页签模式：验证 2 页签命中、5 行列表布局、切换请求与全屏热区互不重叠。
-     * V2 Fonts & UI tabbed mode: verify 2-tab hit boxes, 5-row list layout, switch request, and full-screen disjoint hit scan. */
+    /* V2 字体与界面三页签模式：验证 3 页签命中、5 行列表布局、切换请求与全屏热区互不重叠。
+     * V2 Fonts & UI tabbed mode: verify 3-tab hit boxes, 5-row list layout, switch request, and full-screen disjoint hit scan. */
     assert(pn_font_manage_open_tabbed(&ui,&pool,&sd,fonts,&internal,state,true,present,NULL)==PN_OK && ui.active && ui.presented && ui.screen==PN_FMU_LIST);
-    assert(pn_font_manage_hit(&ui,186,162)==PN_FMU_TAB_FONTS && pn_font_manage_hit(&ui,496,162)==PN_FMU_TAB_APPEARANCE);
+    assert(pn_font_manage_hit(&ui,186,162)==PN_FMU_TAB_FONTS && pn_font_manage_hit(&ui,496,162)==PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF);
     assert(pn_font_manage_hit(&ui,600,280)==-1 && pn_font_manage_hit(&ui,600,380)==-1);
     assert(pn_font_manage_hit(&ui,100,520)==PN_FMU_ROW && pn_font_manage_hit(&ui,100,620)==PN_FMU_ROW+1 && pn_font_manage_hit(&ui,100,720)==PN_FMU_ROW+2 && pn_font_manage_hit(&ui,100,820)==-1);
     {
         static const int fmu_cmds[]={
-            PN_FMU_BACK,PN_FMU_TAB_FONTS,PN_FMU_TAB_APPEARANCE,
+            PN_FMU_BACK,PN_FMU_TAB_FONTS,PN_APPEARANCE_NAV+PN_APPEARANCE_DISPLAY,PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF,
             PN_FMU_ROW,PN_FMU_ROW+1,PN_FMU_ROW+2,
         };
         enum { NF=(int)(sizeof fmu_cmds/sizeof fmu_cmds[0]) };
@@ -120,14 +121,14 @@ int main(int argc,char **argv){
         for(int i=0;i<NF;i++){
             assert(mx0[i]>=0 && mx1[i]<684 && my0[i]>=0 && my1[i]<1216);
             assert(mx1[i]-mx0[i]+2>=36 && my1[i]-my0[i]+2>=36);
-            if(fmu_cmds[i]==PN_FMU_TAB_FONTS || fmu_cmds[i]==PN_FMU_TAB_APPEARANCE)assert(my1[i]-my0[i]+2>=72);
+            if(fmu_cmds[i]==PN_FMU_TAB_FONTS || fmu_cmds[i]>=PN_APPEARANCE_NAV+PN_APPEARANCE_DISPLAY)assert(my1[i]-my0[i]+2>=72);
         }
         for(int i=0;i<NF;i++)for(int j=i+1;j<NF;j++)assert(mx1[i]<mx0[j]||mx1[j]<mx0[i]||my1[i]<my0[j]||my1[j]<my0[i]);
     }
     assert(pn_font_manage_event(&ui,PN_FMU_TAB_FONTS,present,NULL)==PN_OK && ui.request==0);
     assert(pn_font_manage_event(&ui,PN_FMU_ROW+2,present,NULL)==PN_OK && ui.screen==PN_FMU_DETAIL);
-    assert(pn_font_manage_event(&ui,PN_FMU_BACK,present,NULL)==PN_OK && ui.screen==PN_FMU_LIST && pn_font_manage_hit(&ui,496,162)==PN_FMU_TAB_APPEARANCE);
-    assert(pn_font_manage_event(&ui,PN_FMU_TAB_APPEARANCE,present,NULL)==PN_OK && ui.request==PN_FMU_TAB_APPEARANCE && !ui.active);
+    assert(pn_font_manage_event(&ui,PN_FMU_BACK,present,NULL)==PN_OK && ui.screen==PN_FMU_LIST && pn_font_manage_hit(&ui,496,162)==PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF);
+    assert(pn_font_manage_event(&ui,PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF,present,NULL)==PN_OK && ui.request==PN_APPEARANCE_NAV+PN_APPEARANCE_SHELF && !ui.active);
     pn_font_manage_close(&ui);assert(!pool.live);
     /* 打开时逐分配失败完全回收。/ Every allocation failure while opening fully recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,6u*1024u*1024u,NULL,NULL,NULL));assert(pn_font_manage_open(&ui,&probe,&sd,fonts,&internal,state,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_font_manage_close(&ui);

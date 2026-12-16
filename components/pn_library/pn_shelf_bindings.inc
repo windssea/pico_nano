@@ -116,7 +116,7 @@ typedef struct {
     grid_box_t face,print,label; ///< 书脊触区、封面和题签 / Book hit area, front print and title panel
     int source_x,source_w,width,row; ///< 原型裁片、所占宽度与层 / Prototype slice, occupied width and tier
     int sine,cosine; ///< 绕下方支点的定点旋转，1024 表示 1 / Fixed-point rotation around the lower corner, one equals 1024
-    bool front,light_ink; ///< 正面书和浅色字 / Front-facing book and light lettering
+    bool front,light_ink,plain; ///< 正面书、浅色字与无描边 / Face-out, light ink and plain text
     bool library,paper; ///< 书库专用装帧和原型纸签 / Library-only binding and original paper label
 } binding_t;
 
@@ -279,9 +279,19 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
     }
 }
 
-// 沿用原纸口、包边和题签，图案在弧面两侧逐渐淡出。/ Fade the print into the curved edges, preserving page tops, trim and labels.
+// 先从相邻布面补齐原题签，再叠加封面。/ Restore cloth from the margins before printing the cover.
 static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t *covers,size_t index){
     grid_box_t f=b->face,l=b->label;
+    if(b->paper){
+        // 在题签下方取同列原纹理，镜像重复以延续弧面和花纸。/ Mirror the cloth below the label along each column to retain curvature and marbling.
+        int bottom=l.y+l.h+4,span=f.y+f.h-6-bottom;
+        if(span>0)for(int y=bottom-1;y>=l.y-4;y--){
+            int d=(bottom-1-y)%(2*span);
+            int source=bottom+(d<span?d:2*span-1-d);
+            for(int x=l.x-3;x<l.x+l.w+3;x++)pn_frame_pixel(frame,x,y,pn_frame_get(frame,x,source));
+        }
+    }
+    l=b->label=(grid_box_t){f.x+4,f.y+22,f.w-8,f.h-46};
     pn_frame_t src;
     if(pn_shelf_spine_frame(covers,index,&src)){
         int h=f.h-22,w=f.w-8;
@@ -289,7 +299,6 @@ static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t
         if(sw>src.width){sw=src.width;sh=sw*h/w;}
         for(int y=0;y<h;y++)for(int x=0;x<w;x++){
             int px=f.x+4+x,py=f.y+16+y;
-            if(b->paper && px>=l.x-1 && px<l.x+l.w+1 && py>=l.y-1 && py<l.y+l.h+1)continue;
             int edge=x<w-1-x?x:w-1-x;
             if(y<edge)edge=y;
             if(h-1-y<edge)edge=h-1-y;
@@ -305,14 +314,14 @@ static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t
 }
 
 // 单次光栅，局部膨胀一像素，保留抗锯齿。/ Rasterize once, dilate by one pixel and preserve antialiasing.
-static pn_status_t binding_glyph(pn_font_t *font,pn_frame_t *label,const char *text,int cx,int base,bool pale){
+static pn_status_t binding_glyph(pn_font_t *font,pn_frame_t *label,const char *text,int cx,int base,bool pale,bool plain){
     uint8_t pixels[32*32/2]={0};pn_frame_t mask;
     pn_frame_bind(&mask,pixels,sizeof pixels,32,32);
     pn_status_t st=pn_w_text_ex(font,&mask,text,1,24,30,PN_ALIGN_CENTER,15,false);
     if(st!=PN_OK)return st;
     for(int y=1;y<31;y++)for(int x=1;x<31;x++){
         int a=pn_frame_get(&mask,x,y),outer=a;
-        for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+        if(!plain)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
             int v=pn_frame_get(&mask,x+dx,y+dy);if(v>outer)outer=v;
         }
         if(!outer)continue;
@@ -360,7 +369,7 @@ static pn_status_t binding_title(pn_font_t *font,pn_frame_t *frame,const binding
             glyph[1]=title[c.end];st=pn_text_next(&r,&c);if(st!=PN_OK)return st;
         }
         const char *text=k+1==visible && c.end<source.size?"…":glyph;
-        if(b->library)st=binding_glyph(font,&label,text,f.x+f.w/2,base,b->light_ink);
+        if(b->library)st=binding_glyph(font,&label,text,f.x+f.w/2,base,b->light_ink,b->plain);
         else st=pn_w_text_ex(font,&label,text,
                         f.x,base,f.w,PN_ALIGN_CENTER,ink,false);
     }
@@ -368,6 +377,40 @@ static pn_status_t binding_title(pn_font_t *font,pn_frame_t *frame,const binding
 }
 
 
+// 纸签保留约四分之一的布面明暗。边缘逐渐透底，纤维按书内坐标取样，不随重画变化。
+// Keep about a quarter of the cloth contrast. Feather the edges and anchor fine fibers to the book.
+static void binding_paper(pn_frame_t *frame,grid_box_t l){
+    const int width=34;
+    int x0=l.x+(l.w-width)/2;
+    for(int y=0;y<l.h;y++){
+        int end=y<l.h-1-y?y:l.h-1-y;
+        for(int x=0;x<width;x++){
+            int side=x<width-1-x?x:width-1-x;
+            int fade=side<end?side:end;
+            int alpha=fade>=4?10:2+fade*2;
+            unsigned grain=(unsigned)(y*193+(x+y%5)/5*83)*2654435761u;
+            int fiber=(int)(grain>>29)-3;
+            int base=pn_frame_get(frame,x0+x,l.y+y);
+            int paper=(86+2*base+fiber+4)/8;
+            pn_frame_pixel(frame,x0+x,l.y+y,(uint8_t)((base*(10-alpha)+paper*alpha+5)/10));
+        }
+    }
+}
+// 仅书库收起书应用题字选项。/ Only folded library books use the title options.
+static pn_status_t binding_letter(pn_font_t *font,pn_frame_t *frame,binding_t *b,const char *title,
+                                  const pn_shelf_covers_t *covers,size_t slot,uint8_t settings){
+    if(b->library){
+        binding_cloth(frame,b,covers,slot);
+        uint8_t flags=pn_spine_flags(settings);
+        if(flags&PN_SPINE_HIDE)return PN_OK;
+        b->plain=flags&PN_SPINE_PLAIN;
+        if(flags&PN_SPINE_PANEL){
+            binding_paper(frame,b->label);
+            b->light_ink=false;
+        }
+    }
+    return binding_title(font,frame,b,title);
+}
 static void binding_focus(pn_frame_t *frame,const binding_t *b){
     int width=b->front?62:24;
     pn_frame_rect(frame,b->face.x+(b->width-width)/2,ART_Y+native_y(tiers[b->row].foot)+6,width,3,PN_UI_INK);
@@ -418,8 +461,7 @@ static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_co
         }
     }else{
         binding_t printed=*b;
-        if(b->library)binding_cloth(frame,&printed,covers,slot);
-        st=binding_title(font,frame,&printed,title);
+        st=binding_letter(font,frame,&printed,title,covers,slot,o->landscape_appearance);
     }
     int center=f.x+f.w/2,mark=b->front?62:22;
     if(b->library)binding_badges(frame,f,favorite,pn_read_marks_is_read(o->read_marks,item->path,item->identified || item->has_progress,item->progress));
@@ -556,11 +598,7 @@ static pn_status_t land_binding_draw_one(const pn_catalog_item_t *item,const pn_
                 break;
             }
         }
-        if(tb.library){
-            if(!tb.paper){tb.label.y+=8;tb.label.h-=16;}
-            binding_cloth(frame,&tb,covers,slot);
-        }
-        if(tb.label.w>=12 && tb.label.h>=24)st=binding_title(font,frame,&tb,title);
+        if(tb.label.w>=12 && tb.label.h>=24)st=binding_letter(font,frame,&tb,title,covers,slot,o->landscape_appearance);
     }
     int cx=dest.x+dest.w/2,mark=front?52:20;
     if(!o->home)binding_badges(frame,dest,favorite,pn_read_marks_is_read(o->read_marks,item->path,item->identified || item->has_progress,item->progress));
@@ -574,6 +612,18 @@ static pn_status_t land_binding_draw_one(const pn_catalog_item_t *item,const pn_
         pn_frame_rect(frame,cx-fw/2,dest.y+dest.h+5,fw,3,PN_UI_INK);
     }
     return st;
+}
+
+pn_status_t pn_shelf_spine_preview(pn_font_t *font,pn_frame_t *frame,int x,int y,uint8_t slot){
+    static const char *const names[]={"山海之间","月落","群星来信"};
+    for(int i=0;i<3;i++){
+        int k=i==2?6:i,sx=native_x(tiers[0].cuts[k]),sy=native_y(tiers[0].top[k]);
+        binding_t b={.library=true,.face={x+i*58,y,58,162}};
+        binding_blit(frame,(grid_box_t){sx,sy,native_x(tiers[0].cuts[k+1])-sx,native_y(tiers[0].foot)-sy},b.face);
+        pn_status_t s=binding_letter(font,frame,&b,names[i],NULL,0,slot);
+        if(s!=PN_OK)return s;
+    }
+    return PN_OK;
 }
 
 /// 计算 2×2 首页单层木搁板上每本书的精确矩形（1 展开封面 + 7 书脊，绘制与命中共用）。

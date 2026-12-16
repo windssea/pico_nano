@@ -3,6 +3,8 @@
 CONFIG_PN_TEST_CONSOLE=y
 # 保留诊断INFO及阶段日志，不继承正式版WARN门槛。/ Retain diagnostic INFO and phase logs instead of the release WARN threshold.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# 在运行时统一拼接日志前缀，保留 INFO 与诊断内容。/ Share runtime log prefixes without dropping INFO or diagnostic messages.
+CONFIG_LOG_VERSION_2=y
 # 开启真实开书分段计时，仅供诊断；产品配置保持关闭。/ Enable real opening phase timings for diagnostics only; product configurations stay disabled.
 CONFIG_PN_PROFILE=y
 # 长时间串口测试不自动锁屏睡眠，电源键锁屏仍可测。/ No idle auto-lock during long serial runs; power-key locking stays testable.

@@ -27,11 +27,20 @@ with tempfile.TemporaryDirectory() as folder:
     # 不能关掉全部翻页方式（在 Tab 0 屏下三键关闭 KEY1/KEY3 时返回 PN_LIMIT=4）。/ All page-turn methods cannot be switched off.
     out=run('settings,tap:100:318,tap:580:290,back,back')
     assert 'settings command=441 status=4' in out,out
-    # V2 字体与界面双页签：点「字体与界面」先进入字体管理，顶栏切 Tab 1 无缝切到「界面与书架」，再切回 Tab 0，返回回到设置首页。
-    # V2 Fonts & UI 2-tab handoff: Fonts <-> Appearance seamlessly, Back returns to Settings root, second Back to shelf.
-    out=run('settings,tap:100:550,tap:496:162,tap:186:162,back,back,quit','--font-dir',str(fonts))
-    assert 'settings closed request=3' in out and 'font_manage command=11 status=0' in out and 'font_manage command=1 status=0 screen=0 active=0' in out,out
+    # 字体、界面、书架依次切换后回到字体，返回回到设置首页。
+    # Cycle Fonts, Display and Shelf, Back returns to Settings root, second Back to shelf.
+    out=run('settings,tap:100:550,tap:340:162,tap:550:162,tap:186:162,back,back,quit','--font-dir',str(fonts))
+    assert 'settings closed request=3' in out and 'font_manage command=1081 status=0' in out and 'settings command=1085 status=0' in out and 'font_manage command=1 status=0 screen=0 active=0' in out,out
     assert 'settings closed request=0' in out.split('font_manage command=1 ')[1],out
+    # 模拟实体键，跨进程与横竖屏恢复，隐藏时两行均不得响应。/ Simulated keys and cross-process rotation preserve disabled choices.
+    portrait='settings,tap:100:550,tap:550:162,'
+    out=run(portrait+'tap:160:640,key-left,key-home,tap:120:950,tap:120:854,key-middle-long,back','--font-dir',str(fonts))
+    for cmd in (1088,1087,1086):
+        assert out.count(f'settings command={cmd} status=0')==1,out
+    out=run('settings,tap:800:190,tap:120:412,tap:500:534,tap:500:608,tap:500:456,back,back','--orientation','landscape-l','--font-dir',str(fonts))
+    assert 'settings command=1086 status=0' in out and 'command=1087 ' not in out and 'command=1088 ' not in out,out
+    out=run(portrait+'tap:520:1050,tap:520:1050,back,back','--font-dir',str(fonts))
+    assert out.count('settings command=1079 status=0')==1,out
     # 横屏四分类直达；快捷菜单和界面样式独立保存，字体与书库可往返。/ Four landscape categories; shortcuts and display choices save independently, with a direct route back to Fonts.
     land=('--orientation','landscape-r','--font-dir',str(fonts))
     out=run('settings,tap:800:190,tap:130:262,tap:1090:175,tap:1090:254,tap:130:337,tap:500:355,tap:160:240,tap:400:460,back,tap:130:412,tap:130:183,tap:100:90,back',*land)

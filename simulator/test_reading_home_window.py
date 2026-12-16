@@ -78,23 +78,23 @@ with tempfile.TemporaryDirectory() as directory:
         return result.stdout,[p.read_bytes().split(b'\n',3)[3] for p in sorted(capture.glob('*.pgm'))]
 
     # 选中横幅并切到「浅」返回首页，验证整条浅化且左右一致。/ Pick banner and choose Light; Home renders uniformly washed.
-    out,light_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:200:630,tap:260:390,back,back,back,window-close','banner-light')
+    out,light_frames=run_banner('tap:598:1150,tap:100:550,tap:340:165,tap:200:720,tap:200:630,tap:260:390,back,back,back,window-close','banner-light')
     assert 'settings command=908 status=0' in out,out
     home_light=light_frames[-1]
     assert home_light[60*684+20]==home_light[60*684+342]==home_light[60*684+660]
     # 切到「原图」并返回首页，验证整条显著变深且左右保持原图灰阶一致，重启后仍持久化。
     # Switch to Raw and return Home; strip darkens uniformly to raw gray and persists across restart.
-    out,raw_frames=run_banner('tap:598:1150,tap:100:550,tap:200:1000,tap:596:390,back,back,back,window-close','banner-raw')
+    out,raw_frames=run_banner('tap:598:1150,tap:100:550,tap:340:165,tap:200:720,tap:596:390,back,back,back,window-close','banner-raw')
     assert 'settings command=911 status=0' in out,out
     home_raw=raw_frames[-1]
     assert home_raw[60*684+20]==home_raw[60*684+342]==home_raw[60*684+660]
     assert home_raw[60*684+342]<home_light[60*684+342]-80,(home_raw[60*684+342],home_light[60*684+342])
     out,persist_frames=run_banner('window-close','banner-persist')
     assert persist_frames[0][60*684+342]==home_raw[60*684+342]
-    banner_settings='tap:598:1150,tap:100:550,tap:200:1000'
+    banner_settings='tap:598:1150,tap:100:550,tap:340:165,tap:200:720'
     out,hidden=run_banner(f'{banner_settings},tap:602:482,back,back,back,window-close','banner-hide')
     assert 'settings command=912 status=0' in out,out
-    shown_preview,hidden_preview=hidden[3:5]
+    shown_preview,hidden_preview=hidden[4:6]
     # 自定义图预览与首页隐藏全部叠字，列表和横幅外页面保持原样。
     # The custom preview and Home hide all overlays and retain the list and the page outside the banner.
     gray=home_raw[60*684+342]
@@ -109,23 +109,23 @@ with tempfile.TemporaryDirectory() as directory:
 
     # 112% 下点击第五行之后仍能进入第六张所在的末页，并可返回第一页。
     # At 112%, the sixth image has a reachable final page after the fifth row, with working reverse paging.
-    out,large=run_banner(f'{banner_settings},back,tap:550:285,tap:200:1000,tap:200:1030,tap:500:1130,tap:200:630,tap:150:1130,tap:602:482,back,back,back,window-close','banner-large-pages')
+    out,large=run_banner(f'{banner_settings},back,tap:550:320,tap:200:720,tap:200:1030,tap:500:1130,tap:200:630,tap:150:1130,tap:602:482,back,back,back,window-close','banner-large-pages')
     actions=re.findall(r'settings command=(\d+) status=0',out)
     assert actions[-7:]==['91','92','90','912','1','1','1'],out
     assert '902' in actions and '96' in actions,out
     assert large[-1][60*684+342]>gray and large[-1][50*684:196*684]!=bytes([large[-1][60*684+342]])*(684*146)
     out,shown_restart=run_banner('window-close','banner-show-restart')
     assert shown_restart[0][50*684:196*684]==large[-1][50*684:196*684]
-    out,_=run_banner(f'{banner_settings},back,tap:260:285,back,back,window-close','banner-reset-size')
+    out,_=run_banner(f'{banner_settings},back,tap:260:320,back,back,window-close','banner-reset-size')
     assert 'settings command=900 status=0' in out,out
     # 最近记录随开书换位，点击须对应当前可见的前一册。/ Opening reorders recents; each tap must open the currently displayed book.
     out,_=run('library,tap:345:350,back,home,window-close','second-book')
     assert 'library_open name=02-another.txt' in out and 'navigation root=home count=2' in out,out
-    settings='tap:598:1150,tap:100:550'
+    settings='tap:598:1150,tap:100:550,tap:340:165'
     for label,x,hit,y,book,command in (('spines',370,210,950,'01-file-name.epub',1045),
                                        ('covers',480,132,910,'02-another.txt',1046),
                                        ('minimal',590,300,850,'01-file-name.epub',1047)):
-        out,_=run(f'{settings},tap:{x}:1088,tap:540:1150,back,back,wait:1700,tap:{hit}:{y},back,window-close',label)
+        out,_=run(f'{settings},tap:{x}:856,tap:540:964,back,back,wait:1700,tap:{hit}:{y},back,window-close',label)
         assert f'library_open name={book}' in out and f'settings command={command} status=0' in out,out
     out,_=run('wait:1700,tap:500:626,back,tap:300:850,back,window-close','styles-persist')
     assert 'stats_view open status=0' in out and 'library_open name=02-another.txt' in out,out
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as directory:
     names=[f'{i:02d}-第{i}卷的漫长书名穿过山谷和图书馆里的旧书架.txt' for i in range(1,21)]
     for i,name in enumerate(names,1):
         (books/name).write_text(f'This is volume {i}. A quiet walk through the valley.\n'*360,encoding='utf-8')
-    out,empty=run(f'{settings},tap:370:1088,tap:575:280,back,back,window-close','spines-empty')
+    out,empty=run(f'{settings},tap:370:856,tap:575:320,back,back,window-close','spines-empty')
     assert 'settings command=1045 status=0' in out and 'settings command=902 status=0' in out,out
     assert 'navigation root=home count=0' in out and 'library_open name=' not in out,out
     assert empty[-1][1050*684+342]==255

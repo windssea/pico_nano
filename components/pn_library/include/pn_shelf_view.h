@@ -96,7 +96,7 @@ typedef struct {
     bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
-    uint8_t landscape_appearance; ///< 当前样式的横屏网格覆盖 / Landscape grid overrides for the current style
+    uint8_t landscape_appearance; ///< 横屏网格或双向书脊设置 / Landscape grid or shared spine settings
     uint8_t sort; ///< pn_shelf_sort_t排列方式 / pn_shelf_sort_t library sort order
     const pn_catalog_folder_t *folder_choices; ///< 目录弹窗打开时借用目录列表 / Borrowed folder list while the picker is open.
     size_t folder_count,folder_selected,folder_focus,folder_page; ///< 列表长度、当前筛选、焦点与页码 / List length, active filter, focus and page index.
@@ -160,3 +160,5 @@ pn_status_t pn_shelf_render_with_font_file_ex(const pn_catalog_page_t *page,pn_f
 /// 控制层为焦点准备与完整绘制相同的补字作用域；纯列表标记无需打开外置字体。/ Controller prepares the same fallback scope for focus as full painting; list markers need no external font opens.
 pn_status_t pn_shelf_focus_with_font_file(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,int,int,const pn_shelf_covers_t *,pn_pool_t *,pn_media_t *,const char *,const pn_shelf_options_t *);
 
+/// 用书库装帧与字形绘制示例。/ Preview the library bindings and lettering.
+pn_status_t pn_shelf_spine_preview(pn_font_t *,pn_frame_t *,int x,int y,uint8_t slot);
