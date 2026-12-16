@@ -118,6 +118,7 @@ typedef struct {
     int sine,cosine; ///< 绕下方支点的定点旋转，1024 表示 1 / Fixed-point rotation around the lower corner, one equals 1024
     bool front,light_ink,plain; ///< 正面书、浅色字与无描边 / Face-out, light ink and plain text
     bool library,paper; ///< 书库专用装帧和原型纸签 / Library-only binding and original paper label
+    bool panel; ///< 书名背景已铺纸 / Optional title paper is present
 } binding_t;
 
 // 和纸与花纸的题签是原型中的真实纸片，文字对准纸片而非整册的中心。/ Align text with the paper labels on washi and marbled bindings.
@@ -313,28 +314,48 @@ static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t
     b->light_ink=n && sum<6*n;
 }
 
-// 单次光栅，局部膨胀一像素，保留抗锯齿。/ Rasterize once, dilate by one pixel and preserve antialiasing.
-static pn_status_t binding_glyph(pn_font_t *font,pn_frame_t *label,const char *text,int cx,int base,bool pale,bool plain){
+typedef struct {
+    int first,last; ///< 含描边的首末着墨行 / Inclusive ink rows including the outline
+} binding_ink_t;
+
+// 测量与绘制复用同一掩模和裁切规则。/ Measure and paint with identical glyph masks and clipping.
+static pn_status_t binding_glyph(pn_font_t *font,pn_frame_t *label,const char *text,int cx,int base,const binding_t *b,binding_ink_t *bounds){
     uint8_t pixels[32*32/2]={0};pn_frame_t mask;
     pn_frame_bind(&mask,pixels,sizeof pixels,32,32);
     pn_status_t st=pn_w_text_ex(font,&mask,text,1,24,30,PN_ALIGN_CENTER,15,false);
     if(st!=PN_OK)return st;
     for(int y=1;y<31;y++)for(int x=1;x<31;x++){
-        int a=pn_frame_get(&mask,x,y),outer=a;
-        if(!plain)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
-            int v=pn_frame_get(&mask,x+dx,y+dy);if(v>outer)outer=v;
+        int a=pn_frame_get(&mask,x,y),nearby=a;
+        if(!b->plain || b->panel)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+            int v=pn_frame_get(&mask,x+dx,y+dy);if(v>nearby)nearby=v;
         }
-        if(!outer)continue;
+        int outer=b->plain?a:nearby;
         int px=cx+x-16,py=base+y-24;
         if(py<0 || py>=label->height)continue;
-        int bg=pn_frame_get(label,px,py),ink=pale?15:0;
+        if(bounds){
+            if(!outer)continue;
+            if(py<bounds->first)bounds->first=py;
+            if(py>bounds->last)bounds->last=py;
+            continue;
+        }
+        // 仅在笔画邻域淡化纸下图案，不改变字重或一像素描边。/ Quiet the print near strokes without changing ink weight or outline width.
+        if(b->panel && nearby<15 && x>=2 && x<30 && y>=2 && y<30){
+            for(int d=-2;d<=2;d+=4){
+                int u=pn_frame_get(&mask,x+d,y),v=pn_frame_get(&mask,x,y+d);
+                if(u>nearby)nearby=u;
+                if(v>nearby)nearby=v;
+            }
+        }
+        if(!nearby)continue;
+        int bg=pn_frame_get(label,px,py),ink=b->light_ink?15:0;
+        if(b->panel && bg<14)bg+=((14-bg)*nearby+15)/30;
         int g=(bg*(15-outer)+(15-ink)*(outer-a)+ink*a+7)/15;
         pn_frame_pixel(label,px,py,(uint8_t)g);
     }
     return PN_OK;
 }
 
-static pn_status_t binding_title(pn_font_t *font,pn_frame_t *frame,const binding_t *b,const char *title){
+static pn_status_t binding_title(pn_font_t *font,pn_frame_t *frame,const binding_t *b,const char *title,binding_ink_t *bounds){
     grid_box_t f=b->label;
 
     // 隐去文件名的排序前缀，保留《1984》这样的原作书名。/ Omit filename sort prefixes while preserving numeric titles such as 1984.
@@ -356,29 +377,33 @@ static pn_status_t binding_title(pn_font_t *font,pn_frame_t *frame,const binding
     pn_frame_t label=*frame;
     label.pixels+=(size_t)(f.y+top)*frame->stride;
     label.height=limit-top;
+    if(bounds)*bounds=(binding_ink_t){label.height,-1};
     uint8_t ink=b->light_ink?14:PN_UI_INK;
     pn_text_source_t source={(void *)title,strlen(title),rd,NULL};pn_text_reader_t r;
     pn_status_t st=pn_text_open(&r,&source,PN_TEXT_UTF8);
     if(st==PN_OK)st=pn_font_size(font,size);
     for(int k=0;k<visible && st==PN_OK;k++){
         int base=first+k*step;
-        pn_text_char_t c;st=pn_text_next(&r,&c);if(st==PN_EMPTY)return PN_OK;if(st!=PN_OK)return st;
+        pn_text_char_t c;st=pn_text_next(&r,&c);if(st==PN_EMPTY){st=PN_OK;break;}if(st!=PN_OK)return st;
         size_t bytes=(size_t)(c.end-c.begin);char glyph[5]={0};if(bytes>4)return PN_INVALID;
         memcpy(glyph,title+c.begin,bytes);
         if(b->library && glyph[0]>='0' && glyph[0]<='9' && title[c.end]>='0' && title[c.end]<='9'){
             glyph[1]=title[c.end];st=pn_text_next(&r,&c);if(st!=PN_OK)return st;
         }
         const char *text=k+1==visible && c.end<source.size?"…":glyph;
-        if(b->library)st=binding_glyph(font,&label,text,f.x+f.w/2,base,b->light_ink,b->plain);
+        if(b->library)st=binding_glyph(font,&label,text,f.x+f.w/2,base,b,bounds);
         else st=pn_w_text_ex(font,&label,text,
                         f.x,base,f.w,PN_ALIGN_CENTER,ink,false);
+    }
+    if(bounds){
+        bounds->first+=top;
+        bounds->last+=top;
     }
     return st;
 }
 
-
-// 纸签保留约四分之一的布面明暗。边缘逐渐透底，纤维按书内坐标取样，不随重画变化。
-// Keep about a quarter of the cloth contrast. Feather the edges and anchor fine fibers to the book.
+// 纸签保留约一半的布面明暗。边缘逐渐透底，纤维按书内坐标取样，不随重画变化。
+// Keep about half of the cloth contrast. Feather the edges and anchor fine fibers to the book.
 static void binding_paper(pn_frame_t *frame,grid_box_t l){
     const int width=34;
     int x0=l.x+(l.w-width)/2;
@@ -391,7 +416,7 @@ static void binding_paper(pn_frame_t *frame,grid_box_t l){
             unsigned grain=(unsigned)(y*193+(x+y%5)/5*83)*2654435761u;
             int fiber=(int)(grain>>29)-3;
             int base=pn_frame_get(frame,x0+x,l.y+y);
-            int paper=(86+2*base+fiber+4)/8;
+            int paper=(57+4*base+fiber+4)/8;
             pn_frame_pixel(frame,x0+x,l.y+y,(uint8_t)((base*(10-alpha)+paper*alpha+5)/10));
         }
     }
@@ -402,14 +427,25 @@ static pn_status_t binding_letter(pn_font_t *font,pn_frame_t *frame,binding_t *b
     if(b->library){
         binding_cloth(frame,b,covers,slot);
         uint8_t flags=pn_spine_flags(settings);
-        if(flags&PN_SPINE_HIDE)return PN_OK;
+        if((flags&PN_SPINE_HIDE) || !*title)return PN_OK;
         b->plain=flags&PN_SPINE_PLAIN;
+        b->panel=false;
         if(flags&PN_SPINE_PANEL){
-            binding_paper(frame,b->label);
+            binding_ink_t ink;
+            pn_status_t st=binding_title(font,frame,b,title,&ink);
+            if(st!=PN_OK || ink.first>ink.last)return st;
+            // 每端留两行纸芯与四行柔边，长标题限于原题字区。/ Keep two solid and four feathered rows per end within the title area.
+            grid_box_t paper=b->label;
+            int start=ink.first>6?ink.first-6:0;
+            int stop=ink.last+7<paper.h?ink.last+7:paper.h;
+            paper.y+=start;
+            paper.h=stop-start;
+            binding_paper(frame,paper);
+            b->panel=true;
             b->light_ink=false;
         }
     }
-    return binding_title(font,frame,b,title);
+    return binding_title(font,frame,b,title,NULL);
 }
 static void binding_focus(pn_frame_t *frame,const binding_t *b){
     int width=b->front?62:24;
