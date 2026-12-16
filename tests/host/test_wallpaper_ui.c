@@ -276,6 +276,8 @@ int main(int argc,char **argv){
         assert(pn_media_acquire(&internal,PN_MEDIA_READ,&rw)==PN_OK);
         assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==1);
         for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_angle(r,k>=2,(k&1)!=0)==k);
+        // 先绑定新读租约，再检查原版日志。/ Rebind to the new read lease before checking the stock journal.
+        assert(!pn_journal_files_init(&files,&internal,&rw,a,b,&io));
         pn_record_t record;
         assert(!pn_journal_load(&io,&record) && record.size==6 && record.payload[4]==1 && record.payload[5]==1);
         assert(pn_media_release(&internal,&rw)==PN_OK);
