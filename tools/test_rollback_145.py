@@ -11,7 +11,7 @@ def build(work, name, source):
     """同一夹具分别链接两个独立核心。/ Link the same fixture against two independent cores."""
     folder = work / name
     subprocess.run(["cmake", "-S", work, "-B", folder, "-G", "Ninja",
-                    f"-DPN_ROOT={source}", "-DPN_SANITIZERS=ON",
+                    f"-DPN_ROOT={source}", f"-DPN_CURRENT={int(source == ROOT)}", "-DPN_SANITIZERS=ON",
                     f"-DFIXTURE={ROOT / 'tests/host/rollback_145.c'}"], check=True)
     subprocess.run(["cmake", "--build", folder, "--target", "roundtrip"], check=True)
     return folder / "roundtrip"
@@ -35,6 +35,9 @@ project(rollback C)
 include(${PN_ROOT}/cmake/pn_host.cmake)
 add_executable(roundtrip ${FIXTURE})
 target_compile_options(roundtrip PRIVATE -UNDEBUG)
+if(PN_CURRENT)
+    target_compile_definitions(roundtrip PRIVATE PN_CURRENT=1)
+endif()
 target_link_libraries(roundtrip PRIVATE pn_core)
 """, encoding="utf-8")
         old = build(work, "old", stock)

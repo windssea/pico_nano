@@ -2,6 +2,7 @@
  * 每一步由独立版本进程执行，只接收空白测试目录。/ Each version runs one step in a disposable fixture.
  */
 #include "pn_reading_stats.h"
+#include "pn_wallpaper.h"
 #include "pn_epub_bookmarks.h"
 #include "pn_highlights.h"
 #include "pn_recent.h"
@@ -35,6 +36,23 @@ int main(int argc,char **argv){
         assert(!pn_media_release(&media,&read) && !pool.used);
         puts("torn latest slots recovered");return 0;
     }
+    // 新版保存角度，原版仍可修改开关。/ Stock can toggle flags without losing newer angles.
+    pn_wallpaper_store_t wall;
+    assert(!pn_wallpaper_store_init(&wall,&media,"./wall.a","./wall.b"));
+    pn_media_lease_t wl;
+    assert(!pn_media_acquire(&media,PN_MEDIA_READ,&wl));
+#ifdef PN_CURRENT
+    pn_wallpaper_rotation_t rot;
+    assert(!pn_wallpaper_rotation_load(&wall,&wl,&rot) && rot.flags==1 && rot.angles==(step==2?0:192));
+    assert(!pn_media_release(&media,&wl));
+    assert(!pn_wallpaper_rotation_change(&wall,2,true,3,&rot) && rot.angles==192);
+    assert(!pn_wallpaper_rotation_change(&wall,1,false,-1,&rot) && !rot.flags);
+#else
+    uint8_t flags;
+    assert(!pn_wallpaper_rotation_load(&wall,&wl,&flags) && !flags);
+    assert(!pn_media_release(&media,&wl));
+    assert(!pn_wallpaper_rotation_toggle(&wall,1,&flags) && flags==1);
+#endif
     assert(stats.book.ms==(step-1)*1000 && stats.book.turns==step-1);
     pn_reading_stats_gate(&stats,1,true,true,1792339200000ULL);
     pn_reading_stats_gate(&stats,1001,false,true,1792339201000ULL);

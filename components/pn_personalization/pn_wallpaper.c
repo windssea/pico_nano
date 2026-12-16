@@ -448,14 +448,14 @@ pn_status_t pn_wallpaper_mask_relocate(const pn_wallpaper_store_t *store,const p
     return result;
 }
 
-static pn_status_t rotation_files(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_journal_files_t *files,pn_journal_io_t *io){
+static pn_status_t rotation_files(const pn_wallpaper_store_t *store,bool angles,const pn_media_lease_t *lease,pn_journal_files_t *files,pn_journal_io_t *io){
     if(!store || !store->media || !lease)return PN_INVALID;
     const char *slash=strrchr(store->slots[0],'/');
     if(!slash)return PN_INVALID;
     int prefix=(int)(slash-store->slots[0]);
     char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];
-    int na=snprintf(a,sizeof a,"%.*s/rotation.a",prefix,store->slots[0]);
-    int nb=snprintf(b,sizeof b,"%.*s/rotation.b",prefix,store->slots[0]);
+    int na=snprintf(a,sizeof a,"%.*s/%s.a",prefix,store->slots[0],angles?"angles":"rotation");
+    int nb=snprintf(b,sizeof b,"%.*s/%s.b",prefix,store->slots[0],angles?"angles":"rotation");
     if(na<0 || nb<0 || (size_t)na>=sizeof a || (size_t)nb>=sizeof b)return PN_LIMIT;
     return pn_journal_files_init(files,store->media,lease,a,b,io);
 }
@@ -464,7 +464,8 @@ static unsigned angle_shift(bool landscape,bool mask){return (landscape?4u:0u)+(
 uint8_t pn_wallpaper_rotation_angle(pn_wallpaper_rotation_t rotation,bool landscape,bool mask){
     return (uint8_t)((rotation.angles>>angle_shift(landscape,mask))&3u);
 }
-static pn_status_t rotation_read(const pn_journal_io_t *io,pn_wallpaper_rotation_t *out){
+static pn_status_t rotation_read(const pn_journal_io_t *io,pn_wallpaper_rotation_t *out,bool *legacy){
+    *legacy=false;
     pn_record_t record;
     pn_status_t status=pn_journal_load(io,&record);
     if(status==PN_EMPTY){*out=(pn_wallpaper_rotation_t){0};return PN_OK;}
@@ -473,23 +474,48 @@ static pn_status_t rotation_read(const pn_journal_io_t *io,pn_wallpaper_rotation
     unsigned v=record.payload[4];
     if(v!=1 && v!=2)return PN_UNSUPPORTED;
     if(record.size!=5+v || record.payload[5]>(PN_WALLPAPER_ROTATE_WALL|PN_WALLPAPER_ROTATE_MASK))return PN_CORRUPT;
+    *legacy=v==2;
     *out=(pn_wallpaper_rotation_t){record.payload[5],v==2?record.payload[6]:0};
     return PN_OK;
 }
-pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_wallpaper_rotation_t *out){
+// 开关保持 1.4.5 可读，角度独立提交。/ Keep flags readable by 1.4.5 and commit angles separately.
+static pn_status_t read_angles(const pn_journal_io_t *io,pn_wallpaper_rotation_t *out){
+    pn_record_t record;
+    pn_status_t status=pn_journal_load(io,&record);
+    if(status==PN_EMPTY)return PN_OK;
+    if(status!=PN_OK)return status;
+    if(record.size!=6 || memcmp(record.payload,"PNWA",4))return PN_CORRUPT;
+    if(record.payload[4]!=1)return PN_UNSUPPORTED;
+    out->angles=record.payload[5];
+    return PN_OK;
+}
+static pn_status_t load_rotation(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_wallpaper_rotation_t *out,bool *legacy){
     if(!out)return PN_INVALID;
     pn_journal_files_t files;pn_journal_io_t io;
-    pn_status_t status=rotation_files(store,lease,&files,&io);
-    return status==PN_OK?rotation_read(&io,out):status;
+    pn_status_t status=rotation_files(store,false,lease,&files,&io);
+    if(status==PN_OK)status=rotation_read(&io,out,legacy);
+    if(status==PN_OK)status=rotation_files(store,true,lease,&files,&io);
+    return status==PN_OK?read_angles(&io,out):status;
+}
+pn_status_t pn_wallpaper_rotation_load(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,pn_wallpaper_rotation_t *out){
+    bool legacy;
+    return load_rotation(store,lease,out,&legacy);
+}
+static pn_status_t save_rotation_part(const pn_wallpaper_store_t *store,const pn_media_lease_t *lease,bool angles,uint8_t value){
+    pn_journal_files_t files;pn_journal_io_t io;
+    pn_status_t status=rotation_files(store,angles,lease,&files,&io);
+    if(status!=PN_OK)return status;
+    const uint8_t payload[]={'P','N','W',angles?'A':'R',1,value};
+    return pn_journal_save(&io,payload,sizeof payload);
 }
 pn_status_t pn_wallpaper_rotation_change(const pn_wallpaper_store_t *store,uint8_t flag,bool landscape,int angle,pn_wallpaper_rotation_t *out){
     if(!store || !store->media || !out || angle < -1 || angle>3 || (flag!=PN_WALLPAPER_ROTATE_WALL && flag!=PN_WALLPAPER_ROTATE_MASK))return PN_INVALID;
     pn_media_lease_t lease;
     pn_status_t status=pn_media_acquire(store->media,PN_MEDIA_WRITE,&lease);
     if(status!=PN_OK)return status;
-    pn_journal_files_t files;pn_journal_io_t io;pn_wallpaper_rotation_t next;
-    status=rotation_files(store,&lease,&files,&io);
-    if(status==PN_OK)status=rotation_read(&io,&next);
+    pn_wallpaper_rotation_t next;
+    bool legacy;
+    status=load_rotation(store,&lease,&next,&legacy);
     if(status==PN_OK){
         uint8_t old=next.angles;
         if(angle<0)next.flags^=flag;
@@ -498,10 +524,12 @@ pn_status_t pn_wallpaper_rotation_change(const pn_wallpaper_store_t *store,uint8
             next.angles=(uint8_t)((old&~(3u<<shift))|((unsigned)angle<<shift));
         }
         if(angle<0 || old!=next.angles){
-            const uint8_t payload[]={'P','N','W','R',2,next.flags,next.angles};
-            status=pn_journal_save(&io,payload,sizeof payload);
+            // 旧候选 v2 的角度须先落盘，再改写开关。/ Preserve candidate v2 angles before replacing its flags.
+            if(angle>=0 || legacy)status=save_rotation_part(store,&lease,true,next.angles);
+            if(status==PN_OK && (angle<0 || legacy))status=save_rotation_part(store,&lease,false,next.flags);
             pn_wallpaper_rotation_t check;
-            if(status!=PN_OK && rotation_read(&io,&check)==PN_OK && check.flags==next.flags && check.angles==next.angles)status=PN_OK;
+            if(status!=PN_OK && load_rotation(store,&lease,&check,&legacy)==PN_OK && !legacy &&
+               check.flags==next.flags && check.angles==next.angles)status=PN_OK;
         }
         if(status==PN_OK)*out=next;
     }

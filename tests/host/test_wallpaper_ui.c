@@ -265,6 +265,10 @@ int main(int argc,char **argv){
         assert(pn_journal_save(&io,old,sizeof old)==PN_OK);
         pn_wallpaper_rotation_t r;
         assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==3 && !r.angles);
+        // 旧候选的角度在分离日志前仍可读取。/ Read candidate angles before splitting the journal.
+        const uint8_t candidate[]={'P','N','W','R',2,3,12};
+        assert(!pn_journal_save(&io,candidate,sizeof candidate));
+        assert(!pn_wallpaper_rotation_load(&store,&rw,&r) && r.flags==3 && r.angles==12);
         assert(pn_media_release(&internal,&rw)==PN_OK);
         for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_change(&store,(k&1)?2:1,k>=2,k,&r)==PN_OK);
         assert(pn_wallpaper_rotation_change(&store,2,false,-1,&r)==PN_OK && r.flags==1);
@@ -272,6 +276,8 @@ int main(int argc,char **argv){
         assert(pn_media_acquire(&internal,PN_MEDIA_READ,&rw)==PN_OK);
         assert(pn_wallpaper_rotation_load(&store,&rw,&r)==PN_OK && r.flags==1);
         for(int k=0;k<4;k++)assert(pn_wallpaper_rotation_angle(r,k>=2,(k&1)!=0)==k);
+        pn_record_t record;
+        assert(!pn_journal_load(&io,&record) && record.size==6 && record.payload[4]==1 && record.payload[5]==1);
         assert(pn_media_release(&internal,&rw)==PN_OK);
     }
     free(px);assert(!pool.used && !pool.live);printf("wallpaper ui ok presents=%d attempts=%zu\n",presents,attempts);return 0;
