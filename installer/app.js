@@ -232,9 +232,93 @@ function renderDictionaryCards() {
   }
 }
 
-/// 渲染 PicoNano 共享素材库（分类标签、模拟阅读页叠加预览、字体试看、放大灯箱与 Gitee 加速整包下载）。
-/// Render the PicoNano shareable assets gallery (category tabs, simulated e-ink previews, font preview, lightbox, and Gitee pack download).
-const shareState = { activeId: null, checker: false, loadedFonts: new Set() };
+/// 渲染 PicoNano 资源中心（统一分类标签：开源字体、离线词典与共享素材，单次仅展示一个类型并支持分页展开）。
+/// Render the PicoNano resource hub (unified category tabs: open-source fonts, offline dictionaries, and shared assets, one type at a time with pagination).
+const SHARE_PAGE_SIZE = 12;
+const OPEN_SOURCE_FONT_COUNT = 8;
+const SHARE_TAB_ORDER = ["font", "dict", "mask", "wallpaper", "background", "banner", "cover", "book"];
+const shareState = { activeId: "font", checker: false, loadedFonts: new Set(), visibleCount: SHARE_PAGE_SIZE, fontStyle: "all" };
+const moduleState = { active: "intro" };
+
+const MODULE_HASH_TARGETS = {
+  intro: "intro",
+  top: "intro",
+  features: "intro",
+  changelog: "intro",
+  flash: "flash",
+  installation: "flash",
+  connection: "flash",
+  plan: "flash",
+  "installation-status": "flash",
+  "after-install": "flash",
+  help: "flash",
+  resources: "resources",
+};
+
+/// 切换顶层主模块（介绍 / 刷机 / 资源），并按需同步哈希或滚动到目标锚点。
+/// Switch the active top-level module (intro / flash / resources), optionally syncing the URL hash or scrolling to an anchor.
+function setActiveModule(moduleName, { updateHash = true, resourceId = null, scrollTarget = null } = {}) {
+  const next = ["intro", "flash", "resources"].includes(moduleName) ? moduleName : "intro";
+  moduleState.active = next;
+  for (const panel of (document.querySelectorAll?.(".module-view[data-module]") || [])) {
+    const isCurrent = panel.dataset.module === next;
+    panel.hidden = !isCurrent;
+    panel.classList?.toggle("is-active", isCurrent);
+  }
+  for (const tab of (document.querySelectorAll?.(".module-tab[data-module-tab]") || [])) {
+    const isCurrent = tab.dataset.moduleTab === next;
+    tab.setAttribute("aria-selected", isCurrent ? "true" : "false");
+  }
+  if (next === "resources" && resourceId && state.manifest?.share) {
+    renderShareCategory(state.manifest.share, resourceId);
+  }
+  if (updateHash && typeof history !== "undefined" && typeof history.replaceState === "function" && typeof location !== "undefined") {
+    const hash = next === "resources"
+      ? (resourceId ? `#resources/${resourceId}` : "#resources")
+      : next === "flash" ? (scrollTarget ? `#${scrollTarget}` : "#installation")
+      : (scrollTarget && scrollTarget !== "intro" ? `#${scrollTarget}` : "#intro");
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+  }
+  if (typeof window !== "undefined") {
+    const targetEl = scrollTarget ? $(scrollTarget) : null;
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+}
+
+/// 根据当前 URL 哈希激活对应模块及资源子分类。
+/// Resolve the current URL hash into the owning module and optional resource category.
+function syncModuleFromHash() {
+  if (typeof location === "undefined") return;
+  const raw = String(location.hash || "").replace(/^#/, "").trim();
+  if (!raw) {
+    setActiveModule("intro", { updateHash: false });
+    return;
+  }
+  if (raw.startsWith("resources/")) {
+    const catId = raw.slice("resources/".length);
+    setActiveModule("resources", { updateHash: false, resourceId: catId });
+    return;
+  }
+  const owner = MODULE_HASH_TARGETS[raw] || "intro";
+  const scrollTarget = ["features", "changelog", "connection", "help"].includes(raw) ? raw : null;
+  setActiveModule(owner, { updateHash: false, scrollTarget });
+}
+
+/// 按字形风格筛选开源中文字体卡片。
+/// Filter the open-source Chinese font directory cards by typographic style.
+function setOpenFontStyleFilter(style) {
+  shareState.fontStyle = style || "all";
+  for (const btn of (document.querySelectorAll?.("#font-style-filters button[data-font-style]") || [])) {
+    btn.setAttribute("aria-pressed", btn.dataset.fontStyle === shareState.fontStyle ? "true" : "false");
+  }
+  for (const card of (document.querySelectorAll?.("#open-fonts-grid .font-dir-card") || [])) {
+    card.hidden = shareState.fontStyle !== "all" && card.dataset.fontStyle !== shareState.fontStyle;
+  }
+}
 
 function setLightboxBackdrop(mode) {
   const stage = $("lightbox-stage");
@@ -292,24 +376,37 @@ function loadShareFontPreview(item, familyName, sampleNode) {
   }).catch(() => {});
 }
 
-function renderShareCategory(share, catId) {
+function renderShareCategory(share, catId, { resetPage = true } = {}) {
   const categories = share?.categories || [];
-  const cat = categories.find((c) => c.id === catId) || categories.find((c) => c.count > 0) || categories[0];
-  if (!cat) return;
-  shareState.activeId = cat.id;
+  const isDict = catId === "dict";
+  const cat = isDict ? null : (categories.find((c) => c.id === catId) || categories.find((c) => c.id === "font") || categories.find((c) => c.count > 0) || categories[0]);
+  if (!isDict && !cat) return;
+  const activeId = isDict ? "dict" : cat.id;
+  if (resetPage || shareState.activeId !== activeId) shareState.visibleCount = SHARE_PAGE_SIZE;
+  shareState.activeId = activeId;
 
   const tabs = $("share-tabs");
   if (tabs) {
-    for (const btn of tabs.querySelectorAll('button[role="tab"]')) {
-      const selected = btn.dataset.catId === cat.id;
+    for (const btn of (tabs.querySelectorAll?.('button[role="tab"]') || [])) {
+      const selected = btn.dataset.catId === activeId;
       btn.setAttribute("aria-selected", selected ? "true" : "false");
     }
   }
 
+  const galleryPanel = $("share-gallery-panel");
+  const openFontsPanel = $("open-fonts-panel");
+  const dictPanel = $("dict-panel");
+  if (galleryPanel) galleryPanel.hidden = isDict;
+  if (openFontsPanel) openFontsPanel.hidden = activeId !== "font";
+  if (dictPanel) dictPanel.hidden = !isDict;
+  if (isDict) return;
+
   const toolbar = $("share-toolbar");
   if (toolbar) {
     toolbar.hidden = false;
-    $("share-cat-title").textContent = `${cat.title}（${cat.count} 项）`;
+    $("share-cat-title").textContent = cat.id === "font"
+      ? `内置补字与托管字库（${cat.count} 项）`
+      : `${cat.title}（${cat.count} 项）`;
     $("share-cat-badge").textContent = cat.badge || cat.title;
     $("share-cat-desc").textContent = cat.description || "";
     $("share-cat-target").textContent = `设备导入位置：${cat.uploadTarget || ""}`;
@@ -339,6 +436,9 @@ function renderShareCategory(share, catId) {
   grid.replaceChildren();
   grid.dataset.mode = cat.previewMode || "wallpaper";
 
+  const moreWrap = $("share-more-wrap");
+  if (moreWrap) moreWrap.hidden = true;
+
   if (!cat.items || !cat.items.length) {
     const empty = document.createElement("div");
     empty.className = "share-empty";
@@ -352,7 +452,8 @@ function renderShareCategory(share, catId) {
     return;
   }
 
-  cat.items.forEach((item, index) => {
+  const visibleItems = cat.items.slice(0, shareState.visibleCount);
+  visibleItems.forEach((item, index) => {
     const card = document.createElement("article");
     card.className = `share-card is-${cat.kind}`;
 
@@ -432,8 +533,17 @@ function renderShareCategory(share, catId) {
     dl.className = "share-dl-link";
     dl.href = item.path;
     dl.download = item.name;
-    dl.textContent = cat.kind === "image" ? "下载原图" : "下载文件";
+    dl.textContent = cat.kind === "image" ? "下载原图" : "本站下载";
     actions.append(dl);
+    if (cat.kind === "font" && item.giteeUrl) {
+      const giteeDl = document.createElement("a");
+      giteeDl.className = "share-dl-link";
+      giteeDl.href = item.giteeUrl;
+      giteeDl.target = "_blank";
+      giteeDl.rel = "noopener noreferrer";
+      giteeDl.textContent = "Gitee 直下 ↗";
+      actions.append(giteeDl);
+    }
     if (cat.kind === "font" && item.licensePath) {
       const lic = document.createElement("a");
       lic.className = "share-preview-link";
@@ -455,6 +565,13 @@ function renderShareCategory(share, catId) {
     card.append(info);
     grid.append(card);
   });
+
+  const remaining = cat.items.length - visibleItems.length;
+  if (moreWrap && remaining > 0) {
+    moreWrap.hidden = false;
+    const moreBtn = $("share-load-more");
+    if (moreBtn) moreBtn.textContent = `显示更多（剩余 ${remaining} 项）`;
+  }
 }
 
 function renderShareGallery() {
@@ -465,25 +582,47 @@ function renderShareGallery() {
   const giteeHome = $("share-gitee-home");
   if (giteeHome && share.giteeReleaseUrl) giteeHome.href = share.giteeReleaseUrl;
 
+  const byId = new Map(share.categories.map((cat) => [cat.id, cat]));
+  const dictCount = (state.manifest?.dictionaries || []).length || 3;
+  const tabDefs = [];
+  for (const id of SHARE_TAB_ORDER) {
+    if (id === "dict") {
+      tabDefs.push({ id: "dict", label: "离线词典", count: dictCount });
+      continue;
+    }
+    const cat = byId.get(id);
+    if (!cat) continue;
+    const count = id === "font" ? (cat.count || 0) + OPEN_SOURCE_FONT_COUNT : (cat.count || 0);
+    const label = id === "font" ? "开源字体" : cat.title;
+    tabDefs.push({ id: cat.id, label, count });
+  }
+
   tabs.replaceChildren();
-  for (const cat of share.categories) {
+  for (const def of tabDefs) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.role = "tab";
     btn.className = "share-tab";
-    btn.dataset.catId = cat.id;
+    btn.dataset.catId = def.id;
     btn.setAttribute("aria-selected", "false");
     const label = document.createElement("span");
-    label.textContent = cat.title;
+    label.textContent = def.label;
     const count = document.createElement("span");
     count.className = "share-tab-count";
-    count.textContent = String(cat.count || 0);
+    count.textContent = String(def.count);
     btn.append(label, count);
-    btn.addEventListener("click", () => renderShareCategory(share, cat.id));
+    btn.addEventListener("click", () => {
+      renderShareCategory(share, def.id);
+      if (moduleState.active === "resources" && typeof history !== "undefined" && typeof history.replaceState === "function") {
+        history.replaceState(null, "", `#resources/${def.id}`);
+      }
+    });
     tabs.append(btn);
   }
-  const initial = share.categories.find((c) => c.count > 0) || share.categories[0];
-  if (initial) renderShareCategory(share, initial.id);
+  const initialId = shareState.activeId && (shareState.activeId === "dict" || byId.has(shareState.activeId))
+    ? shareState.activeId
+    : "font";
+  renderShareCategory(share, initialId);
 }
 
 function renderRelease() {
@@ -576,6 +715,7 @@ async function init() {
   renderChangelogHistory();
   renderDictionaryCards();
   renderShareGallery();
+  syncModuleFromHash();
   const select = $("release");
   select.addEventListener("change", () => {
     state.plan = null;
@@ -865,8 +1005,30 @@ $("clear-nvs").addEventListener("change", () => { if (!state.busy && state.devic
 $("initialize-storage").addEventListener("change", () => { if (!state.busy && state.device?.reads) { try { buildPlan(); } catch (error) { fail(error); } } });
 $("share-backdrop-toggle")?.addEventListener("click", () => {
   shareState.checker = !shareState.checker;
-  if (state.manifest?.share) renderShareCategory(state.manifest.share, shareState.activeId);
+  if (state.manifest?.share) renderShareCategory(state.manifest.share, shareState.activeId, { resetPage: false });
 });
+$("share-load-more")?.addEventListener("click", () => {
+  shareState.visibleCount += SHARE_PAGE_SIZE;
+  if (state.manifest?.share) renderShareCategory(state.manifest.share, shareState.activeId, { resetPage: false });
+});
+for (const tab of (document.querySelectorAll?.(".module-tab[data-module-tab]") || [])) {
+  tab.addEventListener("click", () => setActiveModule(tab.dataset.moduleTab));
+}
+for (const link of (document.querySelectorAll?.("a[data-nav-module]") || [])) {
+  link.addEventListener("click", (event) => {
+    event?.preventDefault?.();
+    const href = String(link.getAttribute?.("href") || "");
+    const rawTarget = href.startsWith("#") ? href.slice(1) : "";
+    const scrollTarget = ["features", "changelog", "connection", "help"].includes(rawTarget) ? rawTarget : null;
+    setActiveModule(link.dataset.navModule, { resourceId: link.dataset.navResource || null, scrollTarget });
+  });
+}
+for (const btn of (document.querySelectorAll?.("#font-style-filters button[data-font-style]") || [])) {
+  btn.addEventListener("click", () => setOpenFontStyleFilter(btn.dataset.fontStyle));
+}
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("hashchange", syncModuleFromHash);
+}
 $("lightbox-close")?.addEventListener("click", () => $("share-lightbox")?.close?.());
 $("share-lightbox")?.addEventListener("click", (event) => {
   if (event.target === $("share-lightbox")) $("share-lightbox")?.close?.();
@@ -874,4 +1036,5 @@ $("share-lightbox")?.addEventListener("click", (event) => {
 for (const btn of (document.querySelectorAll?.("#lightbox-backdrops button[data-backdrop]") || [])) {
   btn.addEventListener("click", () => setLightboxBackdrop(btn.dataset.backdrop));
 }
+syncModuleFromHash();
 init().then(syncButtons);

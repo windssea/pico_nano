@@ -171,6 +171,27 @@ class InstallerPage(unittest.TestCase):
                           if tag == "a" and attrs.get("href") == "#resources"]
         self.assertTrue(any("button" in cls and "secondary" in cls for cls in resource_jumps), resource_jumps)
 
+    def test_modular_navigation_and_open_source_chinese_font_links(self):
+        elements = Page(self.site).elements
+        ids = {attrs["id"] for _, attrs in elements if "id" in attrs}
+        for required_id in (
+            "module-intro", "module-flash", "module-resources",
+            "tab-intro", "tab-flash", "tab-resources",
+            "share-gallery-panel", "open-fonts-panel", "dict-panel",
+            "font-style-filters", "open-fonts-grid", "share-load-more",
+        ):
+            self.assertIn(required_id, ids)
+        hrefs = {attrs.get("href", "") for tag, attrs in elements if tag == "a"}
+        for expected_release in (
+            "https://github.com/lxgw/LxgwWenKai/releases",
+            "https://github.com/adobe-fonts/source-han-serif/releases",
+            "https://github.com/adobe-fonts/source-han-sans/releases",
+            "https://github.com/TrionesType/zhuque/releases",
+            "https://github.com/lxgw/LxgwNeoXiHei/releases",
+            "https://github.com/be5invis/Sarasa-Gothic/releases",
+        ):
+            self.assertIn(expected_release, hrefs)
+
 
 if __name__ == "__main__":
     unittest.main()
