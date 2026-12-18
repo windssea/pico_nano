@@ -699,7 +699,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // Management pages use a separate clean interval derived from refresh level (6/8/12), cleaning early on root-tab switches at half-interval with real GC16 instead of GL16 white-push.
     bool body_refresh=atomic_load(&reading_presentation),game_refresh=atomic_load(&sudoku_presentation);
     unsigned mgmt_limit=atomic_load(&mgmt_refresh_limit);if(mgmt_limit<4u || mgmt_limit>24u)mgmt_limit=8u;
-    unsigned tab_limit=mgmt_limit/2u;
+    unsigned tab_limit=(mgmt_limit+2u)/3u;if(tab_limit<2u)tab_limit=2u;
     bool root_switch=atomic_exchange(&mgmt_root_switch,false);
     bool mgmt_due=!reading_exit && !body_refresh && !game_refresh && (maintenance.management+1u>=mgmt_limit || (root_switch && maintenance.management+1u>=tab_limit));
     // 退出阅读已有完整整屏GC16，GC16/深清/到期维护也已指定整屏路径，均不再做内容风险与局部区域分类。
@@ -1523,7 +1523,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1592,7 +1592,7 @@ static uint64_t home_reading_key(uint64_t h,const pn_reading_summary_t *reading)
 static uint64_t shelf_render_key(void){
     uint64_t h=0x504e4d454e5531ull; // "PNMENU1"
     h=menu_hash(h,home_mode);h=menu_hash(h,entertainment);h=menu_hash(h,recent_mode);h=menu_hash(h,fav_mode);h=menu_hash(h,list_mode);h=menu_hash(h,search_mode);
-    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,shelf_prefs.landscape_appearance[shelf_prefs.style]);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
+    h=menu_hash(h,shelf_prefs.tools_hidden);h=menu_hash(h,shelf_prefs.columns);h=menu_hash(h,shelf_prefs.style);h=menu_hash(h,shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style]);h=menu_hash(h,(uint64_t)shelf_sort);h=menu_hash(h,(uint64_t)(shelf_focus+1));
     h=menu_hash_text(h,search_query);h=menu_hash(h,menu_font_epoch);h=menu_hash(h,home_prefs.ui_depth);h=menu_hash(h,home_prefs.ui_size);h=menu_hash_text(h,home_prefs.header);
     if(shelf_page && shelf_page->face_count){
         for(size_t slot=0;slot<shelf_page->face_count;slot++){
@@ -1718,7 +1718,7 @@ static bool tick_covers(void){
     else do{status=pn_shelf_covers_work(&cover_work,shelf_covers,shelf_page,&pool,&sd_media,cover_cache,cover_salt,free_bytes>reserve?free_bytes-reserve:1,&changed);}
     while(status==PN_BUSY && !changed && pn_shelf_covers_pending(shelf_covers,shelf_page) && ++steps<32u && esp_timer_get_time()-began<8000);
     if(changed){covers_dirty=true;pn_menu_cache_invalidate(&menu_cache);}
-    if((status==PN_OK || status==PN_EMPTY || status==PN_BUSY) && pn_cover_refresh_due(covers_dirty,now_ms(),covers_shown_at)){pn_status_t shown=draw_shelf(PN_REFRESH_GL16);if(shown==PN_OK){covers_dirty=false;covers_shown_at=now_ms();}else if(shown!=PN_CANCELLED)ESP_LOGW(TAG,"Cover redraw failed");}
+    if((status==PN_OK || status==PN_EMPTY || status==PN_BUSY) && ((covers_dirty && !pn_shelf_covers_pending(shelf_covers,shelf_page)) || pn_cover_refresh_due(covers_dirty,now_ms(),covers_shown_at))){pn_status_t shown=draw_shelf(PN_REFRESH_GL16);if(shown==PN_OK){covers_dirty=false;covers_shown_at=now_ms();}else if(shown!=PN_CANCELLED)ESP_LOGW(TAG,"Cover redraw failed");}
     else if(status!=PN_OK && status!=PN_EMPTY && status!=PN_BUSY && status!=PN_CANCELLED){ESP_LOGW(TAG,"Cover queue stopped: %d",(int)status);pn_shelf_covers_reset(shelf_covers,NULL);covers_dirty=false;}
     // 首页首帧后才读内部统计日志；与封面完成共用原空闲调度，不阻塞开书。/ Read internal statistics only after the home first frame, within existing idle cover scheduling, never on the opening path.
     static uint64_t stats_at;

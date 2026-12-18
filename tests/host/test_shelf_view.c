@@ -36,7 +36,7 @@ int main(void){
             int x=32+(cols==3?12:0)+(int)(i%cols)*pitch,y=y0+(int)(i/cols)*262;
             if(style==PN_SHELF_SPINES){
                 unsigned n=capacity/3;int touches=0;
-                for(int px=16;px<668;px++)if(pn_shelf_hit_ex(p,px,395+(int)(i/n)*264,&o)==(int)i)touches++;
+                for(int px=16;px<668;px++)if(pn_shelf_hit_ex(p,px,410+(int)(i/n)*252,&o)==(int)i)touches++;
                 assert(touches>=32);continue;
             }
             assert(pn_shelf_hit_ex(p,x+24,y+100,&o)==(int)i);
@@ -94,11 +94,11 @@ int main(void){
         assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
         int previous_center=0;
         for(int i=0;i<24;i++){
-            int left=-1,width=0,row=i/8,y=395+row*264;
+            int left=-1,width=0,row=i/8,y=410+row*252;
             for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,y,&dense)==i){if(left<0)left=x;width++;}
             bool open=i==p->face_indices[row];
             assert(width>=42 && (width>100)==open);
-            if(open)assert(pn_frame_get(&frame,left+width/2,y)==2*(row+1));
+            if(open){static const uint8_t expected_face[3]={1,2,4};assert(pn_frame_get(&frame,left+width/2,y)==expected_face[row]);}
             // 中间直立书之间的连续白列须保持窄缝，包含封面两侧。/ Check the visible gap between upright books, including gaps beside a cover.
             int center=left+width/2;
             if(i%8>=2 && i%8<=6){
@@ -142,17 +142,31 @@ int main(void){
         strcpy(p->items[1].name,i==0?".epub":i==1?"   .epub":"01-月落.epub");
         dense.landscape_appearance=pn_spine_slot(PN_SPINE_PANEL);
         assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
-        int first=480,last=0;
-        for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,395,&dense)==1){
-            for(int y=320;y<480;y++)if(pn_frame_get(&frame,x,y)!=((before[y*342+x/2]>>((x&1)*4))&15)){
+        int first=490,last=0;
+        for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,410,&dense)==1){
+            for(int y=320;y<490;y++)if(pn_frame_get(&frame,x,y)!=((before[y*342+x/2]>>((x&1)*4))&15)){
                 if(y<first)first=y;
                 if(y>last)last=y;
             }
         }
         if(i<2)assert(first>last);
-        else assert(first>350 && last<445 && last-first>=40 && last-first<=60);
+        else assert(first>350 && last<460 && last-first>=40 && last-first<=60);
     }
     strcpy(p->items[1].name,"Book 1.epub");
+    // 书脊封面内部 100% 不透明，仅最外三像素与原书脊柔边融合。/ Spine cover stays 100% opaque inside, feathering only the outer 3 pixels.
+    {
+        dense.landscape_appearance=pn_spine_slot(PN_SPINE_HIDE);
+        pn_frame_t strip;
+        covers->spine_ready=1u<<1;
+        assert(pn_shelf_spine_frame(covers,1,&strip));
+        memset(strip.pixels,0x33,(size_t)strip.stride*strip.height);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        int left=-1,width=0;
+        for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,395,&dense)==1){if(left<0)left=x;width++;}
+        assert(left>=0 && width>=42);
+        for(int y=350;y<=440;y+=10)for(int x=left+10;x<left+width-10;x++)assert(pn_frame_get(&frame,x,y)==1);
+        covers->spine_ready=0;
+    }
     dense.landscape_appearance=0;
     // 缺图、待提取和失败都须在封面上部绘制同一幅插图。/ Missing, pending and failed thumbnails must show the same illustration above the caption.
     const pn_cover_state_t unavailable[]={PN_COVER_NONE,PN_COVER_PENDING,PN_COVER_FAILED};
@@ -168,13 +182,14 @@ int main(void){
             assert(__builtin_popcount(shades)>=5);
         }
     }
-    // 每排最多一册在外缘向内倾斜；中间六册与正面封面上下对齐。/ Only one outer book leans inward per tier; the six interior books and the display cover stay upright.
+    // 每排最多一册在外缘向内倾斜；中间六册与正面封面上下对齐，书脊高低错落。/ Only one outer book leans inward per tier; interior books stay upright with varied heights.
     for(unsigned row=0;row<3;row++){
         unsigned inclined=0;
+        int highest=1216,lowest=0;
         for(unsigned col=0;col<8;col++){
             int centers[2],index=(int)(8*row+col);
             for(int pass=0;pass<2;pass++){
-                int y=(pass?478:331)+(int)row*250,first=-1,last=-1;
+                int y=(pass?484:340)+(int)row*252,first=-1,last=-1;
                 for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,y,&dense)==index){if(first<0)first=x;last=x;}
                 assert(last-first>=42);centers[pass]=(first+last)/2;
             }
@@ -184,8 +199,14 @@ int main(void){
                 assert(index!=p->face_indices[row] && ((col==0 && shift>=5) || (col==7 && shift<=-5)));
                 inclined++;
             }
+            if(index!=p->face_indices[row]){
+                int top_y=498+(int)row*252;
+                while(top_y>260 && pn_shelf_hit_ex(p,centers[1],top_y-1,&dense)==index)top_y--;
+                if(top_y<highest)highest=top_y;
+                if(top_y>lowest)lowest=top_y;
+            }
         }
-        assert(inclined==1);
+        assert(inclined==1 && lowest-highest>=25);
     }
     strcpy(p->items[1].name,"这是一部长书名需要在装帧边界内省略的作品.epub");
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);memcpy(before,bytes,684*1216/2);
@@ -198,8 +219,8 @@ int main(void){
         pn_shelf_prepare_spines(p,history,417);
         assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
         if(count==6)for(int y=340;y<470;y+=9)assert(pn_frame_get(&frame,621,y)==15);
-        for(int x=1;x<684;x+=681)for(int y=514;y<535;y++)assert(pn_frame_get(&frame,x,y)==15);
-        assert(pn_frame_get(&frame,342,529)>=14);
+        for(int x=1;x<684;x+=681)for(int y=516;y<537;y++)assert(pn_frame_get(&frame,x,y)==15);
+        assert(pn_frame_get(&frame,342,531)>=14);
         memcpy(before,bytes,684*1216/2);
         assert(pn_shelf_render_focus(p,&font,&frame,-1,4,covers,&dense)==PN_OK);
         assert(pn_shelf_render_focus(p,&font,&frame,4,-1,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
@@ -276,7 +297,7 @@ int main(void){
     assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_CONTINUE && pn_shelf_hit_ex(p,300,452,&home)==-1 && pn_shelf_hit_ex(p,580,780,&home)==-1);
     assert(pn_shelf_hit_ex(p,300,850,&home)==1 && pn_shelf_hit_ex(p,300,950,&home)==2 && pn_shelf_hit_ex(p,300,1040,&home)==3 && pn_shelf_hit_ex(p,300,1098,&home)==-1 && pn_shelf_hit_ex(p,300,600,&home)==PN_SHELF_READING_STATS);
     /* 轻量底栏：1px浅灰顶线，选中项浅雾圆角胶囊配纯黑图标，未选中无底框。/ Lightweight nav bar: 1 px light rule, fog pill with ink icon for active tab, plain paper behind inactive tabs. */
-    assert(pn_frame_get(&frame,342,1104)==PN_UI_SELECT && pn_frame_get(&frame,342,1105)==PN_UI_PAPER);
+    assert(pn_frame_get(&frame,342,1104)==PN_UI_RULE && pn_frame_get(&frame,342,1105)==PN_UI_PAPER);
     assert(pn_frame_get(&frame,85-45,1135)==PN_UI_SURFACE && pn_frame_get(&frame,256-45,1135)==PN_UI_PAPER);
     // 新样式共用同一书目索引；空列及列间距不会打开书籍。/ The new styles retain catalog indices; empty columns and gaps never open books.
     strcpy(covers->display[1].title,"这是一本书名非常非常非常长而且不能覆盖旁边那本书的测试书");
@@ -358,7 +379,7 @@ int main(void){
         unsigned today=home.reading_month.today+5;
         assert(pn_frame_get(&frame,218+(int)(today%7)*63+24,544+(int)(today/7)*34)==PN_UI_INK);
         if(days==31)assert(pn_frame_get(&frame,218+63+8,544+5*34+8)==PN_UI_PAPER);
-        assert(pn_frame_get(&frame,342,756)==12 && pn_shelf_hit_ex(p,500,626,&home)==PN_SHELF_READING_STATS);
+        assert(pn_frame_get(&frame,342,756)==10 && pn_shelf_hit_ex(p,500,626,&home)==PN_SHELF_READING_STATS);
     }
     home.home_rhythm=PN_HOME_RHYTHM_WEEK;
     /* 阅读节奏详情页、自定义主页左上角文案与顶部背景、已读标识与排序按钮。/ Reading stats view, custom Home header/banner, read badge and sort button. */
@@ -406,7 +427,7 @@ int main(void){
     memcpy(before,bytes,684*1216/2);strcpy(home.home_date,"10月20日 · 周二");
     home.reading=(pn_reading_summary_t){.known=true,.dated=true,.weekday=1,.total_ms=36u*60000u,.today_ms=99999u*60000u,.week_ms={74u*60000u+40000u,12u*60000u+40000u}};
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
-    assert(pn_frame_get(&frame,246,620)==9 && pn_frame_get(&frame,309,690)==0 && pn_frame_get(&frame,372,620)==15);
+    assert(pn_frame_get(&frame,246,620)==6 && pn_frame_get(&frame,309,690)==0 && pn_frame_get(&frame,372,620)==15);
     assert(!memcmp(before+1104*342,bytes+1104*342,(1216-1104)*342));
     memcpy(before,bytes,684*1216/2);home.reading.today_ms=0;
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && !memcmp(before,bytes,684*1216/2));

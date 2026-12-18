@@ -169,7 +169,7 @@ static pn_status_t shelf_pager(const pn_catalog_page_t *page,pn_font_t *font,pn_
             bool enabled=side?page->more:page->index>0;
             int x=side?428:192;
             pn_w_round_fill(frame,x,y+2,64,34,12,enabled?PN_UI_SURFACE:PN_UI_PAPER);
-            if(enabled)pn_w_round_stroke(frame,x,y+2,64,34,12,1.0f,11);
+            if(enabled)pn_w_round_stroke(frame,x,y+2,64,34,12,1.0f,6);
             pn_w_icon(frame,side?PN_ICON_CHEVRON:PN_ICON_BACK,x+22,y+9,20,enabled?PN_UI_INK:PN_UI_RULE);
         }
     }
@@ -399,8 +399,8 @@ static pn_status_t continue_card(const pn_shelf_covers_t *covers,const pn_shelf_
     pn_status_t s=pn_font_size(font,23);char meta[80];
     pn_w_round_fill(frame,34,HOME_CARD_Y+2,616,HOME_CARD_H,18,PN_UI_SELECT);
     pn_w_round_fill(frame,32,HOME_CARD_Y,620,HOME_CARD_H,18,PN_UI_PAPER);
-    pn_w_round_stroke(frame,32,HOME_CARD_Y,620,HOME_CARD_H,18,1.5f,9);
-    pn_w_icon(frame,PN_ICON_CHEVRON,608,218,22,6);
+    pn_w_round_stroke(frame,32,HOME_CARD_Y,620,HOME_CARD_H,18,1.5f,PN_UI_STROKE);
+    pn_w_icon(frame,PN_ICON_CHEVRON,608,218,22,3);
     if(covers && covers->has_last){
         const pn_catalog_item_t *last=&covers->last;char title[PN_CATALOG_NAME_MAX];title_of(last,covers,PN_COVER_SLOT_LAST,title,sizeof title);
         if(s==PN_OK)s=cover_or_placeholder(font,frame,covers,PN_COVER_SLOT_LAST,last,54,216,146,204,false,4);
@@ -414,7 +414,7 @@ static pn_status_t continue_card(const pn_shelf_covers_t *covers,const pn_shelf_
         if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,528,400,98,PN_ALIGN_RIGHT,PN_UI_INK,false);}
         char dur[40];format_duration_zh(options->reading.known?options->reading.total_ms/60000u:0u,dur,sizeof dur);
         snprintf(meta,sizeof meta,"本书已读 %s",dur);
-        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,226,430,400,PN_ALIGN_LEFT,5,false);}
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,226,430,400,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     }else{
         if(s==PN_OK)s=pn_w_text_ex(font,frame,"正在阅读",56,236,500,PN_ALIGN_LEFT,PN_UI_INK,true);
         pn_w_icon(frame,PN_ICON_SHELF,60,286,64,PN_UI_MUTED);
@@ -433,7 +433,7 @@ static pn_status_t home_reading_week(const pn_shelf_options_t *o,pn_font_t *font
     for(unsigned i=0;i<7;i++){minutes[i]=dated?o->reading.week_ms[i]/60000u:0;total+=minutes[i];remainder+=dated?o->reading.week_ms[i]%60000u:0;if(minutes[i]>maximum)maximum=minutes[i];}
     total+=remainder/60000u;if(dated)today=minutes[o->reading.weekday];
     pn_status_t s=pn_font_size(font,27);if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读节奏",32,492,300,PN_ALIGN_LEFT,PN_UI_INK,true);
-    pn_w_icon(frame,PN_ICON_CHEVRON,628,469,24,6);
+    pn_w_icon(frame,PN_ICON_CHEVRON,628,469,24,3);
     if(s==PN_OK){s=pn_font_size(font,21);if(s==PN_OK)s=pn_w_text_ex(font,frame,"今日阅读",32,535,170,PN_ALIGN_LEFT,PN_UI_MUTED,false);}
     snprintf(text,sizeof text,"%llu",(unsigned long long)today);
     if(s==PN_OK){s=pn_font_size(font,54);if(s==PN_OK)s=pn_w_text_ex(font,frame,text,32,598,171,PN_ALIGN_LEFT,PN_UI_INK,true);}
@@ -444,12 +444,12 @@ static pn_status_t home_reading_week(const pn_shelf_options_t *o,pn_font_t *font
     for(unsigned i=0;i<7 && s==PN_OK;i++){
         int center=246+(int)i*63,x=center-14,h=(int)(minutes[i]*154u/maximum);bool active=dated && i==o->reading.weekday;
         if(minutes[i] && h<3)h=3;
-        if(h)pn_w_round_fill(frame,x,702-h,28,h,3,active?PN_UI_INK:9);else pn_frame_rect(frame,x,702,28,1,12);
+        if(h)pn_w_round_fill(frame,x,702-h,28,h,3,active?PN_UI_INK:6);else pn_frame_rect(frame,x,702,28,1,9);
         snprintf(text,sizeof text,"%llu",(unsigned long long)minutes[i]);
         s=pn_font_size(font,19);if(s==PN_OK)s=pn_w_text_ex(font,frame,text,center-28,702-h-10,56,PN_ALIGN_CENTER,active?PN_UI_INK:PN_UI_MUTED,active);
         if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_text_ex(font,frame,days[i],center-28,734,56,PN_ALIGN_CENTER,active?PN_UI_INK:PN_UI_MUTED,active);}
     }
-    pn_frame_rect(frame,32,HOME_RHYTHM_SEP,620,1,12);return s;
+    pn_frame_rect(frame,32,HOME_RHYTHM_SEP,620,1,10);return s;
 }
 static pn_status_t home_reading_month(const pn_reading_month_t *month,pn_font_t *font,pn_frame_t *frame){
     static const char *const days[]={"一","二","三","四","五","六","日"};
@@ -457,8 +457,8 @@ static pn_status_t home_reading_month(const pn_reading_month_t *month,pn_font_t 
     enum {GRID_X=218,GRID_TOP=544,COL_PITCH=63,DAY_PITCH=34,DAY_W=56,DAY_H=29};
     pn_status_t s=pn_font_size(font,27);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,"阅读节奏",32,492,180,PN_ALIGN_LEFT,PN_UI_INK,true);
-    pn_w_icon(frame,PN_ICON_CHEVRON,628,469,24,6);
-    pn_frame_rect(frame,32,HOME_RHYTHM_SEP,620,1,12);
+    pn_w_icon(frame,PN_ICON_CHEVRON,628,469,24,3);
+    pn_frame_rect(frame,32,HOME_RHYTHM_SEP,620,1,10);
     if(s!=PN_OK)return s;
     if(!month->days){
         s=pn_font_size(font,24);
@@ -509,7 +509,7 @@ static pn_status_t home_row(const pn_catalog_page_t *page,pn_font_t *font,pn_fra
     if(s==PN_OK)s=pn_font_size(font,18);
     if(s==PN_OK)s=pn_w_text_ex(font,frame,meta,108,y+(has_author?80:68),498,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     pn_w_icon(frame,PN_ICON_CHEVRON,630,y+31,24,PN_UI_MUTED);
-    if(i+1<page->count && i+1<HOME_RECENT_MAX)pn_frame_rect(frame,108,y+89,544,1,13);
+    if(i+1<page->count && i+1<HOME_RECENT_MAX)pn_frame_rect(frame,108,y+89,544,1,PN_UI_RULE);
     return s;
 }
 static pn_status_t home_recent(const pn_catalog_page_t *,pn_font_t *,pn_frame_t *,const pn_shelf_covers_t *,unsigned,int);
@@ -588,18 +588,18 @@ static pn_frame_t home_spine_frame(pn_frame_t *frame){
 static size_t home_spine_layout(const pn_catalog_page_t *page,binding_t *books){
     size_t count=page->count<PN_SPINES_PER_ROW?page->count:PN_SPINES_PER_ROW;
     const uint8_t face[]={0};
-    binding_layout(face,1,books,count,true,false);
+    binding_layout(face,1,books,count,true,true);
     return count;
 }
 static pn_status_t home_spine_row(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,const pn_shelf_covers_t *covers,const pn_shelf_options_t *o,int selected){
     if(!page->count)return PN_OK;
     binding_t books[PN_SPINES_PER_ROW];size_t count=home_spine_layout(page,books);
     pn_frame_t tier=home_spine_frame(frame);
-    binding_background(&tier,0);
+    binding_background(&tier,0,true);
     pn_status_t s=PN_OK;
     for(size_t i=0;i<count && s==PN_OK;i++){
         const pn_catalog_item_t *item=&page->items[i];
-        s=binding_item(item,covers,&books[i],pn_shelf_item_cover_slot(page,i),font,&tier,
+        s=binding_item(item,covers,&books[i],books[i].front?pn_shelf_item_cover_slot(page,i):i,font,&tier,
             (int)i==selected,pn_favorites_contains(o->favorite_items,item->path),o);
     }
     // 多页仅在标题同行右侧显示轻量页码，单页隐藏；底部取消独立翻页按钮行。/ Multi-page shows a lightweight page indicator on the heading baseline (hidden on a single page); no bottom pager row.
@@ -1366,13 +1366,13 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     // 标题行「摘录」与「搜索」入口按钮，与前两枚胶囊完全同高同字号。/ Library header "Excerpts" & "Search" pills matching height and font size with A–Z / Sort.
     if(s==PN_OK && !options->tools_hidden && !options->entertainment){
         pn_w_round_fill(frame,376,80,132,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,376,80,132,44,14,1.25f,9);
+        pn_w_round_stroke(frame,376,80,132,44,14,1.25f,PN_UI_STROKE);
         pn_w_icon(frame,PN_ICON_LIST,392,91,22,PN_UI_INK);
         s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",420,110,76,PN_ALIGN_CENTER,PN_UI_INK,true);
     }
     if(s==PN_OK && !options->tools_hidden && !options->entertainment && options->search){
         pn_w_round_fill(frame,520,80,132,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,520,80,132,44,14,1.25f,9);
+        pn_w_round_stroke(frame,520,80,132,44,14,1.25f,PN_UI_STROKE);
         pn_w_icon(frame,PN_ICON_SEARCH,536,90,24,PN_UI_INK);
         s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query?"清除":"搜索",566,110,76,PN_ALIGN_CENTER,PN_UI_INK,true);
     }
@@ -1382,39 +1382,39 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     // Categories include optional entertainment; a paper capsule with crisp stroke inside a soft fog track marks the active tab (matching Mono Glass with minimal ghosting).
     {static const char *const chips[]={"全部","最近","收藏","娱乐"};unsigned books=options->favorites_tab?3u:2u;int active=options->entertainment?(int)books:options->favorites?2:recent?1:0;unsigned count=books+(options->entertainment_tab?1u:0u);
         pn_w_round_fill(frame,32,CHIP_Y,(int)count*CHIP_W+12,CHIP_H,CHIP_H/2,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,32,CHIP_Y,(int)count*CHIP_W+12,CHIP_H,CHIP_H/2,1.0f,12);
+        pn_w_round_stroke(frame,32,CHIP_Y,(int)count*CHIP_W+12,CHIP_H,CHIP_H/2,1.0f,8);
         for(unsigned i=0;i<count && s==PN_OK;i++){int x=38+(int)i*CHIP_W;bool on=(int)i==active;
-            if(on){pn_w_round_fill(frame,x,CHIP_Y+5,CHIP_W,CHIP_H-10,(CHIP_H-10)/2,PN_UI_PAPER);pn_w_round_stroke(frame,x,CHIP_Y+5,CHIP_W,CHIP_H-10,(CHIP_H-10)/2,1.5f,4);}
+            if(on){pn_w_round_fill(frame,x,CHIP_Y+5,CHIP_W,CHIP_H-10,(CHIP_H-10)/2,PN_UI_PAPER);pn_w_round_stroke(frame,x,CHIP_Y+5,CHIP_W,CHIP_H-10,(CHIP_H-10)/2,1.5f,2);}
             s=pn_font_size(font,28);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,chips[i==books?3u:i],x,CHIP_Y+39,CHIP_W,PN_ALIGN_CENTER,on?PN_UI_INK:5,on);}
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,chips[i==books?3u:i],x,CHIP_Y+39,CHIP_W,PN_ALIGN_CENTER,on?PN_UI_INK:PN_UI_MUTED,on);}
     }
     if(options->entertainment){if(s==PN_OK)s=entertainment_body(font,frame,options->entertainment==2,selected);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
-    if(options->layout_toggle){pn_w_round_fill(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,PN_UI_SURFACE);pn_w_round_stroke(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,1.5f,9);if(list)pn_w_icon_grid(frame,LAYOUT_X+44,CHIP_Y+13,32);else pn_w_icon_list(frame,LAYOUT_X+44,CHIP_Y+13,32);}
+    if(options->layout_toggle){pn_w_round_fill(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,PN_UI_SURFACE);pn_w_round_stroke(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,1.5f,PN_UI_STROKE);if(list)pn_w_icon_grid(frame,LAYOUT_X+44,CHIP_Y+13,32);else pn_w_icon_list(frame,LAYOUT_X+44,CHIP_Y+13,32);}
     // 排序说明与总数（排序快捷切换已置于标题行 A–Z 之后）。/ Sort note and total count (quick sort toggle sits right after A–Z on the title row).
     if(s==PN_OK)s=pn_font_size(font,22);
     if(s==PN_OK){
         const char *sort_label=options->favorites?"按收藏时间":recent?"按最近打开":options->query?"按匹配书名":options->sort==PN_SHELF_SORT_ADDED?"当前：按添加时间":options->sort==PN_SHELF_SORT_RECENT?"当前：按最近阅读":"当前：按书名排序";
-        s=pn_w_text_ex(font,frame,sort_label,32,SORT_BASE,220,PN_ALIGN_LEFT,5,false);
+        s=pn_w_text_ex(font,frame,sort_label,32,SORT_BASE,220,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     }
     if(s==PN_OK && !options->tools_hidden && !options->favorites && !recent && !options->query && options->folder_label && *options->folder_label){
         int py=SORT_BASE-26;
         bool filtered=strcmp(options->folder_label,"全部")!=0;
         pn_w_round_fill(frame,256,py,240,34,12,filtered?PN_UI_INK:PN_UI_SURFACE);
-        pn_w_round_stroke(frame,256,py,240,34,12,1.0f,filtered?PN_UI_INK:10);
+        pn_w_round_stroke(frame,256,py,240,34,12,1.0f,filtered?PN_UI_INK:PN_UI_STROKE);
         char flbl[sizeof(((pn_catalog_folder_t *)0)->label)+sizeof("目录：")];snprintf(flbl,sizeof flbl,"目录：%s",options->folder_label);
         s=pn_font_size(font,20);
         if(s==PN_OK)s=pn_w_text_ex(font,frame,flbl,266,SORT_BASE-2,200,PN_ALIGN_CENTER,filtered?PN_UI_PAPER:PN_UI_INK,filtered);
-        uint8_t caret_ink=filtered?PN_UI_PAPER:4;
+        uint8_t caret_ink=filtered?PN_UI_PAPER:PN_UI_MUTED;
         for(int d=0;d<5;d++)pn_frame_rect(frame,474+d,py+15+d,10-2*d,1,caret_ink);
         if(s==PN_OK)s=pn_font_size(font,22);
     }
-    if(s==PN_OK && (page->total || !page->count)){char total[32];snprintf(total,sizeof total,"共 %zu 本",page->total);s=pn_w_text_ex(font,frame,total,504,SORT_BASE,148,PN_ALIGN_RIGHT,5,false);}
+    if(s==PN_OK && (page->total || !page->count)){char total[32];snprintf(total,sizeof total,"共 %zu 本",page->total);s=pn_w_text_ex(font,frame,total,504,SORT_BASE,148,PN_ALIGN_RIGHT,PN_UI_MUTED,false);}
     size_t count=page->count<visible?page->count:visible;
     bool bindings=!list && options->style==PN_SHELF_SPINES && count;
     binding_t books[PN_CATALOG_PAGE_MAX];
     if(bindings){
         binding_layout(page->face_indices,page->face_count,books,count,false,true);
-        for(unsigned row=0;row<BINDING_ROWS && binding_first(count,row)<count;row++)binding_background(frame,row);
+        for(unsigned row=0;row<BINDING_ROWS && binding_first(count,row)<count;row++)binding_background(frame,row,true);
     }else if(!list && options->style==PN_SHELF_WOOD){
         for(size_t first=0;first<count;first+=columns_of(options)){grid_box_t b=grid_box(first,options);ledge(frame,24,b.y+b.h+1,636);}
     }
@@ -1469,7 +1469,7 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
     if(before==after)return PN_EMPTY;
     if(home_spines(options)){
         pn_frame_t tier=home_spine_frame(frame);
-        if(before>=0)binding_clear_focus(&tier,0);
+        if(before>=0)binding_clear_focus(&tier,0,true);
         if(after>=0){
             binding_t books[PN_SPINES_PER_ROW];home_spine_layout(page,books);
             binding_focus(&tier,&books[after]);
@@ -1478,7 +1478,7 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
     }
     if(!options->home && !options->list_mode && options->style==PN_SHELF_SPINES){
         // 选中标记只占搁板表面三行像素。/ Focus occupies only three scanlines on the ledge.
-        if(before>=0)binding_clear_focus(frame,(unsigned)before/PN_SPINES_PER_ROW);
+        if(before>=0)binding_clear_focus(frame,(unsigned)before/PN_SPINES_PER_ROW,true);
         if(after>=0){
             binding_t books[PN_CATALOG_PAGE_MAX];binding_layout(page->face_indices,page->face_count,books,visible,false,true);
             binding_focus(frame,&books[after]);

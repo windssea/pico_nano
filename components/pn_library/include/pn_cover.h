@@ -79,6 +79,7 @@ typedef struct {
     uint16_t resident_valid; ///< 路径、来源键和当前像素/结论一致的槽 / Slots whose path, source key and current pixels/outcome agree
     uint16_t resident_deferred; ///< 离页暂停的待写资格，重绑回来再写 / Pending persistence paused off-page, resumed when rebound
     uint32_t spine_ready; ///< 当前页已验证的书背位图 / Verified spine strips by page index
+    uint32_t spine_done; ///< 已从缓存或解码完成判定的书背位图 / Spine slots already resolved from cache or decoding
     uint8_t spine_next; ///< 待处理书目下标，满页上限表示结束 / Next catalog index or page capacity when done
     bool spine_active; ///< 临时整图槽正在服务收起书 / Temporary full slot serves a closed book
 } pn_shelf_covers_t;

@@ -21,7 +21,7 @@ static pn_font_t *system_font,*reading_fallback;
 pn_font_t *pn_w_reading_fallback(pn_font_t *font){pn_font_t *prior=reading_fallback;reading_fallback=font;return prior;}
 /* 文字样式：墨色灰阶与是否加粗（加粗=右移1px整像素再画一遍，命中同一零相位字形缓存）。只在_ex调用期间生效。
  * Text style: ink gray and bold (bold draws again 1 integer px to the right, reusing the same zero-phase glyph cache); active only during an _ex call. */
-static bool deepen_edges;
+static uint8_t deepen_edges;
 static uint8_t text_ink;static bool text_bold;
 #define BOLD_SHIFT 64
 void pn_w_set_fallback(pn_font_t *font){fallback_font=font;}
@@ -100,7 +100,7 @@ static void handoff_draw(const ui_tile_t *tile,pn_font_t *font,pn_frame_t *frame
         int sx=dx*TILE_EM/em,sy=y*TILE_EM/em;
         uint8_t v=tile->pixels[sy*TILE_WIDTH/2+sx/2];
         int cover=15-((sx&1)?v>>4:v&15);
-        if(deepen_edges)cover=15-(15-cover)*(15-cover)/15;
+        for(uint8_t d=0;d<deepen_edges;d++)cover=15-(15-cover)*(15-cover)/15;
         if(!cover)continue;
         for(int b=0;b<=(text_bold?1:0);b++){
             int px=left+dx+b,py=top+y;
@@ -144,7 +144,7 @@ static pn_status_t draw_styled(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int
     int32_t snapped=(x_64>=0)?((x_64+32)&~63):(-(((-x_64)+32)&~63));
     uint8_t saved=font->ink;font->ink=text_ink;
     pn_status_t status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
-    if(status==PN_OK && deepen_edges)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
+    for(uint8_t d=0;status==PN_OK && d<deepen_edges;d++)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped,baseline,PN_FONT_GRAY);
     if(status==PN_OK && text_bold)status=preview_slant?pn_font_draw_slanted(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY,false):pn_font_draw(font,frame,cp,snapped+BOLD_SHIFT,baseline,PN_FONT_GRAY);
     font->ink=saved;return status;
 }
@@ -250,13 +250,14 @@ static pn_status_t text_lines_impl(pn_font_t *font,pn_frame_t *frame,const char 
  * Borrowing the fallback font changes its size; callers (e.g. the reading page's body font) depend on the original size, so it is restored after every drawing call. */
 static int interface_percent=100;
 void pn_w_set_system_size(uint8_t preset){interface_percent=preset==1?90:preset==2?112:100;}
-typedef struct {int external,system,original;uint8_t ink;bool deepen;pn_font_t *primary;} fallback_sizes_t;
+typedef struct {int external,system,original;uint8_t ink,deepen;pn_font_t *primary;} fallback_sizes_t;
 static fallback_sizes_t fallback_saved(pn_font_t *font){
     fallback_sizes_t s={.external=fallback_font && fallback_font->impl?fallback_font->pixels:0,
         .system=system_font && system_font->impl?system_font->pixels:0,.ink=text_ink,.deepen=deepen_edges};
     if(font && font->interface_text && text_ink<10){
-        if(interface_depth==1)text_ink+=2;
-        if(interface_depth==2){text_ink=text_ink>2?text_ink-2:0;deepen_edges=true;}
+        if(interface_depth==1){text_ink+=2;deepen_edges=0;}
+        else if(interface_depth==2){text_ink=text_ink>2?text_ink-2:0;deepen_edges=2;}
+        else deepen_edges=1;
     }
     if(font && font->interface_text && interface_percent!=100){
         int px=(font->pixels*interface_percent+50)/100;
@@ -749,7 +750,7 @@ pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t ac
     // Lightweight soft-card icon-only bottom bar (unified across portrait and landscape): fine top rule, fog rounded pill with ink icon for active tab, muted icons for inactive tabs.
     int fw=frame->width,ny=pn_w_nav_y(),nh=pn_w_nav_h();
     pn_frame_rect(frame,0,ny,fw,nh,PN_UI_PAPER);
-    pn_frame_rect(frame,0,ny,fw,1,PN_UI_SELECT);
+    pn_frame_rect(frame,0,ny,fw,1,PN_UI_RULE);
     bool land=pn_ui_landscape();
     int pill_w=land?132:116,pill_h=land?56:72,pill_r=land?18:22;
     int icon_sz=land?36:42;
@@ -759,9 +760,9 @@ pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t ac
         bool on=i==(unsigned)active;
         if(on){
             pn_w_round_fill(frame,cx-pill_w/2,pill_y,pill_w,pill_h,pill_r,PN_UI_SURFACE);
-            pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,pill_r,1.5f,PN_UI_ACTIVE);
+            pn_w_round_stroke(frame,cx-pill_w/2,pill_y,pill_w,pill_h,pill_r,1.5f,PN_UI_STROKE);
         }
-        pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:(land?6:7));
+        pn_w_icon(frame,icons[i],cx-icon_sz/2,icon_y,icon_sz,on?PN_UI_INK:4);
     }
     return PN_OK;
 }

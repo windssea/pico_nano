@@ -52,7 +52,8 @@ void pn_shelf_prepare_home_spines(pn_catalog_page_t *page){
     page->face_count=page->count?1:0;
     if(page->count){
         page->face_indices[0]=0;
-        page->items[0].prefer_embedded=pn_book_is_archive(page->items[0].format);
+        for(size_t i=0;i<page->count && i<PN_SPINES_PER_ROW;i++)
+            page->items[i].prefer_embedded=pn_book_is_archive(page->items[i].format);
     }
 }
 
@@ -114,12 +115,31 @@ static int native_y(int value){return (value*ART_H+668)/1337;}
 static int native_x(int value){return 2*((value*ART_W+1176)/(2*1176));}
 typedef struct {
     grid_box_t face,print,label; ///< 书脊触区、封面和题签 / Book hit area, front print and title panel
-    int source_x,source_w,width,row; ///< 原型裁片、所占宽度与层 / Prototype slice, occupied width and tier
+    int source_x,source_w,source_y,source_h,width,row; ///< 原型裁片、源纵区、所占宽度与层 / Prototype slice, source vertical span, occupied width and tier
     int sine,cosine; ///< 绕下方支点的定点旋转，1024 表示 1 / Fixed-point rotation around the lower corner, one equals 1024
     bool front,light_ink,plain; ///< 正面书、浅色字与无描边 / Face-out, light ink and plain text
     bool library,paper; ///< 书库专用装帧和原型纸签 / Library-only binding and original paper label
     bool panel; ///< 书名背景已铺纸 / Optional title paper is present
 } binding_t;
+
+// 竖屏书库书脊：每排 8 本（1 封面 + 7 书脊），三排整体下移并设定高低错落阈值。
+// Portrait library spines: 8 per row (1 cover + 7 spines), lowered 3 tiers with bounded height variation.
+enum { LIB_SPINE_MIN_H=168, LIB_SPINE_MAX_H=212 };
+static int binding_foot_y(unsigned row,bool library){
+    static const int lib_foot[BINDING_ROWS]={498,750,1002};
+    return library?lib_foot[row]:ART_Y+native_y(tiers[row].foot);
+}
+static int library_spine_height(unsigned row,unsigned slot){
+    static const uint8_t heights[BINDING_ROWS][PN_SPINES_PER_ROW-1]={
+        {206,174,212,182,198,208,186},
+        {182,210,172,200,168,208,190},
+        {204,170,212,186,176,206,184}
+    };
+    int h=heights[row%BINDING_ROWS][slot%(PN_SPINES_PER_ROW-1)];
+    if(h<LIB_SPINE_MIN_H)h=LIB_SPINE_MIN_H;
+    if(h>LIB_SPINE_MAX_H)h=LIB_SPINE_MAX_H;
+    return h;
+}
 
 // 和纸与花纸的题签是原型中的真实纸片，文字对准纸片而非整册的中心。/ Align text with the paper labels on washi and marbled bindings.
 static const struct {unsigned row,source;grid_box_t area;} paper_labels[]={
@@ -132,9 +152,13 @@ static grid_box_t print_area(grid_box_t area,int shift){
                         native_y(area.y+area.h)-native_y(area.y)};
 }
 
-// 每层从原型选七种书脊和一个封面，支点与留隙确保书顶有相邻依靠。/ Seven spine cuts and one cover per tier; foot gaps let leaning heads meet their neighbors.
+// 每层从原型选七种书脊和一个封面，支点与留隙确保书顶有相邻依靠；书库贴封面只选浅/中性底图避免深黑反差。
+// Seven spine cuts and one cover per tier; library cover-backed spines use light/neutral cuts only to avoid harsh black borders.
 static const uint8_t spine_sources[BINDING_ROWS][PN_SPINES_PER_ROW-1]={
     {0,1,2,4,5,6,8},{0,1,3,4,5,8,9},{0,1,2,3,5,7,8}
+};
+static const uint8_t library_spine_sources[BINDING_ROWS][PN_SPINES_PER_ROW-1]={
+    {0,2,5,6,7,9,2},{1,2,4,5,7,8,4},{0,1,3,5,7,9,1}
 };
 static int binding_lean(unsigned row,unsigned column,unsigned n,unsigned front){
     if(n<2 || column==front)return 0;
@@ -162,15 +186,19 @@ static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *boo
         unsigned front=row<face_count?faces[row]:first+(unsigned)t->display;
         if(front<first || front>=end)front=end-1;
         unsigned n=end-first,next=0;
-        int occupied=0;
+        int occupied=0,foot_y=binding_foot_y(row,library);
         for(unsigned i=first;i<end;i++){
             bool open=i==front;
-            int source=open?t->display:spine_sources[row][next++];
+            unsigned spine_slot=next;
+            int source=open?t->display:(library?library_spine_sources[row][next++]:spine_sources[row][next++]);
             binding_t *b=&books[i];b->row=(int)row;b->front=open;b->light_ink=!open && (t->dark&(1u<<source));
             b->source_x=native_x(t->cuts[source]);b->source_w=native_x(t->cuts[source+1])-b->source_x;
-            b->library=library;b->paper=false;b->width=b->source_w+(library && !open?6:0);
-            int top=native_y(t->top[source]),bottom=native_y(t->foot);
-            b->face=(grid_box_t){0,ART_Y+top,b->width,bottom-top};
+            b->library=library;b->paper=false;
+            b->width=b->source_w+(library && !open?6:0);
+            int top=native_y(t->top[source]),bottom=native_y(t->foot),orig_h=bottom-top;
+            int h=(library && !open)?library_spine_height(row,spine_slot):orig_h;
+            b->source_y=top;b->source_h=orig_h;
+            b->face=(grid_box_t){0,foot_y-h,b->width,h};
             b->sine=upright?0:binding_lean(row,i-first,n,front-first);
             b->cosine=b->sine?1023:1024;
             if(i>first){
@@ -185,6 +213,7 @@ static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *boo
             b->face.x=occupied;
             int shift=occupied-b->source_x;
             b->print=print_area(t->print,shift);
+            b->print.y+=foot_y-(ART_Y+bottom);
             b->label=open?b->print:(grid_box_t){occupied+3,b->face.y+23,b->width-6,b->face.h-48};
             for(unsigned k=0;k<sizeof paper_labels/sizeof paper_labels[0];k++)
                 if(paper_labels[k].row==row && paper_labels[k].source==(unsigned)source)
@@ -192,6 +221,8 @@ static void binding_layout(const uint8_t *faces,size_t face_count,binding_t *boo
                     b->paper=true;b->label=print_area(paper_labels[k].area,shift);
                     b->label.x=occupied+(b->label.x-occupied)*b->width/b->source_w;
                     b->label.w=b->label.w*b->width/b->source_w;
+                    b->label.y=b->face.y+(b->label.y-(ART_Y+top))*h/orig_h;
+                    b->label.h=b->label.h*h/orig_h;
                 }
             occupied+=b->width;
         }
@@ -222,34 +253,35 @@ static int binding_hit(const binding_t *books,size_t count,int x,int y){
 }
 static void binding_sparse_book(pn_frame_t *frame,const binding_t *b){
     const uint8_t *heads=binding_heads(b);
-    int foot=native_y(tiers[b->row].foot),start=native_y(tiers[b->row].start);
+    int start=native_y(tiers[b->row].start),foot_y=b->face.y+b->face.h;
     uint8_t line[ART_STRIDE];
-    int first=foot;
-    for(int dx=0;dx<b->width;dx++)if(heads[binding_column(b,dx)]!=255 && start+heads[binding_column(b,dx)]<first)first=start+heads[binding_column(b,dx)];
-    for(int y=first;y<foot;y++){
-        binding_read(y,b->source_x/2,line,(size_t)b->source_w/2);
+    int last_sy=-1;
+    for(int dy=0;dy<b->face.h;dy++){
+        int sy=b->source_y+dy*b->source_h/b->face.h;
+        if(sy!=last_sy){binding_read(sy,b->source_x/2,line,(size_t)b->source_w/2);last_sy=sy;}
         for(int dx=0;dx<b->width;dx++){
-            int top=start+heads[binding_column(b,dx)];
-            if(heads[binding_column(b,dx)]==255 || y<top)continue;
             int sx=binding_column(b,dx);
+            if(heads[sx]==255)continue;
+            int top=start+heads[sx];
+            if(sy<top)continue;
             uint8_t g=(uint8_t)((line[sx/2]>>((sx&1)*4))&15u);
-            if(y==top)g=(uint8_t)((g+15)/2);
-            pn_frame_pixel(frame,b->face.x+dx,ART_Y+y,g);
+            if(sy==top)g=(uint8_t)((g+15)/2);
+            pn_frame_pixel(frame,b->face.x+dx,b->face.y+dy,g);
         }
     }
     for(int dx=0;dx<b->width;dx++)if(heads[binding_column(b,dx)]!=255){
         int x=b->face.x+dx;
-        uint8_t grain=pn_frame_get(frame,x,ART_Y+foot);
-        pn_frame_pixel(frame,x,ART_Y+foot,grain>1?grain-2:0);
+        uint8_t grain=pn_frame_get(frame,x,foot_y);
+        pn_frame_pixel(frame,x,foot_y,grain>1?grain-2:0);
     }
 }
-static void binding_plate_rows(pn_frame_t *frame,unsigned row,int first,int count){
-    int foot=native_y(tiers[row].foot);
+static void binding_plate_rows(pn_frame_t *frame,unsigned row,int first,int count,bool library){
+    int foot_y=binding_foot_y(row,library);
     for(int y=first;y<first+count;y++)
-        binding_read(ART_H+(int)row*PLATE_H+y,0,frame->pixels+(size_t)(ART_Y+foot-PLATE_HEAD+y)*frame->stride,ART_STRIDE);
+        binding_read(ART_H+(int)row*PLATE_H+y,0,frame->pixels+(size_t)(foot_y-PLATE_HEAD+y)*frame->stride,ART_STRIDE);
 }
-static void binding_background(pn_frame_t *frame,unsigned row){binding_plate_rows(frame,row,0,PLATE_H);}
-static void binding_clear_focus(pn_frame_t *frame,unsigned row){binding_plate_rows(frame,row,PLATE_HEAD+6,3);}
+static void binding_background(pn_frame_t *frame,unsigned row,bool library){binding_plate_rows(frame,row,0,PLATE_H,library);}
+static void binding_clear_focus(pn_frame_t *frame,unsigned row,bool library){binding_plate_rows(frame,row,PLATE_HEAD+6,3,library);}
 
 static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w,int h){
     (void)columns;
@@ -280,6 +312,17 @@ static void binding_preview(pn_frame_t *frame,unsigned columns,int x,int y,int w
     }
 }
 
+// 书架封面 4bpp S 曲线：压实中暗部细节、提纯浅灰白底，提升实体墨水屏对比度。
+// 4bpp S-curve for shelf covers: deepen mid/dark tones and clean highlights for crisper e-ink contrast.
+static const uint8_t binding_cover_lut[16]={
+    0, 0, 1, 1, 2, 3, 4, 5, 6, 8, 9, 11, 13, 14, 15, 15
+};
+static void binding_apply_contrast(pn_frame_t *frame,grid_box_t box){
+    for(int y=box.y;y<box.y+box.h;y++)
+        for(int x=box.x;x<box.x+box.w;x++)
+            pn_frame_pixel(frame,x,y,binding_cover_lut[pn_frame_get(frame,x,y)&15u]);
+}
+
 // 先从相邻布面补齐原题签，再叠加封面。/ Restore cloth from the margins before printing the cover.
 static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t *covers,size_t index){
     grid_box_t f=b->face,l=b->label;
@@ -298,15 +341,33 @@ static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t
         int h=f.h-22,w=f.w-8;
         int sw=src.height*w/h,sh=src.height;
         if(sw>src.width){sw=src.width;sh=sw*h/w;}
-        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-            int px=f.x+4+x,py=f.y+16+y;
-            int edge=x<w-1-x?x:w-1-x;
-            if(y<edge)edge=y;
-            if(h-1-y<edge)edge=h-1-y;
-            int weight=edge<6?edge:6;
-            int g=pn_frame_get(frame,px,py);
-            int tone=pn_frame_get(&src,(src.width-sw)/2+x*sw/w,(src.height-sh)/2+y*sh/h);
-            pn_frame_pixel(frame,px,py,(uint8_t)((g*(14-weight)+tone*weight+7)/14));
+        int ox=(src.width-sw)/2,oy=(src.height-sh)/2;
+        int max_fx=(src.width-1)<<4,max_fy=(src.height-1)<<4;
+        for(int y=0;y<h;y++){
+            int fy=(oy<<4)+((2*y+1)*sh*8)/h-8;
+            if(fy<0)fy=0;
+            if(fy>max_fy)fy=max_fy;
+            int v=fy>>4,wy=fy&15,v1=v+(v+1<src.height?1:0);
+            for(int x=0;x<w;x++){
+                int px=f.x+4+x,py=f.y+16+y;
+                int edge=x<w-1-x?x:w-1-x;
+                if(y<edge)edge=y;
+                if(h-1-y<edge)edge=h-1-y;
+                int fx=(ox<<4)+((2*x+1)*sw*8)/w-8;
+                if(fx<0)fx=0;
+                if(fx>max_fx)fx=max_fx;
+                int u=fx>>4,wx=fx&15,u1=u+(u+1<src.width?1:0);
+                int top=pn_frame_get(&src,u,v)*(16-wx)+pn_frame_get(&src,u1,v)*wx;
+                int bot=pn_frame_get(&src,u,v1)*(16-wx)+pn_frame_get(&src,u1,v1)*wx;
+                int tone=binding_cover_lut[(top*(16-wy)+bot*wy+128)>>8];
+                if(edge>=3){
+                    pn_frame_pixel(frame,px,py,(uint8_t)tone);
+                    continue;
+                }
+                // 仅在最外 3 像素与原书脊柔边融合，内部保持 100% 不透明封面。/ Feather only the outer 3 pixels into the binding; keep the interior 100% opaque.
+                int g=pn_frame_get(frame,px,py),weight=edge+1;
+                pn_frame_pixel(frame,px,py,(uint8_t)((g*(4-weight)+tone*weight+2)/4));
+            }
         }
     }
     int sum=0,n=0;
@@ -449,7 +510,7 @@ static pn_status_t binding_letter(pn_font_t *font,pn_frame_t *frame,binding_t *b
 }
 static void binding_focus(pn_frame_t *frame,const binding_t *b){
     int width=b->front?62:24;
-    pn_frame_rect(frame,b->face.x+(b->width-width)/2,ART_Y+native_y(tiers[b->row].foot)+6,width,3,PN_UI_INK);
+    pn_frame_rect(frame,b->face.x+(b->width-width)/2,binding_foot_y((unsigned)b->row,b->library)+6,width,3,PN_UI_INK);
 }
 // 从现有书架插画和内置封面中稳定抽取，无需读卡或分配像素。/ Pick reproducibly from existing shelf illustrations and built-in covers without I/O or allocation.
 static pn_status_t binding_fallback(const char *path,pn_frame_t *cover,grid_box_t *source){
@@ -486,7 +547,7 @@ static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_co
             if(height>p.h){height=p.h;width=height*cover.width/cover.height;}
             grid_box_t dest={p.x+(p.w-width)/2,p.y+(p.h-height)/2,width,height};
             if(source.w)binding_blit(frame,source,dest);
-            else blit_scaled(frame,&cover,dest.x,dest.y,width,height);
+            else{blit_scaled(frame,&cover,dest.x,dest.y,width,height);if(!fallback)binding_apply_contrast(frame,dest);}
             if(fallback){
                 int strip=23;pn_frame_rect(frame,p.x,p.y+p.h-strip,p.w,strip,14);
                 st=pn_font_size(font,17);
@@ -509,13 +570,15 @@ static pn_status_t binding_print(const pn_catalog_item_t *item,const pn_shelf_co
     return st;
 }
 
-static uint8_t binding_sample(const pn_frame_t *tile,const binding_t *b,int head_origin,int x,int y,uint8_t paper){
-    if(x<0 || x>=tile->width || y<0 || y>=tile->height || binding_heads(b)[binding_column(b,x)]==255 || y+head_origin<binding_heads(b)[binding_column(b,x)])return paper;
+static uint8_t binding_sample(const pn_frame_t *tile,const binding_t *b,int start,int x,int y,uint8_t paper){
+    if(x<0 || x>=tile->width || y<0 || y>=tile->height)return paper;
+    uint8_t head=binding_heads(b)[binding_column(b,x)];
+    if(head==255 || b->source_y+y*b->source_h/tile->height<start+head)return paper;
     return pn_frame_get(tile,x,y);
 }
 static void binding_rotate(const pn_frame_t *tile,const binding_t *b,pn_frame_t *frame){
     int reach=abs(head_shift(b))+3,foot=b->face.y+b->face.h;
-    int head_origin=b->face.y-ART_Y-native_y(tiers[b->row].start);
+    int start=native_y(tiers[b->row].start);
     // 逆映射同时旋转题字、纸口和装帧，双线性采样保持斜线平滑。/ Inverse-map the entire printed book using bilinear sampling to keep diagonal edges smooth.
     for(int y=b->face.y-6;y<foot;y++){
         int left=b->face.x-reach,fx,fy;binding_local(b,left,y,&fx,&fy);
@@ -523,8 +586,8 @@ static void binding_rotate(const pn_frame_t *tile,const binding_t *b,pn_frame_t 
             if(fx<0 || fy<0 || fx>=tile->width*1024 || fy>=tile->height*1024)continue;
             int sx=fx/1024,sy=fy/1024,wx=(fx%1024)/64,wy=(fy%1024)/64;
             uint8_t bg=pn_frame_get(frame,x,y);
-            int upper=(16-wx)*binding_sample(tile,b,head_origin,sx,sy,bg)+wx*binding_sample(tile,b,head_origin,sx+1,sy,bg);
-            int lower=(16-wx)*binding_sample(tile,b,head_origin,sx,sy+1,bg)+wx*binding_sample(tile,b,head_origin,sx+1,sy+1,bg);
+            int upper=(16-wx)*binding_sample(tile,b,start,sx,sy,bg)+wx*binding_sample(tile,b,start,sx+1,sy,bg);
+            int lower=(16-wx)*binding_sample(tile,b,start,sx,sy+1,bg)+wx*binding_sample(tile,b,start,sx+1,sy+1,bg);
             pn_frame_pixel(frame,x,y,(uint8_t)(((16-wy)*upper+wy*lower+128)/256));
         }
     }
@@ -538,7 +601,7 @@ static pn_status_t binding_item(const pn_catalog_item_t *item,const pn_shelf_cov
         // 整页绘制期间复用稍后才画的空白底栏做临时画布，避免增加固件栈或堆峰值。/ Stage one spine in the still-blank navigation band, painted later, without growing stack or heap usage.
         pn_frame_t tile;uint8_t *scratch=frame->pixels+(size_t)TAB_Y*frame->stride;
         if(!pn_frame_bind(&tile,scratch,(size_t)(frame->height-TAB_Y)*frame->stride,b->width,b->face.h))return PN_INVALID;
-        binding_blit(&tile,(grid_box_t){b->source_x,b->face.y-ART_Y,b->source_w,tile.height},(grid_box_t){0,0,tile.width,tile.height});
+        binding_blit(&tile,(grid_box_t){b->source_x,b->source_y,b->source_w,b->source_h},(grid_box_t){0,0,tile.width,tile.height});
         binding_t local=*b;
         local.label.x-=b->face.x;local.label.y-=b->face.y;local.face.x=0;local.face.y=0;
         st=binding_print(item,covers,&local,slot,font,&tile,favorite,o);
@@ -609,7 +672,7 @@ static pn_status_t land_binding_draw_one(const pn_catalog_item_t *item,const pn_
             if(ch>ph){ch=ph;cw=ch*cover.width/cover.height;}
             grid_box_t cd={px+(pw-cw)/2,py+(ph-ch)/2,cw,ch};
             if(src.w)binding_blit(frame,src,cd);
-            else blit_scaled(frame,&cover,cd.x,cd.y,cw,ch);
+            else{blit_scaled(frame,&cover,cd.x,cd.y,cw,ch);if(!fallback)binding_apply_contrast(frame,cd);}
             if(fallback){
                 int strip=20;pn_frame_rect(frame,px,py+ph-strip,pw,strip,14);
                 st=pn_font_size(font,15);
@@ -620,7 +683,7 @@ static pn_status_t land_binding_draw_one(const pn_catalog_item_t *item,const pn_
         }
     }else{
         binding_t tb={0};
-        tb.front=false;tb.library=!o->home;
+        tb.front=false;tb.library=true;
         tb.light_ink=(t->dark&(1u<<source_idx))!=0;
         tb.face=dest;
         tb.label=(grid_box_t){dest.x+3,dest.y+12,dest.w-6,dest.h-24};
@@ -668,18 +731,15 @@ static size_t land_home_spine_boxes(const pn_catalog_page_t *page,grid_box_t box
     size_t count=page->count<PN_SPINES_PER_ROW?page->count:PN_SPINES_PER_ROW;
     if(!count)return 0;
     const tier_t *t=&tiers[0];
-    int ref_h=native_y(t->foot)-native_y(t->top[0]);
-    if(ref_h<1)ref_h=200;
     int total_w=0;
     for(size_t i=0;i<count;i++){
         bool front=(i==0);
-        int src=front?t->display:spine_sources[0][i-1];
+        int src=front?t->display:library_spine_sources[0][i-1];
         sources[i]=src;
         int w=front?104:46+(int)((i*7u)%9u);
-        int orig_h=native_y(t->foot)-native_y(t->top[src]);
-        int h=LAND_HOME_SHELF_BOOK_H*orig_h/ref_h;
+        int h=front?LAND_HOME_SHELF_BOOK_H*188/212:LAND_HOME_SHELF_BOOK_H*library_spine_height(0u,(unsigned)(i-1))/LIB_SPINE_MAX_H;
         if(h>LAND_HOME_SHELF_BOOK_H)h=LAND_HOME_SHELF_BOOK_H;
-        if(h<124)h=124;
+        if(h<118)h=118;
         boxes[i]=(grid_box_t){total_w,LAND_HOME_SHELF_Y+(LAND_HOME_SHELF_BOOK_H-h),w,h};
         total_w+=w+(front?12:5);
     }
@@ -700,7 +760,7 @@ static pn_status_t land_home_spine_render(const pn_catalog_page_t *page,pn_font_
     pn_status_t s=PN_OK;
     for(size_t i=0;i<count && s==PN_OK;i++){
         const pn_catalog_item_t *item=&page->items[i];
-        s=land_binding_draw_one(item,covers,pn_shelf_item_cover_slot(page,i),0u,sources[i],i==0,boxes[i],font,frame,
+        s=land_binding_draw_one(item,covers,i==0?pn_shelf_item_cover_slot(page,i):i,0u,sources[i],i==0,boxes[i],font,frame,
             (int)i==selected,pn_favorites_contains(o->favorite_items,item->path),o);
     }
     return s;
@@ -720,8 +780,8 @@ static int land_home_spine_hit(const pn_catalog_page_t *page,int x,int y){
 /// Compute exact rectangles for landscape Library 2-tier x 12-book wood spine shelves (shared by paint and hit test).
 static size_t land_shelf_spine_boxes(const pn_catalog_page_t *page,grid_box_t boxes[PN_CATALOG_PAGE_MAX],int sources[PN_CATALOG_PAGE_MAX],bool fronts[PN_CATALOG_PAGE_MAX]){
     static const uint8_t row_spines[2][11]={
-        {0,1,2,4,5,6,7,8,9,1,5},
-        {0,1,2,3,4,5,7,8,9,2,4}
+        {0,2,5,6,7,9,0,5,6,2,7},
+        {1,2,4,5,7,8,1,4,5,2,8}
     };
     size_t count=page->count<PN_CATALOG_PAGE_MAX?page->count:PN_CATALOG_PAGE_MAX;
     for(unsigned row=0;row<LAND_SPINES_ROWS;row++){

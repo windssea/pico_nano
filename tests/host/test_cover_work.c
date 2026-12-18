@@ -127,6 +127,25 @@ int main(int argc,char **argv){
             assert(!memcmp(i%2?oracle:marker,strip.pixels,bytes));
         }
         pn_cover_work_abort(&work);
+        // 已有磁盘缓存时，重绑书脊页须在首帧前同步预读全部书脊且不再排队。/ Rebinding a cached spine page preloads all strips synchronously with no pending work.
+        {
+            char dir[PN_CATALOG_PATH_MAX+8];snprintf(dir,sizeof dir,"%s/spine",cache_root);
+            memset(covers,0,sizeof *covers);
+            assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK);
+            while(pn_shelf_covers_pending(covers,page)){
+                pn_status_t r=pn_shelf_covers_work(&work,covers,page,&pool,&media,dir,salt,2u*1024u*1024u,&changed);
+                assert(r==PN_BUSY || r==PN_OK);
+            }
+            pn_cover_work_abort(&work);
+            memset(covers,0,sizeof *covers);changed=false;
+            assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK && changed);
+            assert(!pn_shelf_covers_pending(covers,page));
+            for(size_t i=0;i<page->count;i++){
+                if(i==1 || i==12){assert(!pn_shelf_spine_frame(covers,i,&strip));continue;}
+                assert(pn_shelf_spine_frame(covers,i,&strip));
+                assert(!memcmp(i%2?oracle:marker,strip.pixels,(size_t)strip.stride*strip.height));
+            }
+        }
         page->count=1;page->face_count=1;page->face_indices[0]=0;
         assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,NULL,&changed)==PN_OK);
         for(size_t i=0;i<PN_CATALOG_PAGE_MAX;i++)assert(!pn_shelf_spine_frame(covers,i,&strip));
