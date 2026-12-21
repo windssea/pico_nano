@@ -42,10 +42,11 @@ int main(void){
     unsigned before=presents;draws=0;assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+2,present,NULL)==PN_OK && presents==before && !draws);
     // 翻页动画4段位增量与整页逐字节一致。/ Page-turn animation 4 presets match full repaint byte-for-byte.
     static const int turn_cmds[4]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST};
-    for(int i=0;i<4;i++){unsigned n=check(&ui,turn_cmds[i],PN_OK);assert(n<120);}
+    // 界面加深会重复描画字形。局部更新仍须少于当前整页绘制量的一半。/ Darker text repeats glyph draws. Keep partial work below half the full page.
+    for(int i=0;i<4;i++){unsigned n=check(&ui,turn_cmds[i],PN_OK);assert(n<full_draws/2);}
     // 锁屏与唤醒：自动锁屏5段位增量与整页逐字节一致，重复点当前项零绘制零提交。/ Lock & Wake: auto-lock 5 presets match full repaint byte-for-byte; repeating current option draws/submits nothing.
     assert(pn_settings_ui_event(&ui,PN_SETUI_LOCK,present,NULL)==PN_OK);
-    for(int i=0;i<5;i++){unsigned n=check(&ui,PN_SETUI_AUTO_LOCK+i,PN_OK);assert(n>0 && n<120);}
+    for(int i=0;i<5;i++){unsigned n=check(&ui,PN_SETUI_AUTO_LOCK+i,PN_OK);assert(n>0 && n<full_draws/2);}
     before=presents;draws=0;assert(pn_settings_ui_event(&ui,PN_SETUI_AUTO_LOCK+4,present,NULL)==PN_OK && presents==before && !draws);
     // 翻页与按键 4 页签：屏下三键 / 触控区（7卡）/ 摘录自翻与体感翻页局部重画逐字节一致。
     // Page Turn & Keys 4 tabs: bottom keys, 7-card tap-zone, highlight/auto-turn & shake partial repaints match full repaint byte-for-byte.

@@ -51,7 +51,8 @@ with tempfile.TemporaryDirectory() as folder:
     def at(frame, x, y):
         return frame[y * 684 + x]
     def marked(frame):
-        return {x for x in range(684) if at(frame,x,503)==0}
+        # 首层书底为 498，焦点线位于其下 6 至 8 像素。/ The focus line spans 6–8 px below the first tier's foot at 498.
+        return {x for x in range(684) if at(frame,x,498+7)==0}
     first=marked(frames[2])-marked(frames[1])
     second=marked(frames[3])-marked(frames[1])
     assert first and second and max(first)<min(second)
