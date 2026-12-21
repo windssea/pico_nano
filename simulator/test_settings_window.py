@@ -34,11 +34,12 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'settings closed request=0' in out.split('font_manage command=1 ')[1],out
     # 模拟实体键，跨进程与横竖屏恢复，隐藏时两行均不得响应。/ Simulated keys and cross-process rotation preserve disabled choices.
     portrait='settings,tap:100:550,tap:550:162,'
-    out=run(portrait+'tap:160:640,key-left,key-home,tap:120:950,tap:120:854,key-middle-long,back','--font-dir',str(fonts))
-    for cmd in (1088,1087,1086):
+    # 逆向焦点先到第四项封面书脊，再验证三个题字选项。/ Reverse focus starts at cover spines, followed by the three title controls.
+    out=run(portrait+'tap:160:640,key-left,key-home,tap:120:1018,tap:120:950,tap:120:854,key-middle-long,back','--font-dir',str(fonts))
+    for cmd in (1089,1088,1087,1086):
         assert out.count(f'settings command={cmd} status=0')==1,out
-    out=run('settings,tap:800:190,tap:120:412,tap:500:534,tap:500:608,tap:500:456,back,back','--orientation','landscape-l','--font-dir',str(fonts))
-    assert 'settings command=1086 status=0' in out and 'command=1087 ' not in out and 'command=1088 ' not in out,out
+    out=run('settings,tap:800:190,tap:120:412,tap:500:510,tap:500:570,tap:500:630,tap:500:456,back,back','--orientation','landscape-l','--font-dir',str(fonts))
+    assert 'settings command=1086 status=0' in out and 'command=1089 status=0' in out and 'command=1087 ' not in out and 'command=1088 ' not in out,out
     out=run(portrait+'tap:520:1050,tap:520:1050,back,back','--font-dir',str(fonts))
     assert out.count('settings command=1079 status=0')==1,out
     # 横屏四分类直达；快捷菜单和界面样式独立保存，字体与书库可往返。/ Four landscape categories; shortcuts and display choices save independently, with a direct route back to Fonts.
