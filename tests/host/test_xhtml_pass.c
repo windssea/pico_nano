@@ -43,6 +43,15 @@ int main(int argc,char **argv){
     assert(staged_run(&pool,&epub,"quoted.xhtml",&staged_quote,&staged_stats)==PN_OK);
     equal(quoted,staged_quote,quoted_stats,staged_stats);
     pn_xhtml_cache_close(&epub);
+    const char *sheets[]={"_big:sheet.css.xhtml","rules.css.xhtml","broken.css.xhtml"};
+    for(size_t i=0;i<3;i++)for(unsigned staged=0;staged<2;staged++){
+        pn_xhtml_cache_close(&epub);
+        consumer_t c={0};consumer_init(&c);pn_xhtml_stats_t stats={0};
+        pn_status_t result=staged?staged_run(&pool,&epub,sheets[i],&c,&stats):run(&pool,&epub,sheets[i],&c,false,&stats);
+        if(i==2)assert(result==PN_CORRUPT);
+        else assert(result==PN_OK && stats.text_codepoints==1);
+    }
+    pn_xhtml_cache_close(&epub);
     const char *paths[]={"normal.xhtml","large.xhtml","late.xhtml","multi.xhtml","bare.xhtml"};
     for(unsigned i=0;i<5;i++){
         uint32_t index;pn_zip_info_t info;assert(pn_zip_find(&zip,paths[i],&index)==PN_OK && pn_zip_info(&zip,index,&info)==PN_OK);if(i==1)assert(info.unpacked>128u*1024u);

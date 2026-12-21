@@ -934,34 +934,34 @@ static pn_status_t appearance_heading(su_t *u,const char *title){
 // 开关、预览和复位按钮共用一套绘制与命中坐标。/ Use the same geometry for painting and input.
 typedef struct {int x,y,w,h,reset_x,reset_y;} spine_controls_t;
 static spine_controls_t spine_controls(void){
-    return pn_ui_landscape()?(spine_controls_t){APL_X,420,574,76,942,594}:
-                             (spine_controls_t){32,808,350,96,410,1024};
+    return pn_ui_landscape()?(spine_controls_t){APL_X,420,574,60,942,594}:
+                             (spine_controls_t){32,808,350,84,410,1024};
 }
 static int spine_hit(uint8_t slot,int x,int y){
     spine_controls_t c=spine_controls();
-    if(x>=c.x && x<c.x+c.w && y>=c.y && y<c.y+3*c.h){
+    if(x>=c.x && x<c.x+c.w && y>=c.y && y<c.y+4*c.h){
         int i=(y-c.y)/c.h;
-        if(!i || !(pn_spine_flags(slot)&PN_SPINE_HIDE))return PN_SETUI_SPINE+i;
+        if(i==0 || i==3 || !(pn_spine_flags(slot)&PN_SPINE_HIDE))return PN_SETUI_SPINE+i;
     }
     return slot && x>=c.reset_x && x<c.reset_x+242 && y>=c.reset_y && y<c.reset_y+60?PN_SETUI_SHELF_RESET:-1;
 }
 static pn_status_t draw_spine_controls(su_t *u,uint8_t slot){
-    static const char *const labels[]={"显示书名","书名描边","书名背景"};
+    static const char *const labels[]={"显示书名","书名描边","书名背景","封面书脊"};
     spine_controls_t c=spine_controls();
     pn_frame_t *f=&u->canvas;
     uint8_t flags=pn_spine_flags(slot);
-    pn_w_card_rect(f,c.x,c.y,c.w,c.h*3);
+    pn_w_card_rect(f,c.x,c.y,c.w,c.h*4);
     pn_status_t s=pn_font_size(&u->font,28);
-    for(int i=0;i<3 && s==PN_OK;i++){
-        bool disabled=i && (flags&PN_SPINE_HIDE);
+    for(int i=0;i<4 && s==PN_OK;i++){
+        bool disabled=(i==1 || i==2) && (flags&PN_SPINE_HIDE);
         int mid=c.y+i*c.h+c.h/2;
         s=pn_w_text_ex(&u->font,f,labels[i],c.x+24,mid+10,c.w-128,PN_ALIGN_LEFT,disabled?PN_UI_DISABLED:PN_UI_INK,true);
-        bool on=((flags^(PN_SPINE_HIDE|PN_SPINE_PLAIN))>>i)&1;
+        bool on=((flags^(PN_SPINE_HIDE|PN_SPINE_PLAIN|PN_SPINE_NO_COVER))>>i)&1;
         if(disabled){
             pn_w_round_stroke(f,c.x+c.w-84,mid-18,64,36,18,2,PN_UI_DISABLED);
             pn_w_dot(f,c.x+c.w-(on?38:66),mid,12,PN_UI_DISABLED);
         }else pn_w_toggle(f,c.x+c.w-84,mid-18,on);
-        if(i<2)pn_frame_rect(f,c.x+24,mid+c.h/2,c.w-48,1,PN_UI_SELECT);
+        if(i<3)pn_frame_rect(f,c.x+24,mid+c.h/2,c.w-48,1,PN_UI_SELECT);
     }
     if(s==PN_OK)s=pn_shelf_spine_preview(&u->font,f,c.reset_x+34,c.y+(pn_ui_landscape()?0:22),slot);
     if(s==PN_OK)s=pn_font_size(&u->font,24);
@@ -1061,7 +1061,7 @@ static pn_status_t draw_appearance(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=draw_columns(ui,u);
         for(unsigned i=0;i<PN_SHELF_STYLE_COUNT && s==PN_OK;i++)s=draw_style(ui,u,i);
         if(s==PN_OK && ui->shelf.style==PN_SHELF_SPINES){
-            s=pn_w_group(font,f,"书脊题字",790);
+            s=pn_w_group(font,f,"书脊样式",790);
             if(s==PN_OK)s=draw_spine_controls(u,ui->shelf.landscape_appearance[PN_SHELF_SPINES]);
         }
         if(s==PN_OK && *u->message)s=note(u,u->message,1170);
@@ -3271,10 +3271,10 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
     if(command==PN_SETUI_REFRESH){u->screen=SCREEN_REFRESH;return show(ui,present,ctx);}
     if(command==PN_SETUI_ABOUT){u->about_tab=0u;u->screen=SCREEN_ABOUT;return show(ui,present,ctx);}
     if(u->screen==SCREEN_APPEARANCE && u->appearance==PN_APPEARANCE_SHELF && ui->shelf.style==PN_SHELF_SPINES &&
-       (command==PN_SETUI_SHELF_RESET || (command>=PN_SETUI_SPINE && command<PN_SETUI_SPINE+3))){
+       (command==PN_SETUI_SHELF_RESET || (command>=PN_SETUI_SPINE && command<PN_SETUI_SPINE+4))){
         pn_shelf_prefs_t next=ui->shelf;
         uint8_t *slot=&next.landscape_appearance[PN_SHELF_SPINES],flags=pn_spine_flags(*slot);
-        if(command>PN_SETUI_SPINE && (flags&PN_SPINE_HIDE))return PN_EMPTY;
+        if(command>PN_SETUI_SPINE && command<PN_SETUI_SPINE+3 && (flags&PN_SPINE_HIDE))return PN_EMPTY;
         *slot=command==PN_SETUI_SHELF_RESET?0:pn_spine_slot(flags^(1u<<(command-PN_SETUI_SPINE)));
         status=commit_shelf(ui,u,next);
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;

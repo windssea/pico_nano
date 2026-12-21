@@ -254,6 +254,7 @@ static void stats_snapshot(library_t *s,pn_bookmark_lock_t *snapshot){
     if(s->reading_stats.media && pn_reading_stats_load(&s->reading_stats)==PN_OK){uint64_t utc=0;bool dated=stats_clock(&utc);snapshot->reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         snapshot->reading.known=s->bookmark_lock_item.identified && s->reading_stats.has_book && !memcmp(s->bookmark_lock_item.expected.sha256,s->reading_stats.book.id.sha256,32);}
 }
+static pn_status_t toolbar_show_ex(library_t *,const char *,bool);
 static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t now,pn_reader_present_fn present,void *ctx){
     if(action==PN_APP_NEXT && !s->reader_turn_pending)s->turn_measure_us=pn_profile_time();
     stats_pause(s);
@@ -273,6 +274,11 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     if(action==PN_APP_NEXT && status!=PN_BUSY && s->turn_measure_us){uint64_t end=pn_profile_time();pn_profile_observe(s->pool,"sim.next.request",status,end-s->turn_measure_us,NULL);s->turn_measure_us=0;}
     s->reader_turn_pending=s->epub.impl && action==PN_APP_NEXT && status==PN_BUSY;
     s->async.defer_ack=s->reader_turn_pending;
+    const char *notice=pn_epub_app_turn_notice(&s->epub,action,status);
+    if(notice && !s->toolbar){
+        pn_auto_turn_stop(&s->auto_turn);
+        (void)toolbar_show_ex(s,notice,false);
+    }
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && (s->epub.impl?pn_epub_app_last_confirmed(&s->epub):pn_reader_app_last_confirmed(&s->reader))){stats_poll(s,true);stats_pause(s);uint64_t utc=0;bool dated=stats_clock(&utc);pn_book_id_t id;
         if((s->epub.impl?pn_epub_app_identity(&s->epub,&id):pn_reader_app_identity(&s->reader,&id))==PN_OK && s->reading_stats.has_book && !memcmp(id.sha256,s->reading_stats.book.id.sha256,32))pn_reading_stats_turn(&s->reading_stats,dated,utc);}
     return status;
@@ -728,6 +734,7 @@ static void covers_reset(library_t *s){
     bool changed;pn_catalog_item_t last;bool has_last=covers_last(s,&last);
     if(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(s->page);
     else pn_shelf_prepare_spines(s->page,has_last?s->recent:NULL,s->spine_seed);
+    s->page->skip_spine_covers=(pn_spine_flags(s->shelf_prefs.landscape_appearance[PN_SHELF_SPINES])&PN_SPINE_NO_COVER)!=0;
     if(!s->covers)return;
     s->covers_shown_at=0;s->covers_dirty=false;s->covers_cache_done=true;
     if(pn_shelf_covers_bind(s->covers,s->page,has_last?&last:NULL,s->pool,&s->media,*s->cover_dir?s->cover_dir:NULL,&changed)!=PN_OK){pn_shelf_covers_set_last(s->covers,NULL);pn_shelf_covers_reset(s->covers,NULL);}

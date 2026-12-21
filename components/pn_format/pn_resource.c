@@ -7,6 +7,7 @@
  * Frozen: never decode twice or escape the container; preserve outputs on failure.
  */
 #include "pn_resource.h"
+#include "pn_archive_path.h"
 #include <string.h>
 static int hex(unsigned char c){if(c>='0' && c<='9')return c-'0';if(c>='a' && c<='f')return c-'a'+10;if(c>='A' && c<='F')return c-'A'+10;return -1;}
 static pn_status_t decode(const char *s,size_t length,char *out,size_t capacity){
@@ -21,7 +22,7 @@ static pn_status_t read_string(void *ctx,uint64_t off,uint8_t *out,size_t cap,si
 // 语法错误和协作取消是不同结果，不能经bool把取消变成坏资源。/ Syntax errors and cooperative cancellation differ; a bool must not turn cancellation into a corrupt resource.
 static pn_status_t utf8(const char *s){pn_text_source_t source={(void *)s,strlen(s),read_string,NULL};pn_text_reader_t reader;pn_status_t status=pn_text_open(&reader,&source,PN_TEXT_UTF8);if(status!=PN_OK)return status==PN_INVALID?PN_CORRUPT:status;pn_text_char_t c;while((status=pn_text_next(&reader,&c))==PN_OK){}return status==PN_EMPTY?PN_OK:status;}
 static pn_status_t normalize(const char *input,char *out){
-    if(*input=='/' || strchr(input,'\\') || strchr(input,':') || strchr(input,'?') || strchr(input,'#'))return PN_UNSUPPORTED;
+    if(*input=='/' || strchr(input,'\\') || !pn_archive_colons_valid(input) || strchr(input,'?') || strchr(input,'#'))return PN_UNSUPPORTED;
     size_t length=0;const char *s=input;
     while(*s){const char *end=strchr(s,'/');if(!end)end=s+strlen(s);size_t n=(size_t)(end-s);
         if(n==2 && s[0]=='.' && s[1]=='.'){if(!length)return PN_UNSUPPORTED;while(length && out[length-1]!='/')length--;if(length)length--;}
@@ -42,7 +43,7 @@ pn_status_t pn_resource_resolve(const char *base,const char *href,char path[PN_Z
     const char *hash=strchr(href,'#');size_t path_size=hash?(size_t)(hash-href):href_size;
     char decoded[PN_ZIP_PATH_MAX],anchor[PN_RESOURCE_FRAGMENT_MAX];status=decode(href,path_size,decoded,sizeof decoded);if(status!=PN_OK)return status;
     status=decode(hash?hash+1:"",hash?strlen(hash+1):0,anchor,sizeof anchor);if(status!=PN_OK)return status;status=utf8(anchor);if(status!=PN_OK)return status;
-    if(*decoded=='/' || strchr(decoded,':') || strchr(decoded,'\\') || strchr(decoded,'?') || strchr(decoded,'#'))return PN_UNSUPPORTED;
+    if(*decoded=='/' || !pn_archive_colons_valid(decoded) || strchr(decoded,'\\') || strchr(decoded,'?') || strchr(decoded,'#'))return PN_UNSUPPORTED;
     char joined[2*PN_ZIP_PATH_MAX];
     if(!*decoded)strcpy(joined,canonical);
     else{const char *slash=strrchr(canonical,'/');size_t prefix=slash?(size_t)(slash-canonical)+1:0;memcpy(joined,canonical,prefix);strcpy(joined+prefix,decoded);}

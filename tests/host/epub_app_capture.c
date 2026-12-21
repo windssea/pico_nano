@@ -68,7 +68,12 @@ int main(int argc,char **argv){if(argc!=6 && argc!=7)return 2;unsigned page=(uns
             snprintf(output,sizeof output,"%s-%04u.pgm",argv[4],i);
             screen.path=output;screen.write=getenv("PN_CAPTURE_SERIES")!=NULL;
         }
-        status=pn_epub_app_step(&app,PN_APP_NEXT,now++,present,&screen);
+        if(getenv("PN_CAPTURE_YIELD")){
+            // 真机分步翻页，限制单页重试次数。/ Bound per-page retries on the device's incremental path.
+            unsigned steps=0;
+            do{status=pn_epub_app_step_yield(&app,PN_APP_NEXT,now++,present,&screen);}
+            while(status==PN_BUSY && ++steps<100000);
+        }else status=pn_epub_app_step(&app,PN_APP_NEXT,now++,present,&screen);
         if(audit && status==PN_OK){
             pn_epub_progress_t pos;
             status=pn_epub_app_progress(&app,&pos);

@@ -1066,6 +1066,10 @@ static bool bitmap_allowed(const app_t *a){return single_pane(a) && !a->suspende
 static pn_status_t bitmap_finish(app_t *);
 static pn_status_t bitmap_copy(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *receipt,unsigned *missing,unsigned *missing_images){
     if(!bitmap_allowed(a) || receipt->intent!=PN_READ_NEXT || (!a->bitmap.ready && (!a->bitmap.working || (!a->bitmap.cursor && !a->bitmap.pending) || a->bitmap.total!=a->page.count)) || !bitmap_key(a,receipt->token,&receipt->anchor))return PN_EMPTY;
+    // 快开时前台 NEXT 会暂停后台身份核验，未获来源证明的图片必须从原书重绘，不能等待自身让出的任务。
+    // Foreground NEXT pauses background identity checks. Redraw unproven images from the book instead of waiting on that paused work.
+    if(a->page.image_count && !a->style.hide_images && !a->sampled &&
+       !a->book_file.identity_known && !pn_source_blocks_partial(&a->blocks))return PN_EMPTY;
     // 命中计数同时包含接管半成品后的复制，单列就绪/待补绘，避免将命中误当成零光栅工作。
     // Hit counts also include copies after completing partial work; separate ready and partial use instead of interpreting every hit as zero raster work.
     pn_profile_observe(a->pool,a->bitmap.ready?"epub.bitmap.use-ready":"epub.bitmap.use-partial",PN_OK,0,NULL);
@@ -1481,6 +1485,15 @@ static pn_status_t open_metadata(app_t *a){
     }
     return status;
 }
+/// 简洁模式不读写原样式语义包，切换时丢弃旧模型和依赖。/ Keep simple mode out of styled snapshots and invalidate models and dependencies on change.
+static void external_css_mode(app_t *a,bool simple){
+    if(a->epub.skip_external_css==simple)return;
+    pn_semantic_file_abort(&a->semantic_file);
+    pn_xhtml_cache_close(&a->epub);
+    a->source_style_count=a->source_style_slot=0;
+    a->epub.skip_external_css=simple;
+    a->epub.semantic_store=!simple && a->semantic_file.store.ctx?&a->semantic_file.store:NULL;
+}
 static pn_status_t open_state(app_t *a,const char *state,uint64_t now){
     pn_status_t status=state?state_open(a,state,now):PN_OK;
     if(status==PN_OK && !state){pn_status_bar_set_book_override(NULL);a->applied_status_bar=pn_status_bar_active();}
@@ -1489,6 +1502,7 @@ static pn_status_t open_state(app_t *a,const char *state,uint64_t now){
         a->style.comic|=PN_COMIC_ON;
         a->style.hide_images=0;
     }
+    external_css_mode(a,a->style.simple_epub);
     a->saved_style=a->style;a->font_source=pn_font_reading_source();
     return status;
 }
@@ -2031,9 +2045,9 @@ static pn_status_t resume_layout(app_t *a){
     pn_epub_reader_index(&a->reader,NULL);pn_page_index_close(&a->page_index);a->index_attempted=false;a->build_flushed=0;a->build_flushing=a->build_failed=a->build_complete=a->build_metrics=false;
     pn_text_source_t source=a->font_source;pn_book_id_t key;pn_status_t s=PN_OK;
     if(font_set(a))s=pn_font_set_source(font_set(a),&source);
-    // 组件间距改变页界，简洁排版仍使用旧代次。/ Component spacing changes page boundaries. Plain layouts retain their generation.
+    // 忽略外部样式会改变页界，简洁模式使用独立身份。/ Ignoring external styles changes pagination, so isolate simple-mode keys.
     pn_style_t effective=a->style;pn_style_fonts_effective(&a->special_fonts,&effective);
-    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),a->layout.components?0x102u:0x101u,a->verify_font?&a->font_expected:NULL,&key);
+    if(s==PN_OK)s=pn_page_index_key_known(&a->book,&effective,&source,chain(a),a->style.simple_epub?0x103u:a->layout.components?0x102u:0x101u,a->verify_font?&a->font_expected:NULL,&key);
     if(s==PN_OK){a->resume_key=key;a->resume_key_valid=true;}
     if(s==PN_CANCELLED || s==PN_STALE_MEDIA)return s;
     a->index_generation=a->token.generation;return PN_OK;
@@ -2480,6 +2494,15 @@ bool pn_epub_app_bootstrap_pending(const pn_epub_app_t *app){
 }
 pn_status_t pn_epub_app_progress(const pn_epub_app_t *app,pn_epub_progress_t *out){if(!app || !app->impl || !out)return PN_INVALID;
     app_t *a=app->impl;if(!a->has_visible)return PN_EMPTY;*out=a->visible;return PN_OK;}
+const char *pn_epub_app_turn_notice(const pn_epub_app_t *app,pn_reader_action_t action,pn_status_t status){
+    if(!app || !app->impl || pn_epub_app_last_confirmed(app) ||
+        (action!=PN_APP_NEXT && action!=PN_APP_PREVIOUS))return NULL;
+    switch(status){
+    case PN_CORRUPT:case PN_LIMIT:case PN_UNSUPPORTED:case PN_MISSING_CONTENT:
+        return "本章无法加载，请从目录跳章";
+    default:return NULL;
+    }
+}
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *app){return app && app->impl && ((app_t *)app->impl)->last_confirmed;}
 pn_status_t pn_epub_app_suspend(pn_epub_app_t *app,uint64_t now){
     if(!app || !app->impl)return PN_INVALID;
@@ -2871,6 +2894,7 @@ static pn_status_t preview_style(pn_epub_app_t *app,const pn_style_t *style,uint
     bool paper_only=pn_style_same_typesetting(&previous,style) && a->layout.width==candidate.width && a->layout.height==candidate.height && a->chrome_top==next_top;
     if(!paper_only)status=pn_epub_reader_reflow(&a->reader,&candidate);
     if(status!=PN_OK){pn_paper_close(&paper_candidate);return status;}if(changed)a->paper=paper_candidate;
+    external_css_mode(a,style->simple_epub);
     a->style=*style;a->layout=candidate;a->chrome_top=next_top;toc_prepare_for_headings(a);if(!paper_only){a->token.generation++;a->spread_prev_count=0;pn_epub_page_release(&a->pane2);}pn_page_bitmap_invalidate(&a->bitmap);a->first_paint.ready=false;status=pn_display_set_token(&a->display,a->token);a->force_full=true;
     a->draft_render=hint;
     if(status==PN_OK)status=ensure_body(a,style->pixels);
@@ -2880,7 +2904,7 @@ static pn_status_t preview_style(pn_epub_app_t *app,const pn_style_t *style,uint
         else status=jump_reflowed(app,&origin,now,present,ctx);
     }
     a->draft_render=false;
-    if(!a->last_confirmed){if(changed){pn_paper_close(&a->paper);a->paper=previous_paper;}a->style=previous;a->layout=layout(&previous);a->chrome_top=pn_style_body_top(&previous);if(pn_epub_reader_reflow(&a->reader,&a->layout)==PN_OK){a->token.generation++;(void)pn_display_set_token(&a->display,a->token);}return status;}
+    if(!a->last_confirmed){if(changed){pn_paper_close(&a->paper);a->paper=previous_paper;}external_css_mode(a,previous.simple_epub);a->style=previous;a->layout=layout(&previous);a->chrome_top=pn_style_body_top(&previous);if(pn_epub_reader_reflow(&a->reader,&a->layout)==PN_OK){a->token.generation++;(void)pn_display_set_token(&a->display,a->token);}return status;}
     if(changed)pn_paper_close(&previous_paper);
     a->style_origin=origin;a->style_preview=true;a->applied_status_bar=pn_status_bar_active();return status;
 }

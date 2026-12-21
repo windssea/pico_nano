@@ -7,7 +7,7 @@ typedef struct {
     char path[PN_ZIP_PATH_MAX];uint8_t salt[16];pn_xhtml_position_t focus;
     sheet_t sheet;collect_t collect;combined_t combined;parser_t *parser;compat_input_t *compat;
     model_sink_t proxy;pn_xml_job_t xml;pn_epub_chapter_input_t stream;pn_zip_stream_t css_stream;
-    xj_sheet_t css[16];unsigned css_count;size_t css_bytes,css_size,css_capacity;char *css_buffer;
+    xj_sheet_t css[16];unsigned css_count;size_t css_size,css_capacity;char *css_buffer;
     char needed[PN_ZIP_PATH_MAX];bool want_compat,body_only,building,completed,has_focus,model_only;
     model_record_t *record;unsigned item;pn_status_t status;
     model_record_t *seek_record,*seek_link;unsigned seek_link_depth;uint64_t seek_order;pn_xhtml_event_kind_t seek_kind;pn_xhtml_block_t seek_block;bool seek_started,seek_done,seek_context; ///< 只借用已pin模型的精确索引定位游标 / Exact compiler seek cursor borrowing the pinned verified model only
@@ -29,6 +29,8 @@ static bool xj_quiet(void *ctx){xhtml_job_t *j=ctx;return j->model_only?j->model
 static pn_status_t xj_load_sheet(void *ctx,const char *path){
     xhtml_job_t *j=ctx;
     for(unsigned i=0;i<j->css_count;i++)if(!strcmp(j->css[i].path,path)){
+        // 空指针标记已读完且超限的表，重放时不再请求。/ NULL marks a drained oversized sheet, never request it again on replay.
+        if(!j->css[i].bytes)return PN_OK;
         if(j->sheet.sources==16)return PN_LIMIT;
         char *copy=pn_alloc_tagged(j->pool,PN_MEM_DOCUMENT,j->css[i].size+1);if(!copy)return PN_NO_MEMORY;
         memcpy(copy,j->css[i].bytes,j->css[i].size);
@@ -141,7 +143,8 @@ pn_status_t pn_xhtml_job_begin(pn_xhtml_job_t *job,pn_pool_t *pool,pn_epub_t *ep
     return s;
 }
 static pn_status_t xj_css_step(xhtml_job_t *j){
-    sheet_t budget={.pool=j->pool,.total=j->css_bytes,.sources=j->css_count};
+    // 使用重放到当前链接的实际额度，包含内嵌样式和重复引用。/ Charge inline sheets and repeated links in actual replay order.
+    sheet_t budget={.pool=j->pool,.total=j->sheet.total,.sources=j->css_count};
     if(!j->css_stream.impl){
         pn_status_t s=pn_epub_resource_open(j->epub,j->needed,&j->css_stream);if(s!=PN_OK)return s;
         s=sheet_buffer(&budget,&j->css_buffer,&j->css_capacity);return s==PN_OK?PN_BUSY:s;
@@ -150,7 +153,7 @@ static pn_status_t xj_css_step(xhtml_job_t *j){
     if(s==PN_OK){if(!n)return PN_CORRUPT;s=sheet_append(&budget,&j->css_buffer,&j->css_size,&j->css_capacity,bytes,n);return s==PN_OK?PN_BUSY:s;}
     if(s!=PN_EMPTY)return s;
     pn_zip_stream_close(&j->css_stream);xj_sheet_t *css=&j->css[j->css_count++];strcpy(css->path,j->needed);css->bytes=j->css_buffer;css->size=j->css_size;
-    j->css_bytes+=j->css_size;j->css_buffer=NULL;j->css_size=j->css_capacity=0;j->needed[0]=0;
+    j->css_buffer=NULL;j->css_size=j->css_capacity=0;j->needed[0]=0;
     s=xj_parse_begin(j,false);return s==PN_OK?PN_BUSY:s;
 }
 static pn_status_t xj_load_step(xhtml_job_t *j){

@@ -19,6 +19,7 @@ static bool valid(const pn_shelf_prefs_t *p){
     if(!p || (p->columns!=3 && p->columns!=4) || p->style>=PN_SHELF_STYLE_COUNT || p->tools_hidden>1)return false;
     for(unsigned i=0;i<PN_SHELF_STYLE_COUNT;i++){
         uint8_t a=p->landscape_appearance[i];
+        if(i==PN_SHELF_SPINES)a&=~PN_SPINE_SLOT_NO_COVER;
         if((a&3u)>2u || (a>>2)>2u)return false;
     }
     return true;
@@ -34,21 +35,23 @@ pn_status_t pn_shelf_prefs_load(const pn_journal_io_t *io,pn_shelf_prefs_t *out)
     if(!io || !out)return PN_INVALID;
     pn_record_t r;pn_status_t s=pn_journal_load(io,&r);if(s!=PN_OK)return s;
     if(r.size<8 || memcmp(r.payload,"PNSH",4))return PN_CORRUPT;
-    if(r.payload[4]<1 || r.payload[4]>3)return PN_UNSUPPORTED;
-    if(r.size!=(r.payload[4]==3?8u+PN_SHELF_STYLE_COUNT:8u))return PN_CORRUPT;
+    if(r.payload[4]<1 || r.payload[4]>4)return PN_UNSUPPORTED;
+    if(r.size!=(r.payload[4]>=3?8u+PN_SHELF_STYLE_COUNT:8u))return PN_CORRUPT;
     if(r.payload[4]==1 && r.payload[7])return PN_UNSUPPORTED;
     pn_shelf_prefs_t p={.columns=r.payload[5],.style=r.payload[6],.tools_hidden=r.payload[7]};if(r.payload[4]==1){
         // 第 1 版的编号 3 属于纸页，第 2 版的编号 3 属于书脊。/ Style 3 means paper in v1 and spines in v2.
         if(p.style>3)return PN_CORRUPT;
         if(p.style==3)p.style=PN_SHELF_PAPER;
     }
-    if(r.payload[4]==3)memcpy(p.landscape_appearance,r.payload+8,sizeof p.landscape_appearance);
+    if(r.payload[4]>=3)memcpy(p.landscape_appearance,r.payload+8,sizeof p.landscape_appearance);
+    if(r.payload[4]<4 && (p.landscape_appearance[PN_SHELF_SPINES]&PN_SPINE_SLOT_NO_COVER))return PN_CORRUPT;
     if(!valid(&p))return PN_CORRUPT;
     *out=p;return PN_OK;
 }
 pn_status_t pn_shelf_prefs_save(const pn_journal_io_t *io,const pn_shelf_prefs_t *p){
     if(!io || !valid(p))return PN_INVALID;
     uint8_t data[8+PN_SHELF_STYLE_COUNT]={'P','N','S','H',3,p->columns,p->style,p->tools_hidden};
+    if(p->landscape_appearance[PN_SHELF_SPINES]&PN_SPINE_SLOT_NO_COVER)data[4]=4;
     memcpy(data+8,p->landscape_appearance,sizeof p->landscape_appearance);
     return pn_journal_save(io,data,sizeof data);
 }

@@ -1114,6 +1114,8 @@ static bool active_has_reading_background(void){
     pn_status_t s=epub.impl?pn_epub_app_style_get(&epub,&style):reader.impl?pn_reader_app_style_get(&reader,&style):PN_EMPTY;
     return s==PN_OK && (pn_reading_background_resolve(style.background)!=PN_READING_BACKGROUND_NONE || style.background==PN_READING_BACKGROUND_EXTERNAL);
 }
+static bool toolbar_bookmarked; ///< 当前工具栏会话是否刚添加书签 / Whether the current toolbar session just added a bookmark
+static void toolbar_show_notice(const char *);
 static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     static uint64_t waiting_reported; ///< BUSY诊断节流，不改变调度期限 / Throttle BUSY diagnostics without changing scheduling deadlines
     reading_stats_pause();
@@ -1155,6 +1157,12 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
         return status;
     }
     waiting_reported=0;
+    const char *notice=pn_epub_app_turn_notice(&epub,action,status);
+    if(notice && page_copy && !toolbar_open){
+        pn_auto_turn_stop(&auto_turn);
+        toolbar_bookmarked=false;
+        toolbar_show_notice(notice);
+    }
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && (epub.impl?pn_epub_app_last_confirmed(&epub):pn_reader_app_last_confirmed(&reader)))reading_stats_turn();
     ESP_LOGI(TAG,"Reader action=%u status=%d elapsed=%llu ms",(unsigned)action,(int)status,(unsigned long long)(now_ms()-started));
 #if PN_DEVICE_TEST_CONSOLE
@@ -1857,6 +1865,7 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
         uint32_t seed=0;if(shelf_page->per_page==PN_CATALOG_PAGE_MAX)esp_fill_random(&seed,sizeof seed);
         if(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)pn_shelf_prepare_home_spines(shelf_page);
         else pn_shelf_prepare_spines(shelf_page,has_last?recent_snapshot:NULL,seed);
+        shelf_page->skip_spine_covers=(pn_spine_flags(shelf_prefs.landscape_appearance[PN_SHELF_SPINES])&PN_SPINE_NO_COVER)!=0;
         covers_dirty=false;covers_cache_done=true;covers_shown_at=0;
         if(shelf_covers && pn_shelf_covers_bind(shelf_covers,shelf_page,has_last?&last:NULL,&pool,&sd_media,cover_cache,&changed)!=PN_OK){pn_shelf_covers_set_last(shelf_covers,NULL);pn_shelf_covers_reset(shelf_covers,NULL);}}
     pn_profile_end(&span,status);
@@ -4125,7 +4134,6 @@ static void show_excerpts(void){
 /// 屏下三键：阅读KEY1/3翻页、KEY2短按回书架主页、长按KEY2开工具栏；书架KEY1/3翻书目页；工具栏KEY2关闭。/ Touch keys: reading KEY1/3 turn pages, short KEY2 returns to the shelf home and long KEY2 opens the toolbar; shelf KEY1/3 page the catalog; toolbar KEY2 closes.
 /// 当前书不可用的工具栏入口：TXT没有目录，搜索尚未实现。/ Toolbar entries unavailable for the current book: TXT has no TOC and search is not implemented.
 static unsigned tool_unavailable(void){return epub.impl?0u:1u;}
-static bool toolbar_bookmarked; ///< 当前工具栏会话是否刚添加书签 / Whether the current toolbar session just added a bookmark
 static char toolbar_ble_drawn[64]; ///< 最后呈现的蓝牙状态 / Last shown Bluetooth status
 /// 构建阅读工具栏顶部信息条快照（书名、进度与一键书签状态）。/ Build reader toolbar top-bar snapshot (title, progress and quick-bookmark state).
 static void toolbar_top_info(pn_toolbar_top_t *out,char title_buf[128]){
@@ -4303,7 +4311,7 @@ static void report_reader_result(pn_status_t status){
     if(confirmed)progress_save_failed=true;
     else reader_notice="翻页未完成，原页保留，请重试";
     ESP_LOGW(TAG,"Reader result=%d confirmed=%d",(int)status,confirmed);
-    // 未提交的翻页保留正文和输入上下文，不强制打开工具面板。/ Preserve reading/input context after an uncommitted turn without forcing the tools panel open.
+    // 正文错误已在翻页入口提示，保留最后确认的原页。/ Turn errors were reported at the action boundary. Keep the last confirmed page.
     if(page_copy)return;
     message("阅读未完成","重试或按电源键返回");
 }

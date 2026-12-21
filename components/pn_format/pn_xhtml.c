@@ -546,13 +546,17 @@ pn_status_t pn_xhtml_parse_input(pn_pool_t *pool,const pn_xml_input_t *input,con
 static pn_status_t read_stream(void *ctx,uint8_t *out,size_t cap,size_t *n){
     pn_zip_stream_t *s=ctx;pn_status_t status=pn_zip_stream_read(s,out,cap,n);return status==PN_EMPTY && !pn_zip_stream_verified(s)?PN_CORRUPT:status;
 }
-typedef struct {sheet_t *sheet;const char *base;unsigned depth,head,style;char *buffer;size_t size,capacity;} collect_t;
+typedef struct {sheet_t *sheet;const char *base;unsigned depth,head,style,seen;char *buffer;size_t size,capacity;} collect_t;
 static pn_status_t sheet_buffer(sheet_t *sheet,char **buffer,size_t *capacity){
     if(sheet->sources==16)return PN_LIMIT;
     *capacity=4097;*buffer=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,*capacity);return *buffer?PN_OK:PN_NO_MEMORY;
 }
 static pn_status_t sheet_append(sheet_t *sheet,char **buffer,size_t *size,size_t *capacity,const void *data,size_t n){
-    if(n>CSS_BYTES_MAX-sheet->total-*size)return PN_LIMIT;
+    // 整张丢弃，后续继续读到CRC确认。/ Drop the entire sheet but keep draining to verified EOF.
+    if(!*buffer)return PN_OK;
+    if(n>CSS_BYTES_MAX-sheet->total-*size){
+        pn_free(*buffer);*buffer=NULL;*size=*capacity=0;return PN_OK;
+    }
     if(*size+n+1>*capacity){size_t cap=*capacity;
         while(cap<*size+n+1){cap*=2;if(cap>CSS_BYTES_MAX+1)cap=CSS_BYTES_MAX+1;}
         char *grown=pn_alloc_tagged(sheet->pool,PN_MEM_DOCUMENT,cap);if(!grown)return PN_NO_MEMORY;
@@ -562,9 +566,15 @@ static pn_status_t sheet_append(sheet_t *sheet,char **buffer,size_t *size,size_t
     memcpy(*buffer+*size,data,n);*size+=n;return PN_OK;
 }
 static pn_status_t sheet_finish(sheet_t *sheet,char *buffer,size_t size){
-    if(size>CSS_BYTES_MAX-sheet->total){pn_free(buffer);return PN_LIMIT;}
+    if(!buffer || size>CSS_BYTES_MAX-sheet->total){pn_free(buffer);return PN_OK;}
     buffer[size]=0;sheet->buffers[sheet->sources++]=buffer;sheet->total+=size;
-    return sheet_parse(sheet,buffer,size);
+    size_t before=sheet->count;
+    pn_status_t status=sheet_parse(sheet,buffer,size);
+    if(status==PN_LIMIT){
+        // 规则超限时回滚整张表，避免半套样式。/ Roll back the entire sheet on rule overflow.
+        sheet->count=before;return PN_OK;
+    }
+    return status;
 }
 static pn_status_t sheet_load(sheet_t *sheet,const char *path){
     char *buffer=NULL;size_t capacity=0;pn_status_t status=sheet_buffer(sheet,&buffer,&capacity);if(status!=PN_OK)return status;
@@ -601,13 +611,21 @@ static pn_status_t collect_start(void *ctx,const char *name,const char *const *a
     if(!c->head)return PN_OK;
     const char *type=attr(attrs,"type"),*media=attr(attrs,"media");
     if((type && *type && !css_word(type,strlen(type),"text/css")) || (media && *media && !css_word(media,strlen(media),"all") && !css_word(media,strlen(media),"screen")))return PN_OK;
-    if(html_name(name,"style")){c->style=c->depth;c->size=0;return sheet_buffer(c->sheet,&c->buffer,&c->capacity);}
+    if(html_name(name,"style")){
+        c->style=c->depth;c->size=0;
+        if(c->seen>=16)return PN_OK;
+        c->seen++;
+        return sheet_buffer(c->sheet,&c->buffer,&c->capacity);
+    }
     if(!html_name(name,"link") || !rel_token(attr(attrs,"rel"),"stylesheet"))return PN_OK;
     if(attr(attrs,"disabled") || rel_token(attr(attrs,"rel"),"alternate"))return PN_OK;
     const char *href=attr(attrs,"href");if(!href || !*href)return PN_CORRUPT;
     char path[PN_ZIP_PATH_MAX],fragment[PN_RESOURCE_FRAGMENT_MAX];pn_status_t status=pn_resource_resolve(c->base,href,path,fragment);
     if(status!=PN_OK)return status;
     if(*fragment)return PN_UNSUPPORTED;
+    // 超出样式源数时不再打开新资源。/ Stop opening resources beyond the source count budget.
+    if(c->sheet->epub->skip_external_css || c->seen>=16)return PN_OK;
+    c->seen++;
     return c->sheet->load?c->sheet->load(c->sheet->load_ctx,path):sheet_load(c->sheet,path);
 }
 static pn_status_t collect_text(void *ctx,const char *value,size_t n){

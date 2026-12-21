@@ -50,11 +50,14 @@ with tempfile.TemporaryDirectory() as folder:
     for href,status in [('missing.css',10),('https://example.invalid/sheet.css',9),('../../escape.css',9),('sheet.css?x=1',9)]:
         content=body.replace('<body>','<head><link rel="stylesheet" href="'+href+'"/></head><body>')
         write(content);r=run(False);assert f'body status={status} '.encode() in r.stderr,r.stderr
-    for text,status in [('img {width:1px',10),(' ' * 131073,4),('img{width:1px}' * 2049,4),('img{width:1px}\0',10)]:
+    for text,status in [('img {width:1px',10),('img{width:1px}\0',10)]:
         write(body,css=text);r=run(False);assert f'body status={status} '.encode() in r.stderr,r.stderr
+    for text in ['p{display:none}'+' '*131073,'p{display:none}'*2049]:
+        write(body,css=text)
+        assert json.loads(run().stdout)[0]['characters']==len(expected)
     for copies,text in [(17,' '),(3,' '*50000)]:
         head='<head>'+('<style>'+text+'</style>')*copies+'</head>'
-        write(body.replace('<body>',head+'<body>'));r=run(False);assert b'body status=4 ' in r.stderr,r.stderr
+        write(body.replace('<body>',head+'<body>'));assert json.loads(run().stdout)[0]['characters']==len(expected)
     write(body,css=' '*10000+'.hide{display:none}');r=run()
     attempts=int(re.search(rb'attempts=(\d+)',r.stderr)[1])
     # 长源缓冲的增长分配也逐点故障注入。/ Fault-inject every observed allocation including large source-buffer growth.

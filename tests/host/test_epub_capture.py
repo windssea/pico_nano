@@ -47,7 +47,10 @@ with tempfile.TemporaryDirectory() as folder:
     assert next_anchor==begin
     run(1,56)
     run(3,44,False,{'PN_CAPTURE_BUDGET':'65536'})
-    write(True);run(3,56,False)
+    # 缺少末段闭合时仍须保留相同像素与分页。/ Closing the final paragraph must preserve pixels and pagination.
+    _,reference=run(3,56)
+    write(True);_,repaired=run(3,56)
+    assert repaired==reference
     write(with_image=True);_,raw=run(1,32);pixels=raw.split(b'\n',3)[3];assert pixels[100*684+32]==0
     write(with_image=True,styled_image=True);_,raw=run(1,36);pixels=raw.split(b'\n',3)[3]
     # 620px的40%是248px，右对齐到x=404；逐像素检查实际绘制区域。
@@ -90,10 +93,10 @@ with tempfile.TemporaryDirectory() as folder:
     raw[offset+30+names+extra+5]^=1;book.write_bytes(raw)
     run(1,42,False)
     write(with_image=True,css=' ' * 131072);run(1,43)
-    write(with_image=True,css=' ' * 131072,head_css='x{}');run(1,41,False)
-    write(with_image=True,css=' ' * 131073);run(1,39,False)
+    write(with_image=True,css=' ' * 131072,head_css='x{}');run(1,41)
+    write(with_image=True,css=' ' * 131073);run(1,39)
     write(with_image=True,css='img{width:1px}' * 2048);run(1,45)
-    write(with_image=True,css='img{width:1px}' * 2049);run(1,47,False)
+    write(with_image=True,css='img{width:1px}' * 2049);run(1,47)
     # 按内容识别JPEG，即使扩展名与OPF媒体声明仍为PNG。/ Detect JPEG content even when extension and OPF media type still say PNG.
     fixtures=pathlib.Path(font).parents[2]/'tests'/'fixtures'
     for index,name in enumerate(['jpeg-baseline.jpg','jpeg-progressive.jpg']):

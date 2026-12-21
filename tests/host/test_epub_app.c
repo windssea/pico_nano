@@ -171,6 +171,24 @@ static void gray_fixture(const char *book,const char *font,const char *mode){
     pn_profile_port(NULL,NULL,NULL);
 }
 int main(int argc,char **argv){
+    if(argc==5 && !strcmp(argv[4],"bad-turn")){
+        pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
+        pn_epub_app_t app={0};screen_t screen={0};pn_epub_progress_t first,after;
+        assert(pn_epub_app_open(&app,&pool,argv[1],argv[3],NULL,44,0)==PN_OK);
+        assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK && pn_epub_app_progress(&app,&first)==PN_OK);
+        unsigned calls=screen.calls,tick=2;pn_status_t s;
+        do{
+            s=pn_epub_app_step_yield(&app,PN_APP_NEXT,tick++,present,&screen);
+            assert(tick<4096);
+            if(s==PN_BUSY)assert(!pn_epub_app_turn_notice(&app,PN_APP_NEXT,s));
+        }while(s==PN_BUSY);
+        assert(s==PN_CORRUPT && pn_epub_app_turn_notice(&app,PN_APP_NEXT,s) && screen.calls==calls);
+        assert(pn_epub_app_progress(&app,&after)==PN_OK && same(&first,&after));
+        assert(pn_epub_app_section_jump(&app,2,tick++,present,&screen)==PN_OK);
+        assert(pn_epub_app_progress(&app,&after)==PN_OK && !strcmp(after.location.path,"OPS/c.xhtml"));
+        assert(pn_epub_app_close(&app,tick)==PN_OK && !pool.live);
+        return 0;
+    }
     if(argc==5 && !strncmp(argv[4],"gray-",5)){gray_fixture(argv[1],argv[3],argv[4]);return 0;}
     if(argc==5){changed_archive(argv[1],argv[3],argv[4]);return 0;}
     pn_epub_app_t app={0};assert(pn_epub_app_close(&app,0)==PN_OK && !pn_epub_app_last_confirmed(&app));if(argc==1)return 0;assert(argc==4);

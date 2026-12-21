@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
  assert before=={path.name:path.read_bytes() for path in state.iterdir()}
  with zipfile.ZipFile(p) as z:entries={name:z.read(name) for name in z.namelist()}
  original=entries['OPS/a.xhtml']
- entries['OPS/a.xhtml']=original.replace(b'</p></body>',b'</body>')
+ entries['OPS/a.xhtml']=original.replace(b'</p></body>',b'</div></body>')
  with zipfile.ZipFile(p,'w') as z:
   for name,data in entries.items():z.writestr(name,data,compress_type=zipfile.ZIP_STORED)
  r=subprocess.run([sys.argv[1],str(p),'bad-xml'],capture_output=True,timeout=30);assert r.returncode==0,(r.stdout,r.stderr)

@@ -8,6 +8,7 @@
  */
 #include "pn_profile.h"
 #include "pn_zip.h"
+#include "pn_archive_path.h"
 #include "pn_cancel.h"
 #include <limits.h>
 #include <string.h>
@@ -77,9 +78,9 @@ static pn_status_t read_at(archive_t *a,uint64_t off,uint8_t *out,size_t size){
 static uint32_t hash_name(const char *name,size_t size){uint32_t hash=2166136261u;for(size_t i=0;i<size;i++)hash=(hash^(unsigned char)name[i])*16777619u;return hash;}
 static pn_status_t string_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){const char *s=ctx;size_t size=strlen(s);if(off>size)return PN_INVALID;size_t take=size-(size_t)off;if(take>cap)take=cap;memcpy(out,s+off,take);*n=take;return PN_OK;}
 static pn_status_t safe_path(const char *s,size_t n){
-    if(!n || n>=PN_ZIP_PATH_MAX || s[0]=='/' || strlen(s)!=n)return PN_INVALID;
+    if(!n || n>=PN_ZIP_PATH_MAX || s[0]=='/' || strlen(s)!=n || !pn_archive_colons_valid(s))return PN_INVALID;
     size_t begin=0;for(size_t i=0;i<=n;i++){
-        if(i<n && ((unsigned char)s[i]<32 || (unsigned char)s[i]==127 || strchr("\\:?#",s[i])))return PN_INVALID;
+        if(i<n && ((unsigned char)s[i]<32 || (unsigned char)s[i]==127 || strchr("\\?#",s[i])))return PN_INVALID;
         if(i==n || s[i]=='/'){size_t length=i-begin;if(!length && i!=n)return PN_INVALID;if((length==1 && s[begin]=='.') || (length==2 && s[begin]=='.' && s[begin+1]=='.'))return PN_INVALID;begin=i+1;}
     }
     pn_text_source_t source={(void *)s,n,string_read,NULL};pn_text_reader_t decoder;if(pn_text_open(&decoder,&source,PN_TEXT_UTF8)!=PN_OK)return PN_INVALID;

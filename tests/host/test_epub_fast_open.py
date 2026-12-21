@@ -15,3 +15,15 @@ with tempfile.TemporaryDirectory() as folder:
     r = subprocess.run([sys.argv[1], str(book), str(state), str(font)], capture_output=True, timeout=120)
     assert r.returncode == 0, (r.stdout, r.stderr)
     print(r.stdout.decode())
+    images = root / 'illustrations.epub'
+    with zipfile.ZipFile(book) as src, zipfile.ZipFile(images, 'w') as dest:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == 'OPS/book.opf':
+                data = data.replace(b'</manifest>', b'<item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest>')
+                data = data.replace(b'</spine>', b'<itemref idref="b"/></spine>')
+            if name != 'OPS/a.xhtml':
+                dest.writestr(name, data)
+        for page in ('a', 'b'):
+            dest.writestr(f'OPS/{page}.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="a.png"/></body></html>')
+    subprocess.run([sys.argv[1], str(images), str(state), str(font), 'images'], check=True, timeout=30)

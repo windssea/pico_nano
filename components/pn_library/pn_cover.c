@@ -581,7 +581,7 @@ pn_status_t pn_shelf_covers_bind(pn_shelf_covers_t *c,const pn_catalog_page_t *p
     }
     c->spine_ready=0;c->spine_done=0;c->spine_active=false;c->spine_next=PN_CATALOG_PAGE_MAX;
     if(page->face_count && page->face_count<=PN_SPINE_ROWS){
-        c->spine_next=0;
+        if(!page->skip_spine_covers)c->spine_next=0;
         for(size_t i=PN_SPINE_ROWS;i<=SPINE_STAGE;i++){
             c->resident_valid&=(uint16_t)~(1u<<i);c->cache_dirty&=(uint16_t)~(1u<<i);
             c->state[i]=PN_COVER_NONE;
@@ -592,7 +592,7 @@ pn_status_t pn_shelf_covers_bind(pn_shelf_covers_t *c,const pn_catalog_page_t *p
         cover_key_t key=decode_key(keys[i]);s=resident_load(c,items[i],&key,i,pool,media,&lease,cache_dir,changed);if(s==PN_STALE_MEDIA)break;
     }
     // 书脊页（含首页书脊）首帧前同步预读已命中的 PNCV 缓存，避免已缓存书脊逐本刷屏等待。/ Preload cached PNCV strips before first paint for all spine pages (library and Home).
-    if(cache_dir && s!=PN_STALE_MEDIA && page->face_count && page->face_count<=PN_SPINE_ROWS){
+    if(cache_dir && s!=PN_STALE_MEDIA && !page->skip_spine_covers && page->face_count && page->face_count<=PN_SPINE_ROWS){
         for(size_t i=0;i<page->count;i++){
             if(!coverable(&page->items[i]) || pn_shelf_item_cover_slot(page,i)!=SIZE_MAX){c->spine_done|=1u<<i;continue;}
             if(pn_cancel_checkpoint()!=PN_OK)break;

@@ -486,8 +486,8 @@ static void binding_paper(pn_frame_t *frame,grid_box_t l){
 static pn_status_t binding_letter(pn_font_t *font,pn_frame_t *frame,binding_t *b,const char *title,
                                   const pn_shelf_covers_t *covers,size_t slot,uint8_t settings){
     if(b->library){
-        binding_cloth(frame,b,covers,slot);
         uint8_t flags=pn_spine_flags(settings);
+        binding_cloth(frame,b,(flags&PN_SPINE_NO_COVER)?NULL:covers,slot);
         if((flags&PN_SPINE_HIDE) || !*title)return PN_OK;
         b->plain=flags&PN_SPINE_PLAIN;
         b->panel=false;

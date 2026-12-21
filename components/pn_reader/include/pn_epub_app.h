@@ -152,6 +152,8 @@ void pn_epub_app_jump_audit(const pn_epub_app_t *,const char *stage);
 pn_status_t pn_epub_app_media_lost(pn_epub_app_t *);
 /// 是否本次导航实际确认，保存错误不回滚屏幕。/ Whether navigation actually confirmed; save errors never roll back the screen.
 bool pn_epub_app_last_confirmed(const pn_epub_app_t *);
+/// 仅未提交的正文翻页错误提示，其他情况返回NULL。/ Notice only for uncommitted content turn failures, otherwise NULL.
+const char *pn_epub_app_turn_notice(const pn_epub_app_t *,pn_reader_action_t,pn_status_t);
 /// 是否为原生漫画归档 / Native comic archive
 bool pn_epub_app_is_cbz(const pn_epub_app_t *);
 /// 查询给定身份是否已有旧进度，结果不能充当校验。/ Check for saved progress, never as proof of identity.

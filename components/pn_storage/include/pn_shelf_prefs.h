@@ -8,11 +8,12 @@
 /// 静态灰阶书架样式。/ Static grayscale shelf styles.
 typedef enum {PN_SHELF_DEFAULT=0,PN_SHELF_MINIMAL,PN_SHELF_WOOD,PN_SHELF_SPINES,PN_SHELF_PAPER,PN_SHELF_STYLE_COUNT} pn_shelf_style_t;
 /// 书脊相对默认值的差异，零即显示书名与描边。/ Spine differences from the default outlined title.
-enum { PN_SPINE_HIDE=1, PN_SPINE_PLAIN=2, PN_SPINE_PANEL=4 };
-/// v3 书脊空槽用两个三进制位，旧固件仍可校验和回写。/ Two trits in the unused v3 spine slot remain valid on downgrade.
-static inline uint8_t pn_spine_flags(uint8_t slot){return ((slot&3u)+3*(slot>>2))&7u;}
-/// 将三项差异编码为旧版可读的字段。/ Encode three preference bits for older readers.
-static inline uint8_t pn_spine_slot(uint8_t flags){return flags+flags/3;}
+enum { PN_SPINE_HIDE=1, PN_SPINE_PLAIN=2, PN_SPINE_PANEL=4, PN_SPINE_NO_COVER=8 };
+/// 低四位保留 v3 题字编码，位 4 仅在关闭封面时使用。/ Preserve the v3 title trits and use bit 4 only when covers are disabled.
+enum { PN_SPINE_SLOT_NO_COVER=16 };
+static inline uint8_t pn_spine_flags(uint8_t slot){return (((slot&3u)+3*((slot>>2)&3u))&7u) | ((slot&PN_SPINE_SLOT_NO_COVER)?PN_SPINE_NO_COVER:0);}
+/// 封面开启时沿用原编码。/ Keep the original encoding while covers are enabled.
+static inline uint8_t pn_spine_slot(uint8_t flags){uint8_t title=flags&7u;return (title+title/3) | ((flags&PN_SPINE_NO_COVER)?PN_SPINE_SLOT_NO_COVER:0);}
 /// 书库排列方式。/ Library sort order.
 typedef enum {PN_SHELF_SORT_NAME=0,PN_SHELF_SORT_ADDED,PN_SHELF_SORT_RECENT,PN_SHELF_SORT_COUNT} pn_shelf_sort_t;
 typedef struct {

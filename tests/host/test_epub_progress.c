@@ -31,7 +31,10 @@ int main(void){
     }
     uint8_t old=payload[68];payload[68]=0xc0;assert(pn_blob_save(&io,&pool,payload,size)==PN_OK && pn_epub_progress_load(&io,&pool,&p.book,&loaded)==PN_CORRUPT);payload[68]=old;
     assert(pn_blob_save(&io,&pool,payload,size-1)==PN_OK && pn_epub_progress_load(&io,&pool,&p.book,&loaded)==PN_CORRUPT);
-    const char *bad[]={"/OPS/a.xhtml","OPS/../a.xhtml","OPS//a.xhtml","OPS/./a.xhtml","OPS/a.xhtml?x","OPS/a.xhtml#x","OPS/a:1.xhtml","OPS/a/"};
+    pn_epub_progress_t decorated=p;
+    strcpy(decorated.location.path,"OPS/Text/_:**:*.xhtml");
+    assert(pn_epub_progress_save(&io,&pool,&decorated)==PN_OK && pn_epub_progress_load(&io,&pool,&p.book,&loaded)==PN_OK && same(&decorated,&loaded));
+    const char *bad[]={"OPS/_:dir/a.xhtml","C:/a.xhtml","/OPS/a.xhtml","OPS/../a.xhtml","OPS//a.xhtml","OPS/./a.xhtml","OPS/a.xhtml?x","OPS/a.xhtml#x","OPS/a:1.xhtml","OPS/a/"};
     for(unsigned i=0;i<sizeof bad/sizeof bad[0];i++){pn_epub_progress_t invalid=p;strcpy(invalid.location.path,bad[i]);assert(pn_epub_progress_validate(&invalid)==PN_INVALID);}
     pn_epub_progress_t invalid=p;invalid.location.chapter_start=true;assert(pn_epub_progress_validate(&invalid)==PN_INVALID);
     invalid=p;invalid.location.position.kind=PN_XHTML_ELEMENT;assert(pn_epub_progress_validate(&invalid)==PN_INVALID);

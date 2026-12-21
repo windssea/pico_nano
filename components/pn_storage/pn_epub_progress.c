@@ -5,6 +5,7 @@
  * 冻结：不读正文，不存临时事件顺序。/ Frozen: no body reads or transient event-order storage.
  */
 #include "pn_epub_progress.h"
+#include "pn_archive_path.h"
 #include "pn_profile.h"
 #include <string.h>
 #define HEADER 68
@@ -19,12 +20,12 @@ static uint64_t get64(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v|
 static void put32(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(i*8));}
 static uint32_t get32(const uint8_t *p){uint32_t v=0;for(unsigned i=0;i<4;i++)v|=(uint32_t)p[i]<<(i*8);return v;}
 static bool path_valid(const char *path,size_t n){
-    if(!n || path[0]=='/' || path[n-1]=='/')return false;
+    if(!n || path[0]=='/' || path[n-1]=='/' || !pn_archive_colons_valid(path))return false;
     for(size_t i=0;i<n;){uint8_t a=(uint8_t)path[i];unsigned bytes;uint32_t cp;
         if(a<128){bytes=1;cp=a;}else if(a>=0xc2 && a<=0xdf){bytes=2;cp=a&31;}else if(a>=0xe0 && a<=0xef){bytes=3;cp=a&15;}else if(a>=0xf0 && a<=0xf4){bytes=4;cp=a&7;}else return false;
         if(bytes>n-i)return false;
         for(unsigned j=1;j<bytes;j++){uint8_t c=(uint8_t)path[i+j];if((c&0xc0)!=0x80)return false;cp=(cp<<6)|(c&63);}
-        if((bytes==2 && cp<128) || (bytes==3 && cp<2048) || (bytes==4 && cp<65536) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff) || cp<32 || cp==127 || cp==':' || cp=='?' || cp=='#' || cp==92)return false;
+        if((bytes==2 && cp<128) || (bytes==3 && cp<2048) || (bytes==4 && cp<65536) || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff) || cp<32 || cp==127 || cp=='?' || cp=='#' || cp==92)return false;
         i+=bytes;
     }
     for(size_t a=0;a<n;){size_t b=a;while(b<n && path[b]!='/')b++;size_t size=b-a;

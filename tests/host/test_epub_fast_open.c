@@ -36,9 +36,26 @@ static void opening_boundaries(pn_pool_t *pool,const char *book,const char *stat
     printf("opening cancellation boundaries=%u used=0 live=0\n",steps);
 }
 int main(int argc,char **argv){
-    assert(argc==4);const char *book=argv[1],*state=argv[2],*font=argv[3];
+    assert(argc==4 || argc==5);const char *book=argv[1],*state=argv[2],*font=argv[3];
     pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==0);
     pn_epub_app_t app={0};pn_epub_open_job_t job={0};pn_book_id_t id;uint64_t now=1;
+    if(argc==5){
+        // 用已预绘的第二张图片复现快开竞态，全程不调度后台校验。/ Exercise a prerendered second image without scheduling background verification.
+        assert(!pn_epub_app_open_job_begin(&job,&pool,NULL,book,NULL,state,44,now++));
+        pn_epub_app_defer_identity(&job);
+        assert(!finish(&job,&app) && pn_epub_app_provisional(&app));
+        assert(!pn_epub_app_step(&app,PN_APP_OPEN,now++,capture,full));
+        assert(!pn_epub_app_prerender(&app,true));
+        for(unsigned i=0;i<4096 && pn_epub_app_prefetch_pending(&app);i++)(void)pn_epub_app_prefetch(&app);
+        assert(pn_epub_app_prerender_stats(&app).completed && pn_epub_app_provisional(&app));
+        pn_status_t result;unsigned turns=0;
+        do{result=pn_epub_app_step_yield(&app,PN_APP_NEXT,now++,capture,fast);assert(++turns<512);}while(result==PN_BUSY);
+        pn_epub_progress_t at;
+        assert(result==PN_OK && pn_epub_app_last_confirmed(&app) && pn_epub_app_provisional(&app));
+        assert(!pn_epub_app_progress(&app,&at) && !strcmp(at.location.path,"OPS/b.xhtml"));
+        assert(!pn_epub_app_close(&app,now++) && !pool.live);
+        return 0;
+    }
     opening_boundaries(&pool,book,state);
     FILE *f=fopen(book,"rb");assert(f && !fseek(f,0,SEEK_END));long size=ftell(f);fclose(f);
     assert(pn_epub_app_open_job_begin(&job,&pool,NULL,book,NULL,state,44,now++)==PN_OK && finish(&job,&app)==PN_OK && !pn_epub_app_verify_pending(&app));

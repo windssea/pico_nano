@@ -772,6 +772,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1
 
 ## EPUB 与性能诊断
 
+逐章校验用 `build-host/epub_validate "$book"`。在主机构建容器内运行 `PN_CAPTURE_AUDIT=1 PN_CAPTURE_YIELD=1 build-host/epub_app_capture "$book" "$font" 10000 /tmp/page.pgm 40` 可持续按分步 NEXT 翻页，另设 `PN_CAPTURE_STYLE=simple` 复测简洁模式。标准输出和错误输出分开保存，检查 `END` 页号、末章路径、相邻位置、最终状态与资源释放。单页 100000 步为测试保护上限。
+
 `tools/test_local_foreground_open.py --binary build-host/device_menu_probe --scenarios --output build-dev/local-foreground-open`已纳入`local-samples`，在全新一次性Docker中复制全部用户书籍/字体，逐款系统字体驱动真实`start_reader`与`tick_opening`的普通EPUB冷开。要求加载后尚无可阅读app、逐轮完成且唯一正文回执，记录完整OPEN/NEXT/PREVIOUS三帧及池；八种场景检查目录阶段返回、摘要后返回、协作取消、锁屏准备、失卡、USB租约归还、首帧显示失败和错误内容身份，失败不得写最近阅读。默认只验证当前行为并保留画面，不能称新旧像素一致；传`--baseline <独立旧产品观察器>`才逐字节比较完整原始帧。测试端口显式报告已挂载的TF，只访问副本，不模拟实际卡吞吐/面板/低功耗；普通文件port保留外部改写检查。`--limit`只作明确子集，实际整库和低预算/设备峰值应分别报告。
 
 `tools/test_local_zip_job.py --binary build-host/zip_job_validate --scan-prepare --output build-dev/local-zip-scan-job`在用户全部EPUB副本上，先以4096B/8读配额准备中央目录，再顺序喂入原书并完整finish；与原同步归档逐目录、逐资源字节对照，覆盖目录1/17字节短读、取消/重试、可选快照拒绝、失效源/IO及最小样本每步放弃/分配失败。配额只指目录job，后续顺序供数/收尾单独执行，不能当整个开书耗时保证。默认完整ZIP job模式保持，两模式均加入`local-samples`；`zip_scan_job_oracle`和`zip_job`另核对独立zipfile解包、坏头/重叠/同哈希/重复名状态。`test_local_open_steps.py --baseline-partial --baseline <独立旧探针>`可比较两版均先完成64KiB摘要再点击，明确区别于旧冷开基线。

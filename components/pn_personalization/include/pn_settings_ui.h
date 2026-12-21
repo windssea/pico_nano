@@ -83,7 +83,7 @@
 #define PN_SETUI_ABOUT_TAB 866 ///< 866..867切换「时间、更新与关于」双页签（0时间与更新/1设备与存储）/ 866..867 switch "Time, Update & About" 2 tabs
 #define PN_SETUI_FONTS_TAB 868 ///< 界面页签 / Display tab
 #define PN_SETUI_SHELF_TAB 1085 ///< 书架页签 / Shelf tab
-#define PN_SETUI_SPINE 1086 ///< 1086..1088 显示、描边、背景 / Visibility, outline, background
+#define PN_SETUI_SPINE 1086 ///< 1086..1089 显示、描边、背景、封面 / Visibility, outline, background, cover
 #define PN_SETUI_LOCK_TAB 869 ///< 当前「锁屏与唤醒 → 锁屏与唤醒」左页签 / Active left tab on "Lock & Wake"
 #define PN_SETUI_GSTYLE_BARS 55 ///< 全局去上下栏开关 / Toggle global hide top/bottom bars
 #define PN_SETUI_GSTYLE_RESET 56 ///< 恢复全局默认排版 / Reset global default typesetting

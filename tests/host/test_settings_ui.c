@@ -1,6 +1,7 @@
 /* 翻页记录与设置页：默认、开关保存、不能全关、子页请求、占用失败、无存储。/ Page-turn record and settings page: defaults, saved toggles, not all off, sub-page requests, busy failures, no storage. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_settings_ui.h"
+#include "pn_orientation.h"
 #include "pn_layout_picker.h"
 #include "pn_style_fonts.h"
 #include "pn_wallpaper.h"
@@ -224,7 +225,7 @@ int main(int argc,char **argv){
      prefs=(pn_shelf_prefs_t){.columns=4,.style=PN_SHELF_WOOD};assert(pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
      FILE *bad=fopen(sf.paths[1],"r+b");assert(bad && !fseek(bad,-1,SEEK_END));int byte=fgetc(bad);assert(byte>=0 && !fseek(bad,-1,SEEK_END) && fputc(byte^1,bad)>=0 && !fclose(bad));
      assert(pn_shelf_prefs_load(&sio,&out)==PN_OK && out.columns==3 && out.style==PN_SHELF_DEFAULT);
-     uint8_t unknown[8]={'P','N','S','H',4,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
+     uint8_t unknown[8]={'P','N','S','H',5,4,0,0};assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_UNSUPPORTED && out.columns==3);
      unknown[4]=1;unknown[5]=7;assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_CORRUPT && out.columns==3);
      uint8_t legacy[8]={'P','N','S','H',1,4,3,0};
      assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
@@ -750,6 +751,20 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_hit(&ui,340,646)==-1 && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_OK && ui.shelf.columns==4);
     for(int i=0;i<PN_SHELF_STYLE_COUNT;i++)assert(pn_settings_ui_event(&ui,i==PN_SHELF_PAPER?PN_SETUI_STYLE_PAPER:PN_SETUI_STYLE+i,present,NULL)==PN_OK && ui.shelf.style==i);
     assert(pn_settings_ui_event(&ui,PN_SETUI_STYLE+PN_SHELF_SPINES,present,NULL)==PN_OK);
+    // 封面独立于书名，持久化后由恢复默认重新开启。/ Cover visibility survives reload independently of titles and resets to on.
+    for(unsigned bits=0;bits<16;bits++)assert(pn_spine_flags(pn_spine_slot(bits))==bits);
+    assert(!pn_spine_flags(ui.shelf.landscape_appearance[PN_SHELF_SPINES]));
+    pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+    assert(pn_settings_ui_hit(&ui,420,630)==PN_SETUI_SPINE+3);
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(pn_settings_ui_hit(&ui,110,1100)==PN_SETUI_SPINE+3);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SPINE,present,NULL)==PN_OK);
+    assert(pn_settings_ui_event(&ui,pn_settings_ui_hit(&ui,110,1100),present,NULL)==PN_OK);
+    pn_shelf_prefs_t no_cover;
+    assert(pn_settings_load_shelf(&media,root,&no_cover)==PN_OK);
+    assert(pn_spine_flags(no_cover.landscape_appearance[PN_SHELF_SPINES])==(PN_SPINE_HIDE|PN_SPINE_NO_COVER));
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SHELF_RESET,present,NULL)==PN_OK);
+    assert(pn_settings_load_shelf(&media,root,&no_cover)==PN_OK && !no_cover.landscape_appearance[PN_SHELF_SPINES]);
     // 每种可见组合隐藏后再开启，禁用项不可命中或绕过。/ Hide and restore each combination, including direct command rejection.
     for(unsigned i=0;i<4;i++){
         unsigned flags=(i^(i>>1))*2;

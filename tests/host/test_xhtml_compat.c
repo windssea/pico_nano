@@ -56,7 +56,13 @@ int main(int argc,char **argv){
     pn_pool_t pool;assert(!pn_pool_init(&pool,1024u*1024u,NULL,NULL,NULL));pn_xhtml_stats_t baseline;
     assert(parse(&pool,xml,4096,PN_EMPTY,&baseline)==PN_OK && !pool.used && !pool.live);size_t attempts=pool.attempts;
     for(size_t chunk=1;chunk<8192;chunk*=17){pn_xhtml_stats_t stats;assert(parse(&pool,xml,chunk,PN_EMPTY,&stats)==PN_OK && !memcmp(&stats,&baseline,sizeof stats) && !pool.used && !pool.live);}
-    const char *bad[]={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>&broken</body></html>",
+    const char *repair[]={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A</body></html>",
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p><span>B</p></body></html>"};
+    for(size_t i=0;i<2;i++){
+        pn_xhtml_stats_t stats;
+        assert(parse(&pool,repair[i],1,PN_EMPTY,&stats)==PN_OK && stats.text_codepoints==1 && !pool.used);
+    }
+    const char *bad[]={"<html xmlns='http://www.w3.org/1999/xhtml'><body><p><b>A</p></body></html>","<html xmlns='http://www.w3.org/1999/xhtml'><body><p>&broken</body></html>",
         "<html xmlns='http://www.w3.org/1999/xhtml'><body>&bad<p", "<html xmlns='http://www.w3.org/1999/xhtml'><body>&bad&#0;</body></html>",
         "<html xmlns='http://www.w3.org/1999/xhtml'><body>&bad<!--unfinished", "<html xmlns='http://www.w3.org/1999/xhtml'><body>&bad<![CDATA[unfinished"};
     for(size_t i=0;i<sizeof bad/sizeof bad[0];i++){pn_xhtml_stats_t before,stats;memset(&before,0x5a,sizeof before);stats=before;assert(parse(&pool,bad[i],1,PN_EMPTY,&stats)==PN_CORRUPT && !memcmp(&stats,&before,sizeof stats) && !pool.used);}

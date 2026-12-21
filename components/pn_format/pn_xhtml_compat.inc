@@ -8,6 +8,7 @@ typedef struct {
     size_t raw_at,raw_size,token_at,token_size,repairs; ///< 流游标与修正数量 / Stream cursors and repair count
     char pending[160];size_t pending_at,pending_size; ///< 有界实体或字面符号输出 / Bounded entity or literal output
     unsigned mode,tail; ///< 0正文、1注释、2CDATA、3PI / Text, comment, CDATA or PI
+    uint8_t tags[PN_XML_DEPTH_MAX];size_t depth; ///< 仅跟踪闭合所需标签 / Track only tags needed for closure
     bool eof,literal; ///< 完整EOF与字面标签 / Verified EOF and literal token
     char known_name[32];size_t known_size;bool known_result; ///< 最后一个精确标签名的静态白名单结果 / Static allowlist result for the last exact tag name
 } compat_input_t;
@@ -65,6 +66,32 @@ static pn_status_t compat_amp(compat_input_t *c){
         if(ch==';'){c->raw_at++;entity[n++]=(char)ch;break;}if(!compat_entity_char(ch))break;c->raw_at++;entity[n++]=(char)ch;}
     entity[n]=0;compat_amp_output(c,entity,false);return PN_OK;
 }
+/// 仅在直接父子关系明确时补一个结束标签，再由XML核对全栈。/ Insert one unambiguous direct-child close, then let XML verify the full stack.
+static pn_status_t compat_balance(compat_input_t *c){
+    const uint8_t *t=c->token;
+    if(c->literal || t[1]=='!' || t[c->token_size-2]=='/')return PN_OK;
+    bool closing=t[1]=='/';
+    size_t start=closing?2:1,end=start;
+    while(end<c->token_size && !strchr(" \t\r\n>",t[end]))end++;
+    size_t n=end-start;
+    enum { OTHER, BODY, PARA, SPAN };
+    uint8_t tag=n==1 && t[start]=='p'?PARA:n==4 && !memcmp(t+start,"span",4)?SPAN:
+                n==4 && !memcmp(t+start,"body",4)?BODY:OTHER;
+    if(!closing){
+        if(c->depth==PN_XML_DEPTH_MAX)return PN_LIMIT;
+        c->tags[c->depth++]=tag;
+    }else if(c->depth){
+        if(!c->repairs && c->depth>=2 && c->tags[c->depth-2]==tag){
+            uint8_t child=c->tags[c->depth-1];
+            if((tag==BODY && child==PARA) || (tag==PARA && child==SPAN)){
+                compat_pending(c,child==PARA?"</p>":"</span>");
+                c->repairs++;c->depth--;
+            }
+        }
+        c->depth--;
+    }
+    return PN_OK;
+}
 static pn_status_t compat_tag(compat_input_t *c){
     c->token_size=1;c->token_at=0;c->token[0]='<';uint8_t quote=0,ch;
     pn_status_t first=compat_peek(c,&ch);if(first!=PN_OK)return first==PN_EMPTY?PN_CORRUPT:first;
@@ -86,7 +113,7 @@ static pn_status_t compat_tag(compat_input_t *c){
         if(c->token_size==2 && ch=='?'){c->mode=3;c->tail=0;c->literal=false;return PN_OK;}
         if(quote){if(ch==quote)quote=0;}else if(ch=='\'' || ch=='"')quote=ch;else if(ch=='>'){
             // 声明原样交给严格XML；不能把DTD/未知声明转换成可接受正文。/ Pass declarations to strict XML unchanged, never turn DTDs or unknown declarations into accepted prose.
-            c->literal=c->token[1]!='!' && !compat_known(c,c->token,c->token_size);if(c->literal)c->repairs++;return PN_OK;}
+            c->literal=c->token[1]!='!' && !compat_known(c,c->token,c->token_size);if(c->literal)c->repairs++;return compat_balance(c);}
     }
     return PN_LIMIT;
 }

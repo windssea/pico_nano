@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     pn_catalog_item_t items[PN_CATALOG_PAGE_MAX]; ///< 最多二十四条 / At most twenty-four entries
     size_t count; ///< 本页数量 / Page count
+    bool skip_spine_covers; ///< 只加载正面封面，跳过书脊条带 / Load face-out covers only, skipping spine strips
     uint8_t face_count,face_indices[PN_SPINE_ROWS]; ///< 本页每层朝前书籍的序号 / Face-out book index for each occupied shelf
     size_t skipped; ///< 非法/过长等跳过数量 / Invalid/overlong entries skipped
     bool more; ///< 此游标后还有条目 / More entries after this cursor

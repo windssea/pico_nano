@@ -165,7 +165,13 @@ int main(void){
         for(int x=0;x<684;x++)if(pn_shelf_hit_ex(p,x,395,&dense)==1){if(left<0)left=x;width++;}
         assert(left>=0 && width>=42);
         for(int y=350;y<=440;y+=10)for(int x=left+10;x<left+width-10;x++)assert(pn_frame_get(&frame,x,y)==1);
+        // 已在内存的条带也不应覆盖关闭后的原布面。/ Existing strips must not overlay the original cloth when disabled.
+        dense.landscape_appearance=pn_spine_slot(PN_SPINE_HIDE|PN_SPINE_NO_COVER);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK);
+        memcpy(before,bytes,684*1216/2);
         covers->spine_ready=0;
+        dense.landscape_appearance=pn_spine_slot(PN_SPINE_HIDE);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&dense)==PN_OK && !memcmp(before,bytes,684*1216/2));
     }
     dense.landscape_appearance=0;
     // 缺图、待提取和失败都须在封面上部绘制同一幅插图。/ Missing, pending and failed thumbnails must show the same illustration above the caption.

@@ -17,6 +17,17 @@ with tempfile.TemporaryDirectory() as folder:
  print(r.stdout.decode())
 
  if pathlib.Path(sys.argv[1]).stem=='test_epub_app':
+  # 坏章不应阻塞跳章和退出。/ A malformed chapter must not prevent jumping or exiting.
+  bad=root/'bad-turn.epub'
+  with zipfile.ZipFile(book) as src,zipfile.ZipFile(bad,'w') as z:
+   for name in src.namelist():
+    data=src.read(name)
+    if name=='OPS/book.opf':
+     data=data.replace(b'</manifest>',b'<item id="b" href="b.xhtml" media-type="application/xhtml+xml"/><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>').replace(b'</spine>',b'<itemref idref="b"/><itemref idref="c"/></spine>')
+    if name!='OPS/a.xhtml':z.writestr(name,data)
+   for key,body in [('a','<p>First</p>'),('b','<p><b>Broken</p>'),('c','<p>Last</p>')]:
+    z.writestr('OPS/'+key+'.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><body>'+body+'</body></html>')
+  subprocess.run([sys.argv[1],str(bad),str(state),sys.argv[2],'bad-turn'],check=True,timeout=30)
   # 只改第 3 页两处 CRC，保留合法图片数据。/ Change both CRC fields for page 3 while retaining valid pixels.
   cbz=root/'页序.CBZ'
   with zipfile.ZipFile(cbz,'w') as z:

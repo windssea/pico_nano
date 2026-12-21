@@ -145,6 +145,13 @@ int main(int argc,char **argv){
                 assert(pn_shelf_spine_frame(covers,i,&strip));
                 assert(!memcmp(i%2?oracle:marker,strip.pixels,(size_t)strip.stride*strip.height));
             }
+            // 关闭后只保留正面，不读缓存条带也不排队。/ Keep faces but neither preload nor queue strips when disabled.
+            page->skip_spine_covers=true;
+            assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK);
+            assert(!covers->spine_ready && !pn_shelf_covers_pending(covers,page));
+            assert(covers->state[0]==PN_COVER_READY && covers->state[1]==PN_COVER_READY);
+            page->skip_spine_covers=false;
+            assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,dir,&changed)==PN_OK && covers->spine_ready);
         }
         page->count=1;page->face_count=1;page->face_indices[0]=0;
         assert(pn_shelf_covers_bind(covers,page,NULL,&pool,&media,NULL,&changed)==PN_OK);
