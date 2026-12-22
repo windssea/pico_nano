@@ -760,19 +760,30 @@ void pn_w_icon_search(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN
 void pn_w_icon_grid(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN_ICON_GRID,x,y,size,PN_UI_INK);}
 void pn_w_icon_list(pn_frame_t *frame,int x,int y,int size){pn_w_icon(frame,PN_ICON_LIST,x,y,size,PN_UI_INK);}
 /* 分组标题：柔和次要灰阶、加粗，置于卡片上方。/ Group title: calm muted gray and bold, above a card. */
+#include "pn_font_zbank.h"
 #include "pn_theme_marks.inc"
+static const pn_font_zbank_t mark_bank={
+    pn_theme_marks_zbytes,pn_theme_marks_zoffsets,
+    sizeof(pn_theme_marks_zoffsets)/sizeof(uint32_t)-1,32768,PN_THEME_MARKS_BYTES
+};
 
 /// 按控件位置直接读取四位灰阶，不分配帧缓存。/ Read packed artwork without allocating a surface.
-static void stamp(pn_frame_t *f,const uint8_t *data,int x,int y,int width,int height,bool mirror,int tint){
-    for(int j=0;j<height;j++)for(int i=0;i<width;i++){
-        int u=mirror?width-1-i:i;
-        unsigned b=data[(j*width+u)/2],g=u&1?b&15:b>>4;
-        if(g<15)pn_frame_pixel(f,x+i,y+j,g+(15-g)*tint/15);
+static void stamp(pn_frame_t *f,size_t offset,int x,int y,int width,int height,bool mirror,int tint){
+    uint8_t line[72];
+    size_t stride=(size_t)width/2,n;
+    if(stride>sizeof line)return;
+    for(int j=0;j<height;j++){
+        if(pn_font_zbank_read(&mark_bank,offset+j*stride,line,stride,&n)!=PN_OK || n!=stride)return;
+        for(int i=0;i<width;i++){
+            int u=mirror?width-1-i:i;
+            unsigned b=line[u/2],g=u&1?b&15:b>>4;
+            if(g<15)pn_frame_pixel(f,x+i,y+j,g+(15-g)*tint/15);
+        }
     }
 }
 
 void pn_w_settings_glyph(pn_frame_t *f,pn_icon_t icon,int x,int y){
-    static const uint8_t *const glyphs[][6]={
+    static const uint16_t glyphs[][6]={
         {paper_0,paper_1,paper_2,paper_3,paper_4,paper_5},
         {exlibris_0,exlibris_1,exlibris_2,exlibris_3,exlibris_4,exlibris_5},
         {ram_0,ram_1,ram_2,ram_3,ram_4,ram_5}
@@ -904,7 +915,7 @@ pn_status_t pn_w_navigation(pn_font_t *font,pn_frame_t *frame,pn_navigation_t ac
     pn_frame_rect(frame,0,ny,fw,nh,PN_UI_PAPER);
     pn_frame_rect(frame,0,ny,fw,1,PN_UI_RULE);
     bool land=pn_ui_landscape();
-    static const uint8_t *const nav[][4]={
+    static const uint16_t nav[][4]={
         {paper_nav0,paper_nav1,paper_nav2,paper_nav3},
         {exlibris_nav0,exlibris_nav1,exlibris_nav2,exlibris_nav3},
         {ram_nav0,ram_nav1,ram_nav2,ram_nav3}

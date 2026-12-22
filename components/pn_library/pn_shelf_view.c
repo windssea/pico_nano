@@ -543,39 +543,47 @@ int pn_home_command(uint16_t shortcuts,unsigned slot){
         PN_SHELF_QUICK_REFRESH,PN_SHELF_QUICK_LOCK,PN_SHELF_READING_STATS};
     return slot<4?commands[pn_home_quick(shortcuts,slot)]:-1;
 }
+#include "pn_font_zbank.h"
 #include "pn_theme_art.inc"
+_Static_assert(PN_THEME_ART_BYTES==3*128*192,"Theme banner atlas dimensions");
 
 /// 预编译的首页插画，横屏用半尺寸。/ Prepacked home artwork, half size in landscape.
 static void theme_banner(pn_frame_t *f,int left,int top,int width,uint8_t depth,bool overlay){
-    const uint8_t (*art)[192]=theme_art[pn_w_theme()-PN_THEME_PLAIN];
+    static const pn_font_zbank_t bank={pn_theme_art_zbytes,pn_theme_art_zoffsets,3,32768,3*128*192};
+    size_t base=(pn_w_theme()-PN_THEME_PLAIN)*128*192;
+    uint8_t lines[384];
     uint8_t lut[16];
     // 内置插画沿用横幅深浅。/ Respect the built-in banner shade.
     for(int i=0;i<16;i++){
         int shade=pn_home_banner_shade(i,depth);
         lut[i]=(i+shade+1)/2;
     }
-    for(int y=0;y<width/3;y++)for(int x=0;x<width;x++){
-        int u=x*384/width,v=y*384/width;
-        uint8_t b=art[v][u/2];
-        int g=u&1?b&15:b>>4;
-        if(width==192){
-            uint8_t c=art[v+1][u/2];
-            g=((b&15)+(b>>4)+(c&15)+(c>>4)+2)/4;
-        }
-        int shade=lut[g];
-        if(width>192){
-            // 左侧融入纸色，日期下方柔化，避免文字压住深色笔画。
-            // Fade into paper on the left and soften ink behind the date.
-            int alpha=x<144?x:144;
-            if(overlay){
-                int distance=abs(top+y-120);
-                int strength=distance<14?40:distance>=54?144:40+(distance-14)*104/40;
-                int mix=x<100?0:x>220?120:x-100;
-                alpha=alpha*(144-(144-strength)*mix/120)/144;
+    for(int y=0;y<width/3;y++){
+        size_t v=y*384/width,n,want=width==192?384:192;
+        if(pn_font_zbank_read(&bank,base+192*v,lines,want,&n)!=PN_OK || n!=want)return;
+        for(int x=0;x<width;x++){
+            int u=x*384/width;
+            uint8_t b=lines[u/2];
+            int g=u&1?b&15:b>>4;
+            if(width==192){
+                uint8_t c=lines[192+u/2];
+                g=((b&15)+(b>>4)+(c&15)+(c>>4)+2)/4;
             }
-            shade=15-((15-shade)*alpha+72)/144;
+            int shade=lut[g];
+            if(width>192){
+                // 左侧融入纸色，日期下方柔化，避免文字压住深色笔画。
+                // Fade into paper on the left and soften ink behind the date.
+                int alpha=x<144?x:144;
+                if(overlay){
+                    int distance=abs(top+y-120);
+                    int strength=distance<14?40:distance>=54?144:40+(distance-14)*104/40;
+                    int mix=x<100?0:x>220?120:x-100;
+                    alpha=alpha*(144-(144-strength)*mix/120)/144;
+                }
+                shade=15-((15-shade)*alpha+72)/144;
+            }
+            pn_frame_pixel(f,left+x,top+y,shade);
         }
-        pn_frame_pixel(f,left+x,top+y,shade);
     }
 }
 
