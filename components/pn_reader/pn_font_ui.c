@@ -53,8 +53,13 @@ static pn_status_t label(pn_font_t *font,pn_frame_t *frame,const char *text,int 
  pn_status_t restored=pn_font_size(font,original);return status==PN_OK?restored:status;
 }
 static pn_status_t font_card_box(pn_font_t *font,pn_frame_t *frame,const char *name,const char *note,int x,int y,int w,int height,bool active,bool focus,bool details){
+ if(pn_w_theme()!=PN_THEME_DEFAULT){
+  if(active || focus)pn_w_theme_box(frame,x,y,w,height,focus?0:3,false);
+  else pn_frame_rect(frame,x,y+height-1,w,1,PN_UI_RULE);
+ }else{
  pn_w_round_fill(frame,x,y,w,height,18,active?PN_UI_ACTIVE:PN_UI_SURFACE);
  if(active || focus)pn_w_round_stroke(frame,x,y,w,height,18,focus?4:2,PN_UI_INK);
+ }
  pn_w_round_fill(frame,x+16,y+(height-46)/2,46,46,12,PN_UI_PAPER);
  pn_w_icon(frame,PN_ICON_FONT,x+25,y+(height-28)/2,28,PN_UI_MUTED);
  int top=y+(height-70)/2;

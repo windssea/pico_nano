@@ -115,7 +115,7 @@ int main(void){
     original_lookups=0;
     const EpdWaveformPhases *gc=e0470_waveform_phases(&E0470_WAVEFORM,2);assert(gc && !gc->phase_times);
     uint8_t *difference=aligned_alloc(16,(size_t)W*H),*out=malloc(W/4+2),*lut=malloc(1024);
-    pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_RIPPLE_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
+    pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_SWEEP_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
     assert(difference && out && lut && memory.tables && memory.rows[0] && memory.rows[1]);
     for(int y=0;y<H;y++)for(int x=0;x<W;x++)difference[(size_t)y*W+x]=(uint8_t)(x*7+y*17+(x>>5));
     const EpdWaveform *wave=NULL;
@@ -123,6 +123,38 @@ int main(void){
     pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
     assert(!pn_device_ripple_select(0x100|2,&build,&lookup) && build==reference_build && lookup==reference_lookup && !pn_device_ripple_end());
     assert(!pn_device_ripple_begin(&memory,&E0470_WAVEFORM,2,false,difference+4,&wave));
+    // 检查各方向的相位起点、保持及末拍。/ Check phase offsets, holds and final ticks in each orientation.
+    for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<2;rev++)for(int m=1;m<=2;m++){
+        pn_ui_set_orientation((pn_orientation_t)o);
+        pn_device_ripple_ghost_forget();
+        assert(pn_device_ripple_begin_motion(m,&memory,&E0470_WAVEFORM,2,rev,false,false,difference,&wave));
+        const EpdWaveformPhases *seq=e0470_waveform_phases(wave,2);
+        assert(seq && seq->phases==gc->phases+(m==1?21:28));
+        build=reference_build;lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x102,&build,&lookup));
+        for(int t=0;t<seq->phases;t++){
+            build(lut,seq,t);
+            for(int r=0;r<H;r+=113){
+                lookup((const uint32_t *)(difference+r*W),out,lut,W);
+                const pn_ripple_row_t *runs=&memory.rows[rev][r];
+                assert(runs->count && runs->count<=PN_RIPPLE_SEGMENTS && runs->end[runs->count-1]==W);
+                unsigned j=0;
+                for(int c=0;c<W;c++){
+                    if(c>=runs->end[j])j++;
+                    int x=o==0?H-1-r:o==1?c:W-1-c;
+                    int w=o==0?H:W;
+                    if(m==2)assert(runs->band[j]==(rev?x:w-1-x)*1024/w*15/1024);
+                    int phase=t-runs->band[j]*(m==2?2:3);
+                    unsigned d=difference[r*W+c];
+                    int expected=phase>=0 && phase<gc->phases?e0470_phase_action(gc,phase,d>>4,d&15):0;
+                    assert(((out[c/4]>>((c&3)*2))&3)==expected);
+                }
+            }
+        }
+        assert(pn_device_ripple_end());
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    build=reference_build;lookup=reference_lookup;
     unsigned checked=0,max_runs=0;
     for(int reverse=0;reverse<2;reverse++){
         pn_device_ripple_ghost_forget(); // 账本不完整：整页清理 / Incomplete ledger: full-page clean
@@ -223,6 +255,46 @@ int main(void){
      for(size_t i=0;i<(size_t)W*H;i++)diff[i]=0xFF;
      assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,false,true,diff,&wave));build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x100|5,&build,&lookup));
      for(size_t i=0;i<(size_t)W*H;i++){assert(diff[i]==(i==1?0xF0:0xFF));}assert(pn_device_ripple_end());
+     // 正文即刻擦灰，下一页仅补一次。/ Erase gray now and follow up just once.
+     for(int flat=0;flat<=1;flat++){
+         pn_device_ripple_ghost_clear();
+         for(int pass=0;pass<3;pass++){
+             memset(diff,pass?0xff:0xf6,W*H);
+             if(pass==1)diff[0]=0x0f;
+             assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,flat,true,diff,&wave));
+             pn_device_ripple_body_push(0);
+             build=reference_build;lookup=reference_lookup;
+             assert(pn_device_ripple_select(0x105,&build,&lookup));
+             for(int r=0;r<H;r++)for(int c=0;c<W;c++){
+                 bool skip=(r%4==1 && c%4==2) || (r%4==3 && c%4==0);
+                 assert(diff[r*W+c]==(pass==0?(skip?0xf6:0xf0):pass==2?0xff:r*W+c==0?0x0f:skip?0xff:0xf0));
+             }
+             assert(pn_device_ripple_end());
+         }
+     }
+     // 三种方向、两种顺序与三种墨量；候选只用一次，不能覆盖新字。/ Test rotations, order and ink density. Never replay a push or overwrite fresh ink.
+     for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<2;rev++)for(int from=0;from<=12;from+=6){
+         pn_device_ripple_ghost_clear();
+         for(int pass=0;pass<3;pass++){
+             memset(diff,pass?0xff:0xf0+from,W*H);
+             if(pass==1)diff[123]=0x0f;
+             assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
+             pn_device_ripple_lab_columns((pn_orientation_t)o,rev!=0);
+             build=reference_build;lookup=reference_lookup;
+             assert(pn_device_ripple_select(0x100|5,&build,&lookup));
+             for(int r=0;r<H;r++)for(int c=0;c<W;c++){
+                 int x=o==PN_ORIENT_PORTRAIT?H-1-r:o==PN_ORIENT_LANDSCAPE_R?c:W-1-c;
+                 int level=x*4/(o==PN_ORIENT_PORTRAIT?H:W);
+                 if(rev)level=3-level;
+                 static const unsigned rank[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+                 unsigned limit=level==0?0:level==1?14:level==3?16:10+from/3;
+                 unsigned expected=pass==0?0xf0+from:pass==2?0xff:r*W+c==123?0x0f:rank[r%4][c%4]<limit?0xf0:0xff;
+                 assert(diff[r*W+c]==expected);
+             }
+             assert(pn_device_ripple_end());
+         }
+     }
+     pn_device_ripple_ghost_clear();
      // 平铺：载体相数等于原表，查表与位置无关。/ Flat: carrier phases equal the original and lookup ignores position.
      for(size_t i=0;i<(size_t)W*H;i++)diff[i]=(uint8_t)((i%16u)<<4|((i/16u)%16u));
      assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,false,diff,&wave));const EpdWaveformPhases *flat=e0470_waveform_phases(wave,5);assert(flat && flat->phases==gl->phases);

@@ -81,3 +81,25 @@ pn_status_t pn_ripple_rows(bool reverse,pn_ripple_row_t *rows,size_t count){
     }
     return PN_OK;
 }
+
+pn_status_t pn_sweep_rows(bool reverse,pn_ripple_row_t *rows,size_t count){
+    if(!rows || count<PN_RIPPLE_ROWS)return PN_INVALID;
+    pn_orientation_t o=pn_ui_orientation();
+    int w=pn_ui_width();
+    for(int r=0;r<PN_RIPPLE_ROWS;r++){
+        pn_ripple_row_t *row=&rows[r];row->count=0;
+        int n=o==PN_ORIENT_PORTRAIT?1:PN_RIPPLE_COLUMNS;
+        for(int c=0;c<n;c++){
+            int x=o==PN_ORIENT_PORTRAIT?w-1-r:o==PN_ORIENT_LANDSCAPE_L?w-1-c:c;
+            unsigned dist=(unsigned)(reverse?x:w-1-x)*1024u/(unsigned)w;
+            unsigned band=dist*PN_SWEEP_BANDS/1024u;
+            if(!row->count || row->band[row->count-1]!=band){
+                if(row->count>=PN_RIPPLE_SEGMENTS)return PN_CORRUPT;
+                if(row->count)row->end[row->count-1]=(uint16_t)c;
+                row->band[row->count++]=(uint8_t)band;
+            }
+        }
+        row->end[row->count-1]=PN_RIPPLE_COLUMNS;
+    }
+    return PN_OK;
+}

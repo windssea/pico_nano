@@ -25,10 +25,12 @@ static void arc(const ctx_t *c,float u,float v,float r,float start_u,float start
         float qx=u+dx*r,qy=v+dy*r;line(c,px,py,qx,qy);px=qx;py=qy;
     }
 }
+#include "pn_theme_icons.inc"
 void pn_w_icon(pn_frame_t *frame,pn_icon_t icon,int x,int y,int size,uint8_t shade){
     if(!frame || !frame->pixels || size<16)return;
     float stroke=(float)size/14.0f;if(stroke<2.0f)stroke=2.0f;
     ctx_t c={frame,(float)x,(float)y,(float)size,stroke,shade};
+    if(themed_icon(&c,icon))return;
     switch(icon){
     case PN_ICON_SEARCH: ring(&c,0.43f,0.43f,0.30f);line(&c,0.66f,0.66f,0.90f,0.90f);break;
     case PN_ICON_GRID:

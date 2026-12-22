@@ -261,6 +261,7 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     pn_reader_app_refresh_period(&s->reader,pn_settings_refresh_pages(s->input_flags));
     pn_epub_app_refresh_period(&s->epub,pn_settings_refresh_pages(s->input_flags));
     pn_frame_t before;pn_turn_t effect={.pool=s->pool,.style=(pn_turn_style_t)((s->input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=present,.ctx=ctx};
+    if(pn_settings_diag_motion()==1)effect.style=PN_TURN_RIPPLE;
     // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
     if(effect.style!=PN_TURN_NONE){
         pn_style_t current_style;
@@ -353,20 +354,26 @@ static pn_status_t present_raw(library_t *s,const pn_frame_t *frame){
 /// 模拟器演示水波纹调度：与设备同源的弧形等级逐级推进；柔和波纹只替换变化像素，清理波纹前沿显示深色波带；只示意顺序，不模拟粒子光学。
 /// Simulator demo of the ripple schedule: the same arc levels as the device advance one by one; gentle ripples replace changed pixels only and cleaning ripples show a dark band at the front; order only, not particle optics.
 static pn_status_t ripple_demo(library_t *s,const pn_frame_t *next,bool reverse,bool clean,bool root){
-    static pn_ripple_row_t rows[2][PN_RIPPLE_ROWS];static bool ready[2];int d=reverse?1:0;
+    static pn_ripple_row_t rows[2][PN_RIPPLE_ROWS];int d=reverse?1:0;
     // 只在可见窗口演示；无头自动测试不插入示意帧与延时。/ Demonstrate only in a visible window; headless automated tests get no illustrative frames or delays.
     const char *driver=SDL_GetCurrentVideoDriver();if(driver && !strcmp(driver,"dummy"))return PN_OK;
-    if((root?!s->feedback_known:!s->page_px) || next->width!=684 || next->height!=1216)return PN_OK;
-    if(!ready[d]){if(pn_ripple_rows(reverse,rows[d],PN_RIPPLE_ROWS)!=PN_OK)return PN_OK;ready[d]=true;}
+    if((root?!s->feedback_known:!s->page_px) || (root && next->width!=684))return PN_OK;
+    unsigned motion=!root && pn_settings_diag_motion()==1?1:0;
+    unsigned bands=motion?PN_SWEEP_BANDS:PN_RIPPLE_BANDS;
+    if((motion?pn_sweep_rows(reverse,rows[d],PN_RIPPLE_ROWS):pn_ripple_rows(reverse,rows[d],PN_RIPPLE_ROWS))!=PN_OK)return PN_OK;
     size_t bytes=342u*1216u;uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,root?2*bytes:bytes);if(!pixels)return PN_OK;
-    pn_frame_t old,step;pn_status_t status=pn_frame_bind(&old,root?pixels+bytes:s->page_px,342u*1216u,684,1216) && pn_frame_bind(&step,pixels,342u*1216u,684,1216)?PN_OK:PN_INVALID;
+    pn_frame_t old,step;pn_status_t status=pn_frame_bind(&old,root?pixels+bytes:s->page_px,342u*1216u,next->width,next->height) && pn_frame_bind(&step,pixels,342u*1216u,next->width,next->height)?PN_OK:PN_INVALID;
     if(root && status==PN_OK)for(int y=0;y<1216;y++)for(int x=0;x<684;x++)pn_frame_pixel(&old,x,y,(uint8_t)((s->argb[(size_t)y*684+x]&255u)/17u));
-    for(unsigned front=0;front<PN_RIPPLE_BANDS && status==PN_OK;front++){
-        for(int x=0;x<684;x++){const pn_ripple_row_t *row=&rows[d][683-x];unsigned segment=0;
-            for(int y=0;y<1216;y++){while(row->end[segment]<=y)segment++;unsigned band=row->band[segment];
+    for(unsigned front=0;front<bands && status==PN_OK;front++){
+        for(int r=0;r<684;r++){const pn_ripple_row_t *row=&rows[d][r];unsigned segment=0;
+            for(int c=0;c<1216;c++){
+                int x=next->width==684?683-r:pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?1215-c:c;
+                int y=next->width==684?c:pn_ui_orientation()==PN_ORIENT_LANDSCAPE_L?683-r:r;
+                while(row->end[segment]<=c)segment++;
+                unsigned band=row->band[segment];
                 uint8_t to=pn_frame_get(next,x,y),from=pn_frame_get(&old,x,y);
                 pn_frame_pixel(&step,x,y,band<front?to:band==front?(clean?(uint8_t)(to/3u):(uint8_t)((to+from)/2u)):from);}}
-        status=present_raw(s,&step);SDL_Delay(30);
+        status=present_raw(s,&step);SDL_Delay(root?30:motion==1?24:46);
     }
     pn_free(pixels);return status;
 }
@@ -384,6 +391,7 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
         if(effect!=PN_OK){s->shown_root=0;return effect;}
         printf("root_ripple from=%d to=%d\n",from,target);
     }
+    if(profile==PN_REFRESH_LAB_REVERSED || profile==PN_REFRESH_LAB_FORWARD)profile=PN_REFRESH_GL16;
     if(game_exit_clean)profile=PN_REFRESH_EXIT_GC16;
     if(profile>=PN_REFRESH_RIPPLE && profile<=PN_REFRESH_RIPPLE_CLEAN_REVERSE){bool clean=profile>=PN_REFRESH_RIPPLE_CLEAN;pn_status_t shown=ripple_demo(s,frame,profile==PN_REFRESH_RIPPLE_REVERSE || profile==PN_REFRESH_RIPPLE_CLEAN_REVERSE,clean,false);if(shown!=PN_OK)return shown;profile=clean?PN_REFRESH_GC16:PN_REFRESH_GL16;}
     else if(profile==PN_REFRESH_CRISP || profile==PN_REFRESH_FAST_TURN)profile=PN_REFRESH_GL16;

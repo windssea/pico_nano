@@ -32,6 +32,21 @@ void pn_w_book_percent(char *out,size_t capacity,unsigned basis);
 #define PN_UI_DISABLED 9 ///< 禁用文字与图标 / Disabled text and icons
 #define PN_UI_PAPER 15 ///< 背景白 / Background white
 
+typedef enum {
+    PN_THEME_DEFAULT, ///< 当前原样 / Original interface
+    PN_THEME_PLAIN, ///< 素纸 / Plain paper
+    PN_THEME_BOOK, ///< 藏书票 / Bookplate
+    PN_THEME_SHEEP, ///< 羊年 / Year of the Sheep
+    PN_THEME_COUNT ///< 主题数 / Theme count
+} pn_theme_t;
+/// 切换管理界面主题，不更改正文字体。/ Apply a UI theme without changing reader fonts.
+void pn_w_set_theme(pn_theme_t theme);
+/// 当前界面主题 / Active interface theme
+pn_theme_t pn_w_theme(void);
+/// 绘制非默认主题的控件底板。/ Draw a non-default themed control surface.
+void pn_w_theme_box(pn_frame_t *frame,int x,int y,int width,int height,uint8_t edge,bool solid);
+/// 在给定中心绘制主题标记。/ Draw a theme ornament at the supplied center.
+void pn_w_theme_mark(pn_frame_t *frame,int cx,int cy,int size);
 /// 文字水平对齐。/ Horizontal text alignment.
 typedef enum {PN_ALIGN_LEFT=0,PN_ALIGN_CENTER,PN_ALIGN_RIGHT} pn_align_t;
 /// 按钮样式位。/ Button style bits.
@@ -247,6 +262,8 @@ void pn_w_mask_corners(pn_frame_t *frame,int x,int y,int width,int height,int ra
 /// 线条图标集（等线宽、圆头、抗锯齿，docs/UI_UX.md第1节）。size为外框边长（≥16），(x,y)为左上角，线宽随尺寸。
 /// Line-icon set (even stroke, round caps, anti-aliased, docs/UI_UX.md section 1). size is the outer side (≥16), (x,y) the top-left corner; stroke scales with size.
 void pn_w_icon(pn_frame_t *frame,pn_icon_t icon,int x,int y,int size,uint8_t shade);
+/// 设置列表使用设计稿的同尺寸图标。/ Use atlas icons for the settings list.
+void pn_w_settings_glyph(pn_frame_t *frame,pn_icon_t icon,int x,int y);
 /// 电池：圆角外框加电量条，percent为0–100。/ Battery: rounded body plus a level bar, percent 0–100.
 void pn_w_battery(pn_frame_t *frame,int x,int y,int width,int height,int percent,uint8_t shade);
 /// 充电时电池内部显示静态闪电，否则显示原电量条；百分比由调用方在外侧绘制。/ Show a static bolt inside the charging battery, otherwise its level bar; callers draw percentage outside.

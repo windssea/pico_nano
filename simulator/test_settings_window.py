@@ -20,6 +20,11 @@ with tempfile.TemporaryDirectory() as folder:
     assert 'settings command=867 status=0' in out and 'settings command=866 status=0' in out,out
     assert 'settings command=30' not in out and 'settings command=31' not in out,out
     assert out.count('settings command=1 status=0')==2,out
+    # 同屏实验：切换图案、交换位置、整刷参考并返回。/ Run, swap, change patterns and show the full reference.
+    out=run('settings,tap:110:740,tap:325:1018,tap:340:1150,tap:128:1150,tap:420:168,tap:340:1150,tap:543:1150,tap:594:168,back,back,back,quit')
+    for cmd in (1300,1304,1303,1306,1307):
+        assert f'settings command={cmd} status=0' in out,out
+    assert out.count('settings command=1305 status=0')==2,out
     # WiFi网络：屏幕键盘输入名称ab与密码12345678；PC不能测试连接，选择仍然保存后写入状态目录。/ WiFi: type the name ab and password 12345678; the PC cannot test the connection, so saving anyway writes the state directory.
     out=run('settings,tap:100:870,tap:510:610,tap:78:948,tap:403:1044,tap:550:632,tap:46:756,tap:111:756,tap:176:756,tap:241:756,tap:306:756,tap:371:756,tap:436:756,tap:501:756,tap:550:632,tap:300:536,back,back,quit')
     assert 'settings command=37 status=0' in out and 'settings command=225 status=0' in out and 'settings command=226 status=0' in out and out.count('settings command=40 status=0')==2 and 'settings wifi_test status=0' in out and 'settings command=48 status=0' in out,out

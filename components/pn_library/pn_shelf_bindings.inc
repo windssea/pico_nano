@@ -141,11 +141,10 @@ static int library_spine_height(unsigned row,unsigned slot){
     return h;
 }
 
-// 和纸与花纸的题签是原型中的真实纸片，文字对准纸片而非整册的中心。/ Align text with the paper labels on washi and marbled bindings.
+// 和纸题字对准纸签中心。/ Align the title with the center of the washi label.
 static const struct {unsigned row,source;grid_box_t area;} paper_labels[]={
-    {0,2,{269,102,36,239}},{0,5,{699,121,53,186}},{0,9,{1049,109,36,239}},
-    {1,4,{445,559,36,217}},{1,5,{534,595,51,153}},
-    {2,1,{183,1019,49,148}},{2,5,{683,976,38,220}}
+    {0,2,{269,102,36,239}},{0,9,{1049,109,36,239}},
+    {1,4,{445,559,36,217}},{2,5,{683,976,38,220}}
 };
 static grid_box_t print_area(grid_box_t area,int shift){
     return (grid_box_t){shift+native_x(area.x),ART_Y+native_y(area.y),native_x(area.x+area.w)-native_x(area.x),
@@ -154,11 +153,12 @@ static grid_box_t print_area(grid_box_t area,int shift){
 
 // 每层从原型选七种书脊和一个封面，支点与留隙确保书顶有相邻依靠；书库贴封面只选浅/中性底图避免深黑反差。
 // Seven spine cuts and one cover per tier; library cover-backed spines use light/neutral cuts only to avoid harsh black borders.
+// 各层排除花纸拼皮裁片 5、5、1。/ Exclude marbled cuts 5, 5 and 1 respectively on each tier.
 static const uint8_t spine_sources[BINDING_ROWS][PN_SPINES_PER_ROW-1]={
-    {0,1,2,4,5,6,8},{0,1,3,4,5,8,9},{0,1,2,3,5,7,8}
+    {0,1,2,4,7,6,8},{0,1,3,4,2,8,9},{0,9,2,3,5,7,8}
 };
 static const uint8_t library_spine_sources[BINDING_ROWS][PN_SPINES_PER_ROW-1]={
-    {0,2,5,6,7,9,2},{1,2,4,5,7,8,4},{0,1,3,5,7,9,1}
+    {0,2,9,6,7,9,2},{1,2,4,2,7,8,4},{0,9,3,5,7,9,3}
 };
 static int binding_lean(unsigned row,unsigned column,unsigned n,unsigned front){
     if(n<2 || column==front)return 0;
@@ -327,7 +327,7 @@ static void binding_apply_contrast(pn_frame_t *frame,grid_box_t box){
 static void binding_cloth(pn_frame_t *frame,binding_t *b,const pn_shelf_covers_t *covers,size_t index){
     grid_box_t f=b->face,l=b->label;
     if(b->paper){
-        // 在题签下方取同列原纹理，镜像重复以延续弧面和花纸。/ Mirror the cloth below the label along each column to retain curvature and marbling.
+        // 在题签下方取同列原纹理，镜像重复以延续弧面。/ Mirror the texture below the label to retain curvature.
         int bottom=l.y+l.h+4,span=f.y+f.h-6-bottom;
         if(span>0)for(int y=bottom-1;y>=l.y-4;y--){
             int d=(bottom-1-y)%(2*span);
@@ -780,8 +780,8 @@ static int land_home_spine_hit(const pn_catalog_page_t *page,int x,int y){
 /// Compute exact rectangles for landscape Library 2-tier x 12-book wood spine shelves (shared by paint and hit test).
 static size_t land_shelf_spine_boxes(const pn_catalog_page_t *page,grid_box_t boxes[PN_CATALOG_PAGE_MAX],int sources[PN_CATALOG_PAGE_MAX],bool fronts[PN_CATALOG_PAGE_MAX]){
     static const uint8_t row_spines[2][11]={
-        {0,2,5,6,7,9,0,5,6,2,7},
-        {1,2,4,5,7,8,1,4,5,2,8}
+        {0,2,7,6,7,9,0,9,6,2,7},
+        {1,2,4,1,7,8,1,4,7,2,8}
     };
     size_t count=page->count<PN_CATALOG_PAGE_MAX?page->count:PN_CATALOG_PAGE_MAX;
     for(unsigned row=0;row<LAND_SPINES_ROWS;row++){

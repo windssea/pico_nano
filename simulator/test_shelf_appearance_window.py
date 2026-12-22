@@ -53,8 +53,17 @@ with tempfile.TemporaryDirectory() as folder:
     def marked(frame):
         # 首层书底为 498，焦点线位于其下 6 至 8 像素。/ The focus line spans 6–8 px below the first tier's foot at 498.
         return {x for x in range(684) if at(frame,x,498+7)==0}
-    first=marked(frames[2])-marked(frames[1])
-    second=marked(frames[3])-marked(frames[1])
+    # 封面加载可能多呈现一帧，按焦点事件定位。/ Locate focus updates by event, allowing extra cover frames.
+    updates = []
+    for line in out.splitlines():
+        if line.startswith("ui_frame="):
+            current = int(line.split()[0].split("=")[1])-1
+        elif line.startswith("shelf_focus before="):
+            updates.append(current)
+    assert len(updates)>=2 and 0<updates[0]<updates[1], out
+    base = marked(frames[updates[0]-1])
+    first=marked(frames[updates[0]])-base
+    second=marked(frames[updates[1]])-base
     assert first and second and max(first)<min(second)
     assert not marked(frames[-1]).intersection(second)
 

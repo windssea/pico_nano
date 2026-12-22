@@ -326,8 +326,11 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
     if(s==PN_OK){
         // 顶栏离线查词入口，紧邻一键书签按钮。/ Top-bar offline dictionary lookup pill beside the quick bookmark button.
         int dw=100;
-        pn_w_round_fill(frame,dx,btn_y,dw,btn_h,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,dx,btn_y,dw,btn_h,14,1.5f,9);
+        if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,dx,btn_y,dw,btn_h,6,false);
+        else{
+            pn_w_round_fill(frame,dx,btn_y,dw,btn_h,14,PN_UI_SURFACE);
+            pn_w_round_stroke(frame,dx,btn_y,dw,btn_h,14,1.5f,9);
+        }
         pn_w_icon(frame,PN_ICON_SEARCH,dx+12,btn_y+(btn_h-24)/2,24,PN_UI_INK);
         s=pn_font_size(ui,22);
         if(s==PN_OK)s=pn_w_text_ex(ui,frame,"查词",dx+36,btn_y+btn_h/2+9,58,PN_ALIGN_CENTER,PN_UI_INK,false);
@@ -340,8 +343,11 @@ pn_status_t pn_reader_toolbar_top_render(pn_font_t *ui,pn_frame_t *frame,const p
             s=pn_font_size(ui,22);
             if(s==PN_OK)s=pn_w_text_ex(ui,frame,"已签",bx+38,btn_y+btn_h/2+9,64,PN_ALIGN_CENTER,PN_UI_PAPER,true);
         }else{
-            pn_w_round_fill(frame,bx,btn_y,bw,btn_h,14,PN_UI_SURFACE);
-            pn_w_round_stroke(frame,bx,btn_y,bw,btn_h,14,1.5f,9);
+            if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,bx,btn_y,bw,btn_h,6,false);
+            else{
+                pn_w_round_fill(frame,bx,btn_y,bw,btn_h,14,PN_UI_SURFACE);
+                pn_w_round_stroke(frame,bx,btn_y,bw,btn_h,14,1.5f,9);
+            }
             pn_w_icon(frame,PN_ICON_BOOKMARK,bx+14,btn_y+(btn_h-24)/2,24,PN_UI_INK);
             s=pn_font_size(ui,22);
             if(s==PN_OK)s=pn_w_text_ex(ui,frame,"书签",bx+38,btn_y+btn_h/2+9,64,PN_ALIGN_CENTER,PN_UI_INK,false);
@@ -357,8 +363,11 @@ const char *pn_reader_toolbar_shake_status(const pn_gesture_prefs_t *prefs){
 }
 static pn_status_t quick_switch(pn_font_t *ui,pn_frame_t *frame,int x,int w,const char *title,const char *label){
     bool compact=w<=QUICK_CARD_W;
-    pn_w_round_fill(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,PN_UI_SURFACE);
-    pn_w_round_stroke(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,1.5f,10);
+    if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,7,false);
+    else{
+        pn_w_round_fill(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,PN_UI_SURFACE);
+        pn_w_round_stroke(frame,x,QUICK_ROW_Y,w,QUICK_ROW_H,14,1.5f,10);
+    }
     pn_w_toggle(frame,x+w-83,QUICK_ROW_Y+22,*label!=0);
     int text_x=x+14,text_w=w-102;
     pn_status_t s=pn_font_size(ui,23);
@@ -408,8 +417,11 @@ pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned 
             for(int q=0;q<3 && status==PN_OK;q++){
                 if(!qval[q])continue;
                 int x=22+drawn*(qw+16);
-                pn_w_round_fill(frame,x,qy,qw,qh,12,PN_UI_SURFACE);
-                pn_w_round_stroke(frame,x,qy,qw,qh,12,1.5f,10);
+                if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,x,qy,qw,qh,7,false);
+                else{
+                    pn_w_round_fill(frame,x,qy,qw,qh,12,PN_UI_SURFACE);
+                    pn_w_round_stroke(frame,x,qy,qw,qh,12,1.5f,10);
+                }
                 pn_w_toggle(frame,x+qw-78,qy+14,*qval[q]!=0);
                 status=pn_font_size(ui,21);
                 if(status==PN_OK)status=pn_w_text_ex(ui,frame,qtitle[q],x+16,qy+40,140,PN_ALIGN_LEFT,PN_UI_INK,true);
@@ -422,8 +434,11 @@ pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned 
         for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
             int x=22+(int)i*148,bw=136,bh=PN_LAND_KEY_H;
             bool off=(unavailable&(1u<<tool_bits[i]))!=0;
-            pn_w_round_fill(frame,x,row_y,bw,bh,14,off?PN_UI_PAPER:PN_UI_SURFACE);
-            pn_w_round_stroke(frame,x,row_y,bw,bh,14,1.5f,off?PN_UI_SELECT:10);
+            if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,x,row_y,bw,bh,off?PN_UI_SELECT:7,false);
+            else{
+                pn_w_round_fill(frame,x,row_y,bw,bh,14,off?PN_UI_PAPER:PN_UI_SURFACE);
+                pn_w_round_stroke(frame,x,row_y,bw,bh,14,1.5f,off?PN_UI_SELECT:10);
+            }
             pn_w_icon(frame,icons[i],x+(bw-30)/2,row_y+15,30,off?PN_UI_DISABLED:PN_UI_INK);
             status=pn_w_text_ex(ui,frame,labels[i],x+4,row_y+bh-18,bw-8,PN_ALIGN_CENTER,off?PN_UI_DISABLED:PN_UI_INK,false);
         }
@@ -448,8 +463,11 @@ pn_status_t pn_reader_toolbar_switches(pn_font_t *ui,pn_frame_t *frame,unsigned 
     if(status==PN_OK)status=pn_font_size(ui,23);
     for(unsigned i=0;i<TOOL_COUNT && status==PN_OK;i++){
         int x=SHEET_PADDING+(int)(i%4)*COLUMN_PITCH,y=ROW_Y0+(int)(i/4)*ROW_PITCH;bool off=(unavailable&(1u<<tool_bits[i]))!=0;
-        pn_w_round_fill(frame,x,y,BUTTON_W,BUTTON_H,14,off?PN_UI_PAPER:PN_UI_SURFACE);
-        pn_w_round_stroke(frame,x,y,BUTTON_W,BUTTON_H,14,1.5f,off?PN_UI_SELECT:10);
+        if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,x,y,BUTTON_W,BUTTON_H,off?PN_UI_SELECT:7,false);
+        else{
+            pn_w_round_fill(frame,x,y,BUTTON_W,BUTTON_H,14,off?PN_UI_PAPER:PN_UI_SURFACE);
+            pn_w_round_stroke(frame,x,y,BUTTON_W,BUTTON_H,14,1.5f,off?PN_UI_SELECT:10);
+        }
         pn_w_icon(frame,icons[i],x+(BUTTON_W-32)/2,y+12,32,off?PN_UI_DISABLED:PN_UI_INK);
         status=pn_w_text_ex(ui,frame,labels[i],x+4,y+BUTTON_H-13,BUTTON_W-8,PN_ALIGN_CENTER,off?PN_UI_DISABLED:PN_UI_INK,false);
     }

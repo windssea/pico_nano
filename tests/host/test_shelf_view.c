@@ -299,6 +299,18 @@ int main(void){
     /* 继续卡仅首页命中（260 px 高，扩展为 3 条最近阅读）；空记录不伪造书籍。/ Only Home exposes Continue (260 px tall, 3 recent rows); empty history invents no books. */
     p->count=4;p->total=4;p->more=false;pn_shelf_covers_set_last(covers,&p->items[0]);
     pn_shelf_options_t home={.home=true};
+    for(int t=PN_THEME_PLAIN;t<PN_THEME_COUNT;t++){
+        pn_w_set_theme((pn_theme_t)t);
+        assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK);
+        assert(pn_shelf_hit_ex(p,300,280,&home)==PN_SHELF_CONTINUE);
+        assert(pn_shelf_hit_ex(p,300,342,&home)==PN_SHELF_CONTINUE);
+        assert(pn_shelf_hit_ex(p,300,601,&home)==PN_SHELF_READING_STATS);
+        assert(pn_shelf_hit_ex(p,300,610,&home)==PN_SHELF_READING_STATS);
+        home.home_rhythm=PN_HOME_RHYTHM_MONTH;
+        assert(pn_shelf_hit_ex(p,300,280,&home)==PN_SHELF_CONTINUE);
+        home.home_rhythm=PN_HOME_RHYTHM_WEEK;
+    }
+    pn_w_set_theme(PN_THEME_DEFAULT);
     assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&home)==PN_OK && font.pixels==24);
     assert(pn_shelf_hit_ex(p,300,340,&home)==PN_SHELF_CONTINUE && pn_shelf_hit_ex(p,300,452,&home)==-1 && pn_shelf_hit_ex(p,580,780,&home)==-1);
     assert(pn_shelf_hit_ex(p,300,850,&home)==1 && pn_shelf_hit_ex(p,300,950,&home)==2 && pn_shelf_hit_ex(p,300,1040,&home)==3 && pn_shelf_hit_ex(p,300,1098,&home)==-1 && pn_shelf_hit_ex(p,300,600,&home)==PN_SHELF_READING_STATS);
@@ -419,6 +431,17 @@ int main(void){
          assert(!memcmp(before,bytes,50*684/2));
          assert(memcmp(before+50*684/2,bytes+50*684/2,140*684/2));
          assert(!memcmp(before+190*684/2,bytes+190*684/2,(1216-190)*684/2));
+         // 三套主题共享默认横幅的逐像素结果和点击位置。/ Themed custom banners share original pixels and hit targets.
+         for(int t=PN_THEME_PLAIN;t<PN_THEME_COUNT;t++){
+             pn_w_set_theme((pn_theme_t)t);
+             assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+             for(int y=50;y<190;y++)for(int x=0;x<684;x++)assert(pn_frame_get(&frame,x,y)==left);
+             custom_home.home_banner_hide_text=false;
+             assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);
+             assert(!memcmp(before,bytes,190*684/2));
+             custom_home.home_banner_hide_text=true;
+         }
+         pn_w_set_theme(PN_THEME_DEFAULT);
          /* 默认山水同样响应四档深浅。/ Default mountains follow the same four shade presets. */
          custom_home.home_banner=NULL;
          assert(pn_shelf_render_ex(p,&font,&frame,-1,true,false,covers,&custom_home)==PN_OK);

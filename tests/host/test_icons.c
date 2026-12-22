@@ -25,8 +25,46 @@ int main(void){
         bad|=!inside;
     }
     bool icons_ok=!bad;
+    // 各套图标的点击框和图形范围一致。/ All styles stay inside the same icon slots.
+    for(int theme=PN_THEME_PLAIN;theme<PN_THEME_COUNT;theme++){
+        pn_w_set_theme((pn_theme_t)theme);
+        for(int size=16;size<=64;size+=8){
+            pn_frame_clear(&frame,PN_UI_PAPER);
+            for(int i=0;i<PN_ICON_COUNT;i++){
+                int x=40+(i%5)*120,y=40+(i/5)*120;
+                pn_w_icon(&frame,(pn_icon_t)i,x,y,size,0);
+                assert(dark(&frame,x,y,size,size)>0);
+                assert(dark(&frame,x-5,y-5,size+10,size+10)==dark(&frame,x-1,y-1,size+2,size+2));
+            }
+        }
+    }
+    pn_w_set_theme(PN_THEME_DEFAULT);
     // 禁用态只灰化，不可留下黑色删除线；恢复为可用后有正常前景。/ Disabled controls are gray without black strike marks; enabled controls retain normal ink.
     pn_font_t controls={0};pn_text_source_t control_source=pn_font_builtin_source();assert(pn_font_open(&controls,&pool,&control_source,28)==PN_OK);
+    // 同一布局对照四套真实控件，主机可选导出。/ Optionally export the four actual widget sets with identical layout.
+    const char *gallery=getenv("PN_THEME_SHEET");
+    for(int theme=0;theme<PN_THEME_COUNT;theme++){
+        pn_w_set_theme((pn_theme_t)theme);
+        pn_frame_clear(&frame,15);
+        for(int i=0;i<PN_ICON_COUNT;i++)pn_w_icon(&frame,(pn_icon_t)i,62+i%5*124,56+i/5*113,64,0);
+        pn_w_card_rect(&frame,32,848,620,228);
+        pn_w_toggle(&frame,98,889,false);pn_w_toggle(&frame,236,889,true);
+        pn_w_theme_mark(&frame,488,914,108);
+        assert(pn_w_button(&controls,&frame,"Cancel",62,974,245,72,0)==PN_OK);
+        assert(pn_w_button(&controls,&frame,"Apply",377,974,245,72,PN_W_SELECTED)==PN_OK);
+        assert(pn_w_navigation(&controls,&frame,PN_NAV_HOME)==PN_OK);
+        if(gallery){
+            char file[512];int len=snprintf(file,sizeof file,"%s/frame-%04d.pgm",gallery,theme);
+            assert(len>0 && (size_t)len<sizeof file);
+            FILE *f=fopen(file,"wb");assert(f && fprintf(f,"P5\n684 1216\n255\n")>0);
+            for(int y=0;y<1216;y++)for(int x=0;x<684;x++)assert(fputc(pn_frame_get(&frame,x,y)*17,f)!=EOF);
+            assert(!fclose(f));
+        }
+        pn_frame_clear(&frame,15);
+        assert(pn_w_button(&controls,&frame,"Apply",32,100,620,88,PN_W_DISABLED|PN_W_SELECTED)==PN_OK);
+        for(int y=100;y<188;y++)for(int x=32;x<652;x++)assert(pn_frame_get(&frame,x,y)>=PN_UI_DISABLED);
+    }
+    pn_w_set_theme(PN_THEME_DEFAULT);
     pn_frame_clear(&frame,PN_UI_PAPER);assert(pn_w_button(&controls,&frame,"Apply",32,100,620,88,PN_W_DISABLED|PN_W_SELECTED)==PN_OK);
     for(int y=100;y<188;y++)for(int x=32;x<652;x++)assert(pn_frame_get(&frame,x,y)>=PN_UI_DISABLED);
     const char *tabs[]={"Home","Settings"};const pn_icon_t tab_icons[]={PN_ICON_HOME,PN_ICON_SETTINGS};

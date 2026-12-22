@@ -6,6 +6,11 @@
 #include <stdint.h>
 #include "epd_waveform.h"
 #include "pn_ripple.h"
+#include "pn_orientation.h"
+/// 为本次平铺扫描选择四列实验策略。/ Apply four diagnostic policies to this armed flat scan.
+void pn_device_ripple_lab_columns(pn_orientation_t orientation,bool reversed);
+/// 诊断正文使用推荐、全白或自适应。/ Recommended, full or adaptive reading push.
+void pn_device_ripple_body_push(unsigned policy);
 
 /// 相邻等级起步间隔（相）。/ Start offset between adjacent levels, in phases.
 #define PN_DEVICE_RIPPLE_STEP 1
@@ -24,6 +29,7 @@ void pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8_t *lut,ui
 typedef struct {
     uint32_t (*tables)[256]; ///< PN_RIPPLE_BANDS张填充LUT，须片内 / PN_RIPPLE_BANDS padded LUTs, internal memory
     pn_ripple_row_t *rows[2]; ///< [0]下一页、[1]上一页，各684行 / [0] next, [1] previous, 684 rows each
+    unsigned geometry[2]; ///< 缓存方向及形状 / Cached orientation and shape
     bool rows_ready[2]; ///< 行段表已生成 / Row runs generated
 } pn_device_ripple_memory_t;
 
@@ -33,6 +39,8 @@ bool pn_device_ripple_begin(pn_device_ripple_memory_t *memory,const EpdWaveform 
 /// 同上并可选：flat为真时不错峰（整屏同一相位，菜单维护用）；white_push为真（仅GL16且账本完整）时账上保持纯白的像素改走原GL16的0→15纯白相迁移，无黑闪地推掉浅灰残影。
 /// As above, optionally: flat removes the stagger (one phase across the screen, for menu maintenance); white_push (GL16 with a complete ledger only) sends ledger pixels staying pure white through the original GL16 0->15 all-white-phase transition, removing light-gray ghosts without a dark flash.
 bool pn_device_ripple_begin_ex(pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,bool flat,bool white_push,const uint8_t *difference,const EpdWaveform **waveform);
+/// 0 普通，1 增强弧形，2 扫描。扫描需十五张表。/ Default, enhanced arc or scan. Scan requires fifteen tables.
+bool pn_device_ripple_begin_motion(unsigned motion,pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,bool flat,bool white_push,const uint8_t *difference,const EpdWaveform **waveform);
 /// 非水波纹显示前调用：把目标帧与已显示参考（同为板级4bpp布局）不同的像素记入残影账本。账本不完整时不做事。
 /// Call before non-ripple draws: record pixels where the target differs from the shown reference (both board 4bpp layout) into the ghost ledger. No-op while the ledger is incomplete.
 void pn_device_ripple_ghost_note(const uint8_t *target,const uint8_t *shown);

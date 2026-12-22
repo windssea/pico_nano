@@ -670,6 +670,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     (void)ctx;
     content_area=(pn_feedback_box_t){0};settle_recoverable=false;
     int root_direction=atomic_exchange(&root_effect_direction,0);(void)root_direction;
+    bool lab=profile==PN_REFRESH_LAB_REVERSED || profile==PN_REFRESH_LAB_FORWARD;
     bool reading_exit=profile==PN_REFRESH_EXIT_GC16;
     // 水波纹只在已知参考的正文翻页执行；其余情况按普通GL16显示，不让特效阻塞翻页。
     // Ripple runs only for reading turns with a known reference; otherwise show as plain GL16 so the effect never blocks a turn.
@@ -697,7 +698,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // 风险或累计满额时在本次提交选择现有GC16，保持目标帧。/ Select existing GC16 within this submission for risk or accumulated limits, preserving the target frame.
     // 管理页按刷新档位使用独立保洁周期（清晰6/均衡8/省电12），一级页切换或离开设置达到半周期提前清残影，不再降级为GL16白推。
     // Management pages use a separate clean interval derived from refresh level (6/8/12), cleaning early on root-tab switches at half-interval with real GC16 instead of GL16 white-push.
-    bool body_refresh=atomic_load(&reading_presentation),game_refresh=atomic_load(&sudoku_presentation);
+    bool body_refresh=lab || atomic_load(&reading_presentation),game_refresh=atomic_load(&sudoku_presentation);
     unsigned mgmt_limit=atomic_load(&mgmt_refresh_limit);if(mgmt_limit<4u || mgmt_limit>24u)mgmt_limit=8u;
     unsigned tab_limit=(mgmt_limit+2u)/3u;if(tab_limit<2u)tab_limit=2u;
     bool root_switch=atomic_exchange(&mgmt_root_switch,false);
@@ -705,7 +706,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // 退出阅读已有完整整屏GC16，GC16/深清/到期维护也已指定整屏路径，均不再做内容风险与局部区域分类。
     // Reading exit already selects full-screen original GC16; GC16/deep clean/due maintenance also select a full path, so skip content-risk and regional classification.
     bool full_clean=reading_exit || profile==PN_REFRESH_GC16 || atomic_load(&deep_clean_pending) || mgmt_due;
-    pn_device_refresh_plan_t maintenance_plan=(!known || full_clean || game_refresh)?(pn_device_refresh_plan_t){.area=dirty}:pn_device_refresh_plan_ex(&maintenance,hardware.framebuffer,hardware.hl.back_fb,body_refresh,body_refresh && atomic_load(&reading_background),dirty,dirty_rows,sizeof dirty_rows);
+    pn_device_refresh_plan_t maintenance_plan=(lab || !known || full_clean || game_refresh)?(pn_device_refresh_plan_t){.area=dirty}:pn_device_refresh_plan_ex(&maintenance,hardware.framebuffer,hardware.hl.back_fb,body_refresh,body_refresh && atomic_load(&reading_background),dirty,dirty_rows,sizeof dirty_rows);
     const char *reason=mode==MODE_GC16?"requested":body_refresh?"reading":"management";
     (void)reason;
     // 大面积灰/深色内容（书库封面、自定义横幅、壁纸缩略图等）切回浅底时，允许管理页升级为完整GC16清残影。
@@ -747,8 +748,20 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     int ripple_mode=clean_wanted?MODE_GC16:MODE_GL16;
     const EpdWaveform *crisp_wave=pn_device_wave_full_aligned()?pn_device_wave_full_aligned():&E0470_FULL_WAVEFORM;
     const EpdWaveform *engine_source=(flat_engine && !clean_wanted && crisp_turn)?crisp_wave:hardware.hl.waveform;
-    if(use_engine && !ripple_memory.tables)ripple_memory.tables=heap_caps_aligned_alloc(16,(flat_engine?1u:PN_RIPPLE_BANDS)*1024u,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    bool rippling=use_engine && pn_device_ripple_begin_ex(&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
+    unsigned motion=0;
+#ifdef CONFIG_PN_TEST_CONSOLE
+    if(ripple_turn && body_refresh && !lab)motion=pn_settings_diag_motion()==1?2:1;
+#endif
+    if(use_engine && !ripple_memory.tables)ripple_memory.tables=heap_caps_aligned_alloc(16,(flat_engine?1u:motion>=2?PN_SWEEP_BANDS:PN_RIPPLE_BANDS)*1024u,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    bool rippling=use_engine && pn_device_ripple_begin_motion(motion,&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
+    if(lab && rippling)
+        pn_device_ripple_lab_columns(pn_ui_orientation(),profile==PN_REFRESH_LAB_REVERSED);
+#ifdef CONFIG_PN_TEST_CONSOLE
+    const bool body_push=body_refresh && !lab && rippling && white_push;
+    unsigned push=pn_settings_diag_push();
+    if(body_push)pn_device_ripple_body_push(push);
+#endif
+    bool lab_valid=!lab || (rippling && white_push && !clean_wanted);
     selective_clean=rippling && clean_wanted && pn_device_ripple_ghost_selective();
     if(!rippling && ripple_memory.tables){heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;}
     bool white_cleaned=false;
@@ -775,11 +788,29 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         // 普通翻页使用账本白推；到期清理使用完整 GC16。
         // Ordinary turns use ledger white pushes; scheduled cleans use the full GC16 transitions.
         const EpdWaveform *saved=hardware.hl.waveform;hardware.hl.waveform=ripple_wave;
+#ifdef CONFIG_PN_TEST_CONSOLE
+        // 补白改变差分索引，不能沿用改写前的跳相缓存。/ Pushes change transition indices, invalidating cached leading holds.
+        if(body_push)epd_set_leading_skip(false);
+#endif
         result=epd_hl_update_screen_full(&hardware.hl,(enum EpdDrawMode)ripple_mode,25);
+#ifdef CONFIG_PN_TEST_CONSOLE
+        if(body_push)epd_set_leading_skip(true);
+#endif
         hardware.hl.waveform=saved;
         if(!pn_device_ripple_end() && result==EPD_DRAW_SUCCESS)result=EPD_DRAW_LOOKUP_NOT_IMPLEMENTED;
         mode=(enum EpdDrawMode)ripple_mode;
         reason=ripple_mode==MODE_GC16?(flat_engine?"direct-clean":"ripple-clean"):flat_engine?(crisp_turn?"crisp-48":"direct-wp"):root_effect?"root-ripple":"ripple";
+#ifdef CONFIG_PN_TEST_CONSOLE
+        if(body_push){
+            static const char *const names[][3]={
+                {"direct-wp875","direct-full","direct-adaptive"},
+                {"ripple-wp875","ripple-full","ripple-adaptive"},
+                {"scan-wp875","scan-full","scan-adaptive"},
+                {"crisp-wp875","crisp-full","crisp-adaptive"}
+            };
+            reason=names[crisp_turn?3:motion][push];
+        }else if(clean_wanted && motion==2)reason="scan-clean";
+#endif
         heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;
     }
     else if(fast_turn && body_refresh && known && !deep_clean && mode==MODE_GL16){
@@ -840,6 +871,10 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         else if(partial)result=epd_hl_update_area_full(&hardware.hl,mode,25,box);
         else result=epd_hl_update_screen_full(&hardware.hl,mode,25);
     }
+#if defined(ESP_PLATFORM)
+    // 不把整刷回退当成有效样本。/ Never report a fallback clean as a valid experiment.
+    if(lab && (result&EPD_DRAW_EMPTY_LINE_QUEUE))lab_valid=false;
+#endif
     if(result&EPD_DRAW_EMPTY_LINE_QUEUE){
         // 供数不足：退回安全时钟，白场重建参考帧，目标帧保留在framebuffer。/ Underrun: fall back to the safe clock and rebuild the reference frame from white; the target stays in the framebuffer.
         ESP_LOGW(TAG,"Line queue underrun, pclk back to %d MHz",PCLK_SAFE_MHZ);
@@ -869,6 +904,9 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     if(full_gc16)ESP_LOGI(TAG,"%s clean waveform=full-gc16 phases=48 status=%u",body_refresh?"Reading":"Menu",(unsigned)result);
     ESP_LOGI(TAG,"Present mode=%u reason=%s body=%d prepare=%llu ms panel=%llu ms pool=%u/%u",(unsigned)mode,reason,body_refresh,(unsigned long long)(panel_at-prepared_at),(unsigned long long)(now_ms()-panel_at),(unsigned)pool.used,(unsigned)pool.limit);
     ESP_LOGI(TAG,"Display stages dirty=%llu convert=%llu maintenance=%llu power=%llu scan=%llu remember=%llu ms",(unsigned long long)(dirty_at-converted_at),(unsigned long long)(converted_at-prepared_at),(unsigned long long)(maintenance_at-dirty_at),(unsigned long long)(panel_at-maintenance_at),(unsigned long long)(scanned_at-panel_at),(unsigned long long)(now_ms()-scanned_at));
+#if defined(ESP_PLATFORM)
+    if(!lab_valid)return PN_IO;
+#endif
     return panel_known?PN_OK:PN_IO;
 }
 #if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
@@ -1125,6 +1163,7 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     pn_epub_app_refresh_period(&epub,pn_settings_refresh_pages(input_flags));
     if(atomic_exchange(&full_clean_completed,false)){pn_reader_app_refresh_reset(&reader);pn_epub_app_refresh_reset(&epub);}
     pn_frame_t before;pn_turn_t effect={.pool=&pool,.style=(pn_turn_style_t)((input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=action==PN_APP_OPEN?first_reader_present:present};
+    if(pn_settings_diag_motion()==1)effect.style=PN_TURN_RIPPLE;
     // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
     if(effect.style!=PN_TURN_NONE){
         pn_style_t current_style;

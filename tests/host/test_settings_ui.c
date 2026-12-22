@@ -1,6 +1,7 @@
 /* 翻页记录与设置页：默认、开关保存、不能全关、子页请求、占用失败、无存储。/ Page-turn record and settings page: defaults, saved toggles, not all off, sub-page requests, busy failures, no storage. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_settings_ui.h"
+#include "pn_cancel.h"
 #include "pn_orientation.h"
 #include "pn_layout_picker.h"
 #include "pn_style_fonts.h"
@@ -13,6 +14,16 @@
 #include <string.h>
 static const char *capture;
 static unsigned presents;
+static pn_status_t present(void *,const pn_frame_t *,pn_refresh_t);
+static bool lab_cancel_idle(void *ctx){(void)ctx;return true;}
+static pn_refresh_t lab_profiles[21];
+static unsigned lab_count;
+static pn_status_t lab_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    assert(pn_cancel_checkpoint()==PN_OK);
+    assert(lab_count<21);lab_profiles[lab_count++]=profile;
+    if(ctx && profile!=PN_REFRESH_GC16)return PN_IO;
+    return present(NULL,frame,profile);
+}
 static unsigned last_sens_ink;
 static uint8_t last_banner_px;
 static pn_status_t present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
@@ -530,14 +541,52 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_REFRESH,present,NULL)==PN_OK && pn_settings_ui_screen(&ui)==2 && pn_settings_ui_hit(&ui,100,60)==PN_SETUI_BACK);
     {
         static const int refresh_cmds[]={
-            PN_SETUI_BACK,PN_SETUI_FULL_REFRESH,
+            PN_SETUI_BACK,PN_SETUI_FULL_REFRESH,PN_SETUI_LAB,
             PN_SETUI_LEVEL+1,PN_SETUI_LEVEL,PN_SETUI_LEVEL+2,
-            PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,
+            PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,PN_SETUI_SCAN,PN_SETUI_PUSH,PN_SETUI_PUSH+1,PN_SETUI_PUSH+2,
             PN_SETUI_ROOT_EFFECT,PN_SETUI_ROOT_EFFECT+1,
             PN_SETUI_ORIENT_PORTRAIT,PN_SETUI_ORIENT_LAND_R,PN_SETUI_ORIENT_LAND_L
         };
         scan_settings_hitboxes(&ui,refresh_cmds,sizeof refresh_cmds/sizeof refresh_cmds[0]);
     }
+    assert(pn_settings_ui_hit(&ui,300,1012)==PN_SETUI_LAB);
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB,present,NULL));
+    const int lab_commands[]={PN_SETUI_BACK,PN_SETUI_LAB_MODE,PN_SETUI_LAB_MODE+1,PN_SETUI_LAB_MODE+2,PN_SETUI_LAB_PAGES,PN_SETUI_LAB_SWAP,PN_SETUI_LAB_RUN,PN_SETUI_LAB_REF};
+    scan_settings_hitboxes(&ui,lab_commands,sizeof lab_commands/sizeof *lab_commands);
+    for(int i=0;i<3;i++){
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_MODE+i,present,NULL));
+        lab_count=0;
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+        assert(lab_count==3 && lab_profiles[0]==PN_REFRESH_GC16 && lab_profiles[1]==lab_profiles[2] && lab_profiles[2]==(i==1?PN_REFRESH_LAB_REVERSED:PN_REFRESH_LAB_FORWARD));
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,present,NULL));
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_SWAP,present,NULL));
+    }
+    lab_count=0;
+    assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,&ui)==PN_IO && lab_count==3 && lab_profiles[2]==PN_REFRESH_GC16);
+    // 只整刷一次底图，暂停和继续都不增加扫描。/ One seed only, with no scans for pausing or resuming.
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_PAGES,present,NULL));
+    lab_count=0;
+    for(int page=1;page<=20;page++){
+        if(page==1 || page==6 || page==11)assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+        pn_cancel_scope_t idle;
+        pn_cancel_enter(&idle,lab_cancel_idle,NULL);
+        assert(!pn_settings_ui_tick(&ui,lab_present,NULL));
+        assert(pn_cancel_checkpoint()==PN_CANCELLED);
+        pn_cancel_leave(&idle);
+        assert(lab_count==(unsigned)page+1 && lab_profiles[0]==PN_REFRESH_GC16 && lab_profiles[page]==PN_REFRESH_LAB_REVERSED);
+        if(page==5 || page==10 || page==20)assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+    }
+    lab_count=0;
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+    assert(pn_settings_ui_tick(&ui,lab_present,&ui)==PN_IO);
+    assert(lab_count==3 && lab_profiles[2]==PN_REFRESH_GC16 && pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,present,NULL));
+    assert(!pn_settings_ui_present(&ui,present,NULL));
+    assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,present,NULL));
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,present,NULL));
+    assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL));
     assert(pn_settings_ui_hit(&ui,100,170)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,665)<0);
     assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,562)==PN_SETUI_ROOT_EFFECT+1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_ROOT_EFFECT+1,present,NULL)==PN_OK && ui.gestures.root_ripple);
@@ -546,8 +595,32 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_REFRESH_MASK)==0x10 && pn_settings_refresh_pages(ui.flags)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_FULL_REFRESH,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_LEVEL,present,NULL)==PN_OK && pn_settings_refresh_pages(ui.flags)==14);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+2,present,NULL)==PN_EMPTY && !(ui.flags&PN_INPUT_TURN_MASK));
-    /* 翻页效果：直接/高清/水波纹/极速四段，分别保存为样式 0/1/3/2。/ Turn effect: direct/crisp/ripple/fast 4 segments saving as style 0/1/3/2. */
-    assert(pn_settings_ui_hit(&ui,100,412)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,260,412)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,420,412)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,580,412)==PN_SETUI_TURN_FAST);
+    // 五种翻页与三档补白独立保存。/ Five turn choices and three independent push levels.
+    assert(pn_settings_ui_hit(&ui,80,412)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,215,412)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,340,412)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,465,412)==PN_SETUI_TURN_FAST);
+    assert(pn_settings_ui_hit(&ui,590,412)==PN_SETUI_SCAN);
+    // 旧诊断配置只迁移模式，保留自适应补白。/ Migrate only the old mode and preserve adaptive push.
+    {
+        pn_media_lease_t dl;pn_journal_files_t df;pn_journal_io_t dio;
+        char da[128],db[128];
+        snprintf(da,sizeof da,"%s/drefresh.a",root);snprintf(db,sizeof db,"%s/drefresh.b",root);
+        assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&dl)==PN_OK);
+        assert(pn_journal_files_init(&df,&media,&dl,da,db,&dio)==PN_OK);
+        const uint8_t old_diag[]={'D','R','E','F',1,10};
+        assert(pn_journal_save(&dio,old_diag,sizeof old_diag)==PN_OK);
+        (void)pn_media_release(&media,&dl);
+        assert(pn_settings_load_flags(&media,root,&flags)==PN_OK);
+        assert(pn_settings_diag_motion()==1 && pn_settings_diag_push()==2);
+        assert(pn_settings_ui_event(&ui,1311,present,NULL)==PN_EMPTY);
+    }
+    for(int i=0;i<3;i++){
+        assert(pn_settings_ui_hit(&ui,120+i*210,720)==PN_SETUI_PUSH+i);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH+i,present,NULL)==PN_OK);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_SCAN,present,NULL)==PN_OK);
+        assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
+        assert(pn_settings_diag_motion()==1u && pn_settings_diag_push()==(unsigned)i);
+    }
+    assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !pn_settings_diag_motion());
+    assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_CRISP,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==1u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_FAST,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==2u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_TURN_MASK)==PN_INPUT_TURN_MASK && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
@@ -729,6 +802,7 @@ int main(int argc,char **argv){
             PN_SETUI_BACK,PN_SETUI_FONTS,PN_SETUI_FONTS_TAB,PN_SETUI_SHELF_TAB,
             PN_SETUI_SYSTEM_SIZE,PN_SETUI_SYSTEM_SIZE+1,PN_SETUI_SYSTEM_SIZE+2,
             PN_SETUI_SYSTEM_DEPTH,PN_SETUI_SYSTEM_DEPTH+1,PN_SETUI_SYSTEM_DEPTH+2,
+            PN_SETUI_THEME,PN_SETUI_THEME+1,PN_SETUI_THEME+2,PN_SETUI_THEME+3,
             PN_SETUI_HOME_MOTTO,PN_SETUI_HOME_BANNER,PN_SETUI_QUICK_OPEN,
             PN_SETUI_HOME_RECENT_STYLE,PN_SETUI_HOME_RECENT_STYLE+1,PN_SETUI_HOME_RECENT_STYLE+2,PN_SETUI_HOME_RECENT_STYLE+3,
             PN_SETUI_HOME_RHYTHM,PN_SETUI_HOME_RHYTHM+1
@@ -736,6 +810,15 @@ int main(int argc,char **argv){
         scan_settings_hitboxes(&ui,app_cmds,sizeof app_cmds/sizeof app_cmds[0]);
     }
     assert(pn_settings_ui_hit(&ui,186,169)==PN_SETUI_FONTS && pn_settings_ui_hit(&ui,496,169)==PN_SETUI_SHELF_TAB);
+    assert(pn_w_theme()==PN_THEME_DEFAULT);
+    for(int t=1;t<=PN_THEME_COUNT;t++){
+        int which=t%PN_THEME_COUNT;
+        int cmd=pn_settings_ui_hit(&ui,108+which*155,1108);
+        assert(cmd==PN_SETUI_THEME+which && pn_settings_ui_event(&ui,cmd,present,NULL)==PN_OK);
+        assert((int)pn_w_theme()==which);
+        pn_w_set_theme(PN_THEME_DEFAULT);
+        assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && (int)pn_w_theme()==which);
+    }
     assert(pn_settings_ui_hit(&ui,590,324)==PN_SETUI_SYSTEM_SIZE+2);
     assert(pn_settings_ui_hit(&ui,590,422)==PN_SETUI_SYSTEM_DEPTH+2);
     assert(pn_settings_ui_event(&ui,PN_SETUI_SYSTEM_DEPTH+2,present,NULL)==PN_OK);

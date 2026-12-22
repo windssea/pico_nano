@@ -24,6 +24,9 @@ typedef struct {
     uint8_t count; ///< 段数 / Number of runs
 } pn_ripple_row_t;
 
+#define PN_SWEEP_BANDS 15 ///< 扫描最多十五段 / Up to fifteen sweep runs
+/// 竖向扫描带的物理行段映射。/ Physical runs for vertical sweep bands.
+pn_status_t pn_sweep_rows(bool reverse,pn_ripple_row_t *rows,size_t count);
 /// 逻辑坐标(x,y)所在等级0..7；越界返回7。/ Level 0..7 of logical point (x,y); out of range returns seven.
 unsigned pn_ripple_band_at(bool reverse,int x,int y);
 /// 物理行r对应逻辑x=683-r，列c对应逻辑y=c；一次生成全部684行，不分配。

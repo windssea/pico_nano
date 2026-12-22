@@ -22,6 +22,18 @@
 #define PN_SETUI_LAN 4 ///< 局域网传书（仅已保存家庭网络时出现）/ LAN transfer (shown only when a home network is saved)
 #define PN_SETUI_KEYS 5 ///< 打开“按键与手势” / Open "keys and gestures"
 #define PN_SETUI_QUICK_OPEN 1200 ///< 首页配置 / Home shortcuts
+#define PN_SETUI_SCAN 1310 ///< 竖带扫描 / Vertical scan
+#define PN_SETUI_PUSH 1312 ///< 1312..1314 推荐、全白、自适应 / Recommended, full, adaptive
+/// 诊断翻页覆盖：0 沿用普通设置，1 扫描。/ Diagnostic override: normal or scan.
+unsigned pn_settings_diag_motion(void);
+/// 正文补白：0 推荐，1 全白，2 自适应。/ Reading push: recommended, full, adaptive.
+unsigned pn_settings_diag_push(void);
+#define PN_SETUI_LAB 1300 ///< 打开刷新实验室 / Open refresh lab
+#define PN_SETUI_LAB_MODE 1301 ///< 1301..1303 四档、文字、错行 / Four levels, text, staggered text
+#define PN_SETUI_LAB_SWAP 1304 ///< 反转四档顺序 / Reverse coverage order
+#define PN_SETUI_LAB_RUN 1305 ///< 重做标准对比 / Repeat controlled comparison
+#define PN_SETUI_LAB_PAGES 1307 ///< 连续翻页对照 / Continuous page comparison
+#define PN_SETUI_LAB_REF 1306 ///< 同图整刷参考 / Full refresh reference
 #define PN_SETUI_REFRESH 6 ///< 打开“刷新与屏幕” / Open "refresh and screen"
 #define PN_SETUI_ABOUT 7 ///< 打开“存储与关于” / Open "storage and about"
 #define PN_SETUI_TOGGLE 8 ///< 加0–3对应左手/滑动/边缘点按/三键（在“按键与手势”页）/ Plus 0–3 for hand/swipe/edge taps/keys (on the keys page)
@@ -29,6 +41,7 @@
 #define PN_SETUI_FULL_REFRESH 15 ///< 立即整屏刷新本页 / Fully refresh this page now
 #define PN_SETUI_SHELF 16 ///< 底栏“书架”（request）/ Bottom-bar Shelf (request)
 #define PN_SETUI_TRANSFER 17 ///< 底栏“传书”（request）/ Bottom-bar Transfer (request)
+#define PN_SETUI_THEME 1320 ///< 1320..1323 默认、素纸、藏书票、羊年 / Default, Plain, Bookplate, Sheep
 #define PN_SETUI_SYSTEM_DEPTH 903 ///< 903..905 系统文字深浅 / Interface darkness presets
 #define PN_SETUI_CHAPTER_PERCENT 906 ///< 本章百分比 / Chapter percentage
 #define PN_SETUI_CHAPTER_PAGES 907 ///< 本章页码 / Chapter pages
@@ -290,7 +303,7 @@ bool pn_settings_ui_global_style(const pn_settings_ui_t *ui,pn_style_t *out);
 pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_present_fn present,void *ctx);
 /// 重画。/ Repaint.
 pn_status_t pn_settings_ui_present(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
-/// 空闲时推进可见阅读背景缩略图，结果就绪后重绘。/ Prepare visible background thumbnails when idle and repaint when ready.
+/// 空闲时推进背景缩略图或一页诊断翻页。/ Advance thumbnails or one diagnostic page per idle tick.
 pn_status_t pn_settings_ui_tick(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx);
 /// 命中，空白-1。/ Hit test, -1 for blank.
 int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y);
