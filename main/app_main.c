@@ -670,7 +670,11 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     (void)ctx;
     content_area=(pn_feedback_box_t){0};settle_recoverable=false;
     int root_direction=atomic_exchange(&root_effect_direction,0);(void)root_direction;
+#ifdef CONFIG_PN_TEST_CONSOLE
     bool lab=profile==PN_REFRESH_LAB_REVERSED || profile==PN_REFRESH_LAB_FORWARD;
+#else
+    const bool lab=false;
+#endif
     bool reading_exit=profile==PN_REFRESH_EXIT_GC16;
     // 水波纹只在已知参考的正文翻页执行；其余情况按普通GL16显示，不让特效阻塞翻页。
     // Ripple runs only for reading turns with a known reference; otherwise show as plain GL16 so the effect never blocks a turn.
@@ -749,18 +753,16 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     const EpdWaveform *crisp_wave=pn_device_wave_full_aligned()?pn_device_wave_full_aligned():&E0470_FULL_WAVEFORM;
     const EpdWaveform *engine_source=(flat_engine && !clean_wanted && crisp_turn)?crisp_wave:hardware.hl.waveform;
     unsigned motion=0;
-#ifdef CONFIG_PN_TEST_CONSOLE
-    if(ripple_turn && body_refresh && !lab)motion=pn_settings_diag_motion()==1?2:1;
-#endif
+    if(ripple_turn && body_refresh && !lab)motion=pn_settings_scan_enabled()==1?2:1;
     if(use_engine && !ripple_memory.tables)ripple_memory.tables=heap_caps_aligned_alloc(16,(flat_engine?1u:motion>=2?PN_SWEEP_BANDS:PN_RIPPLE_BANDS)*1024u,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     bool rippling=use_engine && pn_device_ripple_begin_motion(motion,&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
+#ifdef CONFIG_PN_TEST_CONSOLE
     if(lab && rippling)
         pn_device_ripple_lab_columns(pn_ui_orientation(),profile==PN_REFRESH_LAB_REVERSED);
-#ifdef CONFIG_PN_TEST_CONSOLE
-    const bool body_push=body_refresh && !lab && rippling && white_push;
-    unsigned push=pn_settings_diag_push();
-    if(body_push)pn_device_ripple_body_push(push);
 #endif
+    const bool body_push=body_refresh && !lab && rippling && white_push;
+    unsigned push=pn_settings_white_push();
+    if(body_push)pn_device_ripple_body_push(push);
     bool lab_valid=!lab || (rippling && white_push && !clean_wanted);
     selective_clean=rippling && clean_wanted && pn_device_ripple_ghost_selective();
     if(!rippling && ripple_memory.tables){heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;}
@@ -788,14 +790,10 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         // 普通翻页使用账本白推；到期清理使用完整 GC16。
         // Ordinary turns use ledger white pushes; scheduled cleans use the full GC16 transitions.
         const EpdWaveform *saved=hardware.hl.waveform;hardware.hl.waveform=ripple_wave;
-#ifdef CONFIG_PN_TEST_CONSOLE
         // 补白改变差分索引，不能沿用改写前的跳相缓存。/ Pushes change transition indices, invalidating cached leading holds.
         if(body_push)epd_set_leading_skip(false);
-#endif
         result=epd_hl_update_screen_full(&hardware.hl,(enum EpdDrawMode)ripple_mode,25);
-#ifdef CONFIG_PN_TEST_CONSOLE
         if(body_push)epd_set_leading_skip(true);
-#endif
         hardware.hl.waveform=saved;
         if(!pn_device_ripple_end() && result==EPD_DRAW_SUCCESS)result=EPD_DRAW_LOOKUP_NOT_IMPLEMENTED;
         mode=(enum EpdDrawMode)ripple_mode;
@@ -1163,7 +1161,7 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     pn_epub_app_refresh_period(&epub,pn_settings_refresh_pages(input_flags));
     if(atomic_exchange(&full_clean_completed,false)){pn_reader_app_refresh_reset(&reader);pn_epub_app_refresh_reset(&epub);}
     pn_frame_t before;pn_turn_t effect={.pool=&pool,.style=(pn_turn_style_t)((input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=action==PN_APP_OPEN?first_reader_present:present};
-    if(pn_settings_diag_motion()==1)effect.style=PN_TURN_RIPPLE;
+    if(pn_settings_scan_enabled()==1)effect.style=PN_TURN_RIPPLE;
     // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
     if(effect.style!=PN_TURN_NONE){
         pn_style_t current_style;

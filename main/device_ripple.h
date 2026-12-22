@@ -9,7 +9,7 @@
 #include "pn_orientation.h"
 /// 为本次平铺扫描选择四列实验策略。/ Apply four diagnostic policies to this armed flat scan.
 void pn_device_ripple_lab_columns(pn_orientation_t orientation,bool reversed);
-/// 诊断正文使用推荐、全白或自适应。/ Recommended, full or adaptive reading push.
+/// 正文使用推荐、全白或自适应。/ Recommended, full or adaptive reading push.
 void pn_device_ripple_body_push(unsigned policy);
 
 /// 相邻等级起步间隔（相）。/ Start offset between adjacent levels, in phases.

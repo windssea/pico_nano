@@ -24,10 +24,10 @@
 #define PN_SETUI_QUICK_OPEN 1200 ///< 首页配置 / Home shortcuts
 #define PN_SETUI_SCAN 1310 ///< 竖带扫描 / Vertical scan
 #define PN_SETUI_PUSH 1312 ///< 1312..1314 推荐、全白、自适应 / Recommended, full, adaptive
-/// 诊断翻页覆盖：0 沿用普通设置，1 扫描。/ Diagnostic override: normal or scan.
-unsigned pn_settings_diag_motion(void);
+/// 扫描覆盖：0 沿用原有翻页方式，1 扫描。/ Use the stored turn mode unless scan is selected.
+unsigned pn_settings_scan_enabled(void);
 /// 正文补白：0 推荐，1 全白，2 自适应。/ Reading push: recommended, full, adaptive.
-unsigned pn_settings_diag_push(void);
+unsigned pn_settings_white_push(void);
 #define PN_SETUI_LAB 1300 ///< 打开刷新实验室 / Open refresh lab
 #define PN_SETUI_LAB_MODE 1301 ///< 1301..1303 四档、文字、错行 / Four levels, text, staggered text
 #define PN_SETUI_LAB_SWAP 1304 ///< 反转四档顺序 / Reverse coverage order

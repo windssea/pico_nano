@@ -261,7 +261,7 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     pn_reader_app_refresh_period(&s->reader,pn_settings_refresh_pages(s->input_flags));
     pn_epub_app_refresh_period(&s->epub,pn_settings_refresh_pages(s->input_flags));
     pn_frame_t before;pn_turn_t effect={.pool=s->pool,.style=(pn_turn_style_t)((s->input_flags&PN_INPUT_TURN_MASK)>>6),.reverse=action==PN_APP_PREVIOUS,.present=present,.ctx=ctx};
-    if(pn_settings_diag_motion()==1)effect.style=PN_TURN_RIPPLE;
+    if(pn_settings_scan_enabled()==1)effect.style=PN_TURN_RIPPLE;
     // 漫画保留原始 GL16/GC16 请求，禁用正文极速 DU 和水波纹。/ Preserve GL16/GC16 in comics without prose DU or ripple effects.
     if(effect.style!=PN_TURN_NONE){
         pn_style_t current_style;
@@ -358,7 +358,7 @@ static pn_status_t ripple_demo(library_t *s,const pn_frame_t *next,bool reverse,
     // 只在可见窗口演示；无头自动测试不插入示意帧与延时。/ Demonstrate only in a visible window; headless automated tests get no illustrative frames or delays.
     const char *driver=SDL_GetCurrentVideoDriver();if(driver && !strcmp(driver,"dummy"))return PN_OK;
     if((root?!s->feedback_known:!s->page_px) || (root && next->width!=684))return PN_OK;
-    unsigned motion=!root && pn_settings_diag_motion()==1?1:0;
+    unsigned motion=!root && pn_settings_scan_enabled()==1?1:0;
     unsigned bands=motion?PN_SWEEP_BANDS:PN_RIPPLE_BANDS;
     if((motion?pn_sweep_rows(reverse,rows[d],PN_RIPPLE_ROWS):pn_ripple_rows(reverse,rows[d],PN_RIPPLE_ROWS))!=PN_OK)return PN_OK;
     size_t bytes=342u*1216u;uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,root?2*bytes:bytes);if(!pixels)return PN_OK;

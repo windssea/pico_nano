@@ -598,6 +598,7 @@ int main(int argc,char **argv){
     // 五种翻页与三档补白独立保存。/ Five turn choices and three independent push levels.
     assert(pn_settings_ui_hit(&ui,80,412)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,215,412)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,340,412)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,465,412)==PN_SETUI_TURN_FAST);
     assert(pn_settings_ui_hit(&ui,590,412)==PN_SETUI_SCAN);
+    assert(!pn_settings_scan_enabled() && pn_settings_white_push()==0);
     // 旧诊断配置只迁移模式，保留自适应补白。/ Migrate only the old mode and preserve adaptive push.
     {
         pn_media_lease_t dl;pn_journal_files_t df;pn_journal_io_t dio;
@@ -609,7 +610,7 @@ int main(int argc,char **argv){
         assert(pn_journal_save(&dio,old_diag,sizeof old_diag)==PN_OK);
         (void)pn_media_release(&media,&dl);
         assert(pn_settings_load_flags(&media,root,&flags)==PN_OK);
-        assert(pn_settings_diag_motion()==1 && pn_settings_diag_push()==2);
+        assert(pn_settings_scan_enabled()==1 && pn_settings_white_push()==2);
         assert(pn_settings_ui_event(&ui,1311,present,NULL)==PN_EMPTY);
     }
     for(int i=0;i<3;i++){
@@ -617,9 +618,9 @@ int main(int argc,char **argv){
         assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH+i,present,NULL)==PN_OK);
         assert(pn_settings_ui_event(&ui,PN_SETUI_SCAN,present,NULL)==PN_OK);
         assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
-        assert(pn_settings_diag_motion()==1u && pn_settings_diag_push()==(unsigned)i);
+        assert(pn_settings_scan_enabled()==1u && pn_settings_white_push()==(unsigned)i);
     }
-    assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !pn_settings_diag_motion());
+    assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !pn_settings_scan_enabled());
     assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH,present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_CRISP,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==1u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_FAST,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==2u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);

@@ -272,6 +272,19 @@ int main(void){
              assert(pn_device_ripple_end());
          }
      }
+     // 核对正文全白和自适应覆盖率。/ Verify full and adaptive body coverage.
+     for(int policy=1;policy<=2;policy++)for(int from=2;from<=10;from+=4){
+         pn_device_ripple_ghost_clear();
+         memset(diff,0xf0+from,W*H);
+         assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
+         pn_device_ripple_body_push(policy);
+         build=reference_build;lookup=reference_lookup;
+         assert(pn_device_ripple_select(0x105,&build,&lookup));
+         int count=0;
+         for(int r=0;r<8;r++)for(int c=0;c<8;c++)count+=diff[r*W+c]==0xf0;
+         assert(count==(policy==1?64:from==2?40:from==6?48:56));
+         assert(pn_device_ripple_end());
+     }
      // 三种方向、两种顺序与三种墨量；候选只用一次，不能覆盖新字。/ Test rotations, order and ink density. Never replay a push or overwrite fresh ink.
      for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<2;rev++)for(int from=0;from<=12;from+=6){
          pn_device_ripple_ghost_clear();

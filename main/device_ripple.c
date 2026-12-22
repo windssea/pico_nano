@@ -37,14 +37,12 @@ static const EpdWaveformMode *carrier_modes[1];
 static EpdWaveform carrier_wave;
 /// 残影账本：每像素1bit，按差分缓冲物理布局（行×列）。/ Ghost ledger: one bit per pixel in the difference buffer's physical layout (rows × columns).
 static uint8_t ghost[PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS/8] PN_EXT_BSS;
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
-/// 仅诊断版保留下一次扫描的补白候选，独立于维护账本。/ Diagnostic-only next-scan candidates, separate from maintenance history.
-static uint8_t lab_pending[sizeof ghost] PN_EXT_BSS;
-static bool lab_pending_valid;
+/// 保留下一次扫描的补白候选，独立于维护账本。/ Next-scan candidates, separate from maintenance history.
+static uint8_t push_pending[sizeof ghost] PN_EXT_BSS;
+static bool push_pending_valid;
 static unsigned body_policy; ///< 0 实验室，1 推荐，2 全白，3 自适应 / Lab, recommended, full or adaptive
 static unsigned pending_body; ///< 隔离正文和实验室候选 / Separate reading and lab candidates
 
-#endif
 static bool ghost_all=true; ///< 账本不完整：下一次清理驱动整页 / Ledger incomplete: the next clean drives the whole page
 
 enum { GC16_TYPE=2, GL16_TYPE=5, PACKING_1PPB_DIFFERENCE=0x100 };
@@ -52,16 +50,12 @@ enum { GC16_TYPE=2, GL16_TYPE=5, PACKING_1PPB_DIFFERENCE=0x100 };
 int pn_device_ripple_ticks(void){return carrier.phases;}
 void pn_device_ripple_ghost_forget(void){
     ghost_all=true;
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
-    lab_pending_valid=false;
-#endif
+    push_pending_valid=false;
 }
 void pn_device_ripple_ghost_clear(void){pn_device_ripple_ghost_forget();memset(ghost,0,sizeof ghost);ghost_all=false;}
 bool pn_device_ripple_ghost_selective(void){return !ghost_all;}
 void pn_device_ripple_ghost_note(const uint8_t *target,const uint8_t *shown){
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
-    lab_pending_valid=false;
-#endif
+    push_pending_valid=false;
     if(ghost_all || !target || !shown)return;
     // 4bpp帧每字节两像素且行宽恰为1216/2，故像素序号=2×字节偏移；每32位字8像素正好对应账本1字节。
     // 4bpp frames hold two pixels per byte with rows exactly 1216/2 bytes, so pixel index = 2 x byte offset; each 32-bit word's 8 pixels map to exactly one ledger byte.
@@ -72,10 +66,9 @@ void pn_device_ripple_ghost_note(const uint8_t *target,const uint8_t *shown){
 }
 /// 四字节内各像素(to<<4|from)是否同色：同色字节结果为0。/ Same-color test for four (to<<4|from) bytes: a same-color byte yields zero.
 static inline uint32_t changed_bytes(uint32_t w){return ((w>>4)^w)&0x0F0F0F0Fu;}
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
 /// 原图每个 8×8 块的墨量决定自适应档位，末块按实际行数归一。/ Select by old ink in each 8x8 tile, normalizing the short last tile.
-static void lab_prepare(uint8_t *diff){
-    if(pending_body!=body_policy)lab_pending_valid=false;
+static void push_prepare(uint8_t *diff){
+    if(pending_body!=body_policy)push_pending_valid=false;
     pending_body=body_policy;
     static const uint8_t masks[][4]={
         {0,0,0,0}, {7,10,13,10}, {15,10,15,10}, {15,11,15,14}, {15,15,15,15}
@@ -95,7 +88,7 @@ static void lab_prepare(uint8_t *diff){
                 if(active.descending)zone=3-zone;
                 unsigned index=body_policy==1?3:body_policy==2?4:body_policy==3?adaptive:zone==0?0:zone==1?3:zone==2?adaptive:4;
                 unsigned mask=masks[index][r&3u]*17u;
-                uint8_t pending=lab_pending_valid?lab_pending[offset/8]:0,next=0,history=ghost[offset/8];
+                uint8_t pending=push_pending_valid?push_pending[offset/8]:0,next=0,history=ghost[offset/8];
                 for(unsigned i=0;i<8;i++){
                     uint8_t v=diff[offset+i],bit=(uint8_t)(1u<<i);
                     if((v>>4)!=(v&15u)){
@@ -112,16 +105,15 @@ static void lab_prepare(uint8_t *diff){
                     }
                 }
                 ghost[offset/8]=history;
-                lab_pending[offset/8]=next;
+                push_pending[offset/8]=next;
             }
         }
     }
-    lab_pending_valid=true;
+    push_pending_valid=true;
 }
 void pn_device_ripple_body_push(unsigned policy){
     body_policy=active.armed && active.white_push && !active.lab && policy<=2?policy+1:0;
 }
-#endif
 /// 差分就绪后、首拍前执行一次：柔和波纹把变化像素记入账本；选择性清理把账上同色像素改成from相差一级的迁移，
 /// 使其仍按原GC16完整清理并落到同一目标灰度，而账外同色像素命中清零的同色项保持不动。
 /// Run once after the difference is ready and before the first tick: gentle ripples record changed pixels; a selective clean rewrites ledger same-color pixels into a transition whose from differs by one level,
@@ -193,12 +185,14 @@ static void IRAM_ATTR ripple_lookup(const uint32_t *line,uint8_t *out,const uint
         out[x/4]=mixed_group(row,segment,bytes,x);x+=4;
     }
 }
+#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
 void pn_device_ripple_lab_columns(pn_orientation_t orientation,bool reversed){
     if(!active.armed || !active.flat || !active.white_push)return;
     active.lab=true;
     active.split_rows=orientation==PN_ORIENT_PORTRAIT;
     active.descending=orientation==PN_ORIENT_LANDSCAPE_R?reversed:!reversed;
 }
+#endif
 bool pn_device_ripple_begin(pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,const uint8_t *difference,const EpdWaveform **waveform){
     return pn_device_ripple_begin_ex(memory,original,mode,reverse,false,false,difference,waveform);
 }
@@ -238,9 +232,7 @@ bool pn_device_ripple_begin_motion(unsigned motion,pn_device_ripple_memory_t *me
     if(changed_only)for(int f=0;f<source->phases;f++)for(int v=0;v<16;v++)carrier_luts[f][v][v/4]&=(uint8_t)~(3u<<(6-2*(v%4)));
     carrier_wave=(EpdWaveform){.num_modes=1,.num_temp_ranges=1,.mode_data=carrier_modes,.temp_intervals=original->temp_intervals};
     active.lab=false;active.flat=flat;active.white_push=white_push;
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
     body_policy=0;
-#endif
     active.source=source;active.rows=flat?NULL:memory->rows[direction];active.tables=memory->tables;active.difference=difference;
     active.selected=false;active.invalid=false;active.build=NULL;active.lookup=NULL;active.mode=mode;active.changed_only=changed_only;active.armed=true;
     *waveform=&carrier_wave;return true;
@@ -248,12 +240,8 @@ bool pn_device_ripple_begin_motion(unsigned motion,pn_device_ripple_memory_t *me
 bool pn_device_ripple_select(int mode,pn_ripple_build_fn *build,pn_ripple_lookup_fn *lookup){
     if(!active.armed || !build || !lookup || !*build || !*lookup || !(mode&PACKING_1PPB_DIFFERENCE) || (mode&0x3f)!=active.mode)return false;
     active.build=*build;active.lookup=*lookup;active.selected=true;
-#if !defined(ESP_PLATFORM) || defined(CONFIG_PN_TEST_CONSOLE)
-    if(active.lab || body_policy)lab_prepare((uint8_t *)active.difference);
-    else {lab_pending_valid=false;ghost_prepare((uint8_t *)active.difference);}
-#else
-    ghost_prepare((uint8_t *)active.difference);
-#endif
+    if(active.lab || body_policy)push_prepare((uint8_t *)active.difference);
+    else {push_pending_valid=false;ghost_prepare((uint8_t *)active.difference);}
     *build=ripple_build;*lookup=ripple_lookup;return true;
 }
 bool pn_device_ripple_end(void){
