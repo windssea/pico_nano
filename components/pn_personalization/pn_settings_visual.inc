@@ -16,13 +16,13 @@ enum {
 static const char *const keys_tab_labels[KEYS_TAB_COUNT]={"屏下三键","屏幕手势","触控区域","摘录自翻"};
 static const char *const gact_names[PN_GACT_COUNT]={"关闭","上一页","下一页","阅读菜单","阅读目录","阅读进度","添加书签","离线查词","立即全刷","自动翻页","锁屏","上一章","下一章"};
 static const char *const gslot_titles[PN_GSLOT_COUNT]={
-    "屏幕内 ↑","屏幕内 ↓","顶部下拉 ↓","左边缘 →","右边缘 ←","左边缘 ↕","右边缘 ↕","左下边缘 ↑","右下边缘 ↑"
+    "屏幕内上滑","屏幕内下滑","顶部下拉","左边缘向右滑","右边缘向左滑","左边缘上下滑","右边缘上下滑","左下边缘上滑","右下边缘上滑"
 };
 static const char *const tap_zone_names[PN_TAP_ZONE_COUNT]={"左右两分","上下两分","左中右三区","单手右手","全屏下页","单手左手","关闭点按"};
 static const char *const tap_zone_descs[PN_TAP_ZONE_COUNT]={
     "左上页 · 右下页","上半上页 · 下半下页","左上 · 中菜单 · 右下","左与右上上 · 右下下","轻点任意处翻下页","右与左上上 · 左下下","仅用滑动或按键翻页"
 };
-static const char *const swipe_turn_names[PN_SWIPE_TURN_COUNT]={"左右滑动","上下滑动","关闭滑动"};
+static const char *const swipe_turn_names[PN_SWIPE_TURN_COUNT]={"左右翻页","上下翻页","关闭滑动翻页"};
 static const char *const key_map_names[PN_KEY_MAP_COUNT]={"默认","反手","双下页","关闭"};
 static const char *const key_map_notes[PN_KEY_MAP_COUNT]={"1上/3下","1下/3上","1与3皆下","禁1/3翻"};
 static const char *const key2_short_names[5]={"首页","菜单","全刷","书签","自翻"};
@@ -139,8 +139,10 @@ static pn_status_t draw_keys_tab_keys(pn_settings_ui_t *ui,su_t *u){
 }
 
 /* ---------------- Tab 1: 屏幕手势 (KEYS_TAB_GESTURES) ---------------- */
-#define GS_SWIPE_Y 222
+#define GS_SWIPE_Y 266
 #define GS_SWIPE_H 56
+#define GS_LAND_SWIPE_X 512
+#define GS_LAND_SWIPE_W 672
 #define GS_LAND_SWIPE_Y 146
 #define GS_LAND_SWIPE_H 62
 
@@ -163,10 +165,10 @@ static void gesture_pill_rect(int slot,int *rx,int *ry,int *rw,int *rh){
     }
     *rh=48;
     switch(slot){
-        case PN_GSLOT_TOP_DOWN:       *rx=244;*ry=330;*rw=196;break;
-        case PN_GSLOT_LEFT_EDGE_IN:   *rx=136;*ry=408;*rw=160;break;
-        case PN_GSLOT_RIGHT_EDGE_IN:  *rx=388;*ry=408;*rw=160;break;
-        case PN_GSLOT_SWIPE_UP:       *rx=232;*ry=516;*rw=220;break;
+        case PN_GSLOT_TOP_DOWN:       *rx=244;*ry=418;*rw=196;break;
+        case PN_GSLOT_LEFT_EDGE_IN:   *rx=136;*ry=478;*rw=160;break;
+        case PN_GSLOT_RIGHT_EDGE_IN:  *rx=388;*ry=478;*rw=160;break;
+        case PN_GSLOT_SWIPE_UP:       *rx=232;*ry=538;*rw=220;break;
         case PN_GSLOT_SWIPE_DOWN:     *rx=232;*ry=688;*rw=220;break;
         case PN_GSLOT_LEFT_EDGE_VERT: *rx=136;*ry=822;*rw=160;break;
         case PN_GSLOT_RIGHT_EDGE_VERT:*rx=388;*ry=822;*rw=160;break;
@@ -175,8 +177,24 @@ static void gesture_pill_rect(int slot,int *rx,int *ry,int *rw,int *rh){
         default:*rx=0;*ry=0;*rw=0;*rh=0;break;
     }
 }
-static pn_status_t draw_gesture_pill(pn_font_t *font,pn_frame_t *f,int slot,uint8_t act){
+// 上下翻页只占用正文中央的两个方向。/ Vertical turns reserve only the two center gestures.
+static bool gesture_reserved(const pn_gesture_prefs_t *g,int slot){
+    return g->swipe_turn==PN_SWIPE_TURN_TB && (slot==PN_GSLOT_SWIPE_UP || slot==PN_GSLOT_SWIPE_DOWN);
+}
+static void gesture_vertical_arrow(pn_frame_t *f,int x,int top,int bottom,int color){
+    pn_frame_rect(f,x-1,top,2,bottom-top,color);
+    for(int d=0;d<8;d++){
+        pn_frame_rect(f,x-1-d,top+d,2*d+2,1,color);
+        pn_frame_rect(f,x-1-d,bottom-d,2*d+2,1,color);
+    }
+}
+static pn_status_t draw_gesture_pill(pn_font_t *font,pn_frame_t *f,int slot,const pn_gesture_prefs_t *g){
     int x,y,w,h;gesture_pill_rect(slot,&x,&y,&w,&h);
+    if(gesture_reserved(g,slot)){
+        pn_w_round_fill(f,x,y,w,h,12,PN_UI_SURFACE);
+        return pn_w_text_ex(font,f,"已用于翻页",x+6,y+h/2+8,w-12,PN_ALIGN_CENTER,7,false);
+    }
+    uint8_t act=g->slots[slot];
     bool on_act=(act!=PN_GACT_NONE && act<PN_GACT_COUNT);
     char lbl[32];snprintf(lbl,sizeof lbl,"%s >",act<PN_GACT_COUNT?gact_names[act]:"关闭");
     pn_w_round_fill(f,x,y,w,h,12,on_act?PN_UI_INK:PN_UI_SURFACE);
@@ -188,97 +206,57 @@ static pn_status_t draw_keys_tab_gestures(pn_settings_ui_t *ui,su_t *u){
     const pn_gesture_prefs_t *g=&ui->gestures;
     pn_status_t s=draw_keys_header(font,f,KEYS_TAB_GESTURES);
     int orig=font->pixels;
-    if(f->width==1216 && f->height==684){
-        if(s==PN_OK)s=pn_w_segments_in(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,(int)(g->swipe_turn<PN_SWIPE_TURN_COUNT?g->swipe_turn:0u),292,GS_LAND_SWIPE_Y,892,GS_LAND_SWIPE_H,false);
-        // 横屏手势示意图在右侧内容区内居中。/ Center the gesture diagram in the content area.
-        const int fx=296,fy=248,fw=884,fh=372;
-        pn_w_round_fill(f,fx+2,fy+2,fw-4,fh,20,PN_UI_SELECT);
-        pn_w_round_fill(f,fx,fy,fw,fh,20,PN_UI_PAPER);
-        pn_w_round_stroke(f,fx,fy,fw,fh,20,1.5f,7);
-        // 顶部下拉把手示意 / Top pull-down handle indicator
-        pn_w_round_fill(f,688,fy+2,100,20,8,6);
-        for(int d=0;d<5;d++){pn_frame_rect(f,733+d,fy+8+d,2,2,PN_UI_PAPER);pn_frame_rect(f,742-d,fy+8+d,2,2,PN_UI_PAPER);}
-        // 左右整边内滑触发带与向内箭头 / Left & right full-edge inward swipe rails and arrows
-        pn_w_round_stroke(f,fx-2,312,22,272,10,1.5f,8);
-        pn_w_round_stroke(f,fx+fw-20,312,22,272,10,1.5f,8);
-        pn_frame_rect(f,fx+12,363,14,2,6);
-        pn_frame_rect(f,fx+fw-26,363,14,2,6);
-        for(int d=0;d<6;d++){
-            pn_frame_rect(f,fx+21+d,358+d,2,2,6);pn_frame_rect(f,fx+21+d,368-d,2,2,6);
-            pn_frame_rect(f,fx+fw-23-d,358+d,2,2,6);pn_frame_rect(f,fx+fw-23-d,368-d,2,2,6);
-        }
-        // 左右垂直边缘滑动线 / Left & right vertical edge drag guides
-        pn_frame_rect(f,324,344,2,216,8);pn_frame_rect(f,1150,344,2,216,8);
-        pn_w_dot(f,325.0f,344.0f,4.0f,6);pn_w_dot(f,325.0f,560.0f,4.0f,6);
-        pn_w_dot(f,1151.0f,344.0f,4.0f,6);pn_w_dot(f,1151.0f,560.0f,4.0f,6);
-        // 中心圆点与上下双向实心箭头 / Center dot with up/down arrowheads
-        pn_frame_rect(f,737,409,2,56,PN_UI_INK);
-        pn_w_dot(f,738.0f,437.0f,6.0f,PN_UI_INK);
-        for(int d=0;d<6;d++){
-            pn_frame_rect(f,737-d,408+d,2*d+2,1,PN_UI_INK);
-            pn_frame_rect(f,737-d,466-d,2*d+2,1,PN_UI_INK);
-        }
-        // 底部左右上滑耳朵 / Bottom-left & bottom-right swipe-up ears
-        pn_w_round_stroke(f,456,fy+fh-24,120,24,10,1.5f,8);
-        pn_w_round_stroke(f,900,fy+fh-24,120,24,10,1.5f,8);
-        if(s==PN_OK)s=pn_font_size(font,20);
-        for(int slot=0;slot<PN_GSLOT_COUNT && s==PN_OK;slot++){
-            s=draw_gesture_pill(font,f,slot,g->slots[slot]);
-        }
-        if(s==PN_OK){
-            const char *tip=*u->message?u->message:
-                (g->swipe_turn==PN_SWIPE_TURN_TB?"已选上下滑动翻页，屏幕内上下滑优先翻页 · 横竖屏共享手势配置":"轻点任意方位胶囊自定义手势 · 横竖屏共享同一套配置，锁屏与全刷跨主页生效");
-            s=pn_font_size(font,19);
-            if(s==PN_OK)s=pn_w_text_ex(font,f,tip,292,658,892,PN_ALIGN_CENTER,5,false);
-        }
-        if(s==PN_OK && u->gesture_pick_slot>=0 && u->gesture_pick_slot<(int)PN_GSLOT_COUNT){
-            s=draw_picker_modal(font,f,gslot_titles[u->gesture_pick_slot],"锁屏与立即全刷也适用于四个主页",gact_names,PN_GACT_COUNT,(int)g->slots[u->gesture_pick_slot]);
-        }
-        pn_status_t r=pn_font_size(font,orig);return s==PN_OK?r:s;
+    bool land=pn_ui_landscape(),vertical=g->swipe_turn==PN_SWIPE_TURN_TB;
+    int mode=g->swipe_turn<PN_SWIPE_TURN_COUNT?g->swipe_turn:0;
+    if(land){
+        if(s==PN_OK)s=pn_w_group_in(font,f,"滑动翻页方式",292,210,186);
+        if(s==PN_OK)s=pn_w_segments_in(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,mode,GS_LAND_SWIPE_X,GS_LAND_SWIPE_Y,GS_LAND_SWIPE_W,GS_LAND_SWIPE_H,false);
+        if(s==PN_OK)s=pn_w_group_in(font,f,"自定义快捷手势",292,892,248);
+    }else{
+        if(s==PN_OK)s=pn_w_group(font,f,"滑动翻页方式",250);
+        if(s==PN_OK)s=pn_w_segments(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,mode,GS_SWIPE_Y,GS_SWIPE_H);
+        if(s==PN_OK)s=pn_w_group(font,f,"自定义快捷手势",364);
     }
-    // 顶部翻页滑动方向 3 段。/ Top swipe-turn 3-segment selector.
-    if(s==PN_OK)s=pn_w_segments(font,f,swipe_turn_names,NULL,PN_SWIPE_TURN_COUNT,(int)(g->swipe_turn<PN_SWIPE_TURN_COUNT?g->swipe_turn:0u),GS_SWIPE_Y,GS_SWIPE_H);
-    // 机身屏幕线框（x=88..596, y=292..1084）。/ Device screen wireframe box.
-    const int fx=88,fy=292,fw=508,fh=792;
+    // 两种方向共用示意图，箭头与对应按钮对齐。/ Align arrows to the same controls in both orientations.
+    const int fx=land?296:88,fy=land?266:380,fw=land?884:508,fh=land?354:704,cx=fx+fw/2;
     pn_w_round_fill(f,fx+2,fy+2,fw-4,fh,20,PN_UI_SELECT);
     pn_w_round_fill(f,fx,fy,fw,fh,20,PN_UI_PAPER);
     pn_w_round_stroke(f,fx,fy,fw,fh,20,1.5f,7);
-    // 顶部下拉把手示意。/ Top pull-down handle indicator.
-    pn_w_round_fill(f,292,fy+2,100,24,8,6);
-    for(int d=0;d<6;d++){pn_frame_rect(f,336+d,fy+10+d,2,2,PN_UI_PAPER);pn_frame_rect(f,347-d,fy+10+d,2,2,PN_UI_PAPER);}
-    // 左右整边内滑触发带与向内箭头示意。/ Left & right full-edge inward swipe rails and arrows.
-    pn_w_round_stroke(f,fx-2,360,22,556,10,1.5f,8);
-    pn_w_round_stroke(f,fx+fw-20,360,22,556,10,1.5f,8);
-    pn_frame_rect(f,fx+12,431,14,2,6);
-    pn_frame_rect(f,fx+fw-26,431,14,2,6);
+    pn_w_round_fill(f,cx-50,fy+2,100,22,8,6);
     for(int d=0;d<6;d++){
-        pn_frame_rect(f,fx+21+d,426+d,2,2,6);pn_frame_rect(f,fx+21+d,436-d,2,2,6);
-        pn_frame_rect(f,fx+fw-23-d,426+d,2,2,6);pn_frame_rect(f,fx+fw-23-d,436-d,2,2,6);
+        pn_frame_rect(f,cx-6+d,fy+9+d,2,2,PN_UI_PAPER);
+        pn_frame_rect(f,cx+5-d,fy+9+d,2,2,PN_UI_PAPER);
     }
-    // 左右垂直滑动长箭头。/ Left & right vertical edge drag arrows.
-    pn_frame_rect(f,118,504,2,394,8);pn_frame_rect(f,564,504,2,394,8);
-    pn_w_dot(f,119.0f,504.0f,4.0f,6);pn_w_dot(f,119.0f,898.0f,4.0f,6);
-    pn_w_dot(f,565.0f,504.0f,4.0f,6);pn_w_dot(f,565.0f,898.0f,4.0f,6);
-    // 中心圆点与上下双向实心箭头。/ Center dot with up/down arrowheads.
-    pn_frame_rect(f,341,576,2,100,PN_UI_INK);
-    pn_w_dot(f,342.0f,626.0f,7.0f,PN_UI_INK);
-    for(int d=0;d<7;d++){
-        pn_frame_rect(f,341-d,574+d,2*d+2,1,PN_UI_INK);
-        pn_frame_rect(f,341-d,678-d,2*d+2,1,PN_UI_INK);
+    int x,y,w,h;
+    gesture_pill_rect(PN_GSLOT_LEFT_EDGE_IN,&x,&y,&w,&h);
+    int inward=y+h/2;
+    for(int side=0;side<2;side++){
+        int edge=side?fx+fw:fx,sign=side?-1:1;
+        pn_w_round_stroke(f,edge+(side?-20:-2),inward-40,22,land?204:448,10,1.5f,8);
+        pn_frame_rect(f,edge+(side?-34:10),inward-1,24,2,4);
+        for(int d=0;d<8;d++)pn_frame_rect(f,edge+sign*(34-d)-1,inward-d,2,2*d+1,4);
+        gesture_pill_rect(side?PN_GSLOT_RIGHT_EDGE_VERT:PN_GSLOT_LEFT_EDGE_VERT,&x,&y,&w,&h);
+        gesture_vertical_arrow(f,edge+sign*32,y-30,y+h+30,4);
+        gesture_pill_rect(side?PN_GSLOT_BOT_RIGHT_UP:PN_GSLOT_BOT_LEFT_UP,&x,&y,&w,&h);
+        int bx=x+w/2,by=fy+fh-26;
+        pn_w_round_stroke(f,bx-56,by,112,26,10,1.5f,8);
+        pn_frame_rect(f,bx-1,by+6,2,15,4);
+        for(int d=0;d<7;d++)pn_frame_rect(f,bx-1-d,by+4+d,2*d+2,1,4);
     }
-    // 底部左右上滑耳朵。/ Bottom-left & bottom-right swipe-up tabs.
-    pn_w_round_stroke(f,160,fy+fh-28,112,28,12,1.5f,8);
-    pn_w_round_stroke(f,412,fy+fh-28,112,28,12,1.5f,8);
-
-    if(s==PN_OK)s=pn_font_size(font,22);
-    for(int slot=0;slot<PN_GSLOT_COUNT && s==PN_OK;slot++){
-        s=draw_gesture_pill(font,f,slot,g->slots[slot]);
-    }
-    if(s==PN_OK){
-        const char *tip=*u->message?u->message:
-            (g->swipe_turn==PN_SWIPE_TURN_TB?"已选上下滑动翻页，屏幕内上下滑优先翻页。":"轻点任意方位胶囊自定义手势；锁屏与全刷跨主页生效。");
-        s=pn_w_callout(font,f,tip,1102,84,2u);
-    }
+    gesture_pill_rect(PN_GSLOT_SWIPE_UP,&x,&y,&w,&h);
+    int top=y+h+10;
+    gesture_pill_rect(PN_GSLOT_SWIPE_DOWN,&x,&y,&w,&h);
+    int bottom=y-10,ink=vertical?8:PN_UI_INK;
+    gesture_vertical_arrow(f,cx,top,bottom,ink);
+    pn_w_dot(f,(float)cx,(float)(top+bottom)/2,6.0f,ink);
+    if(s==PN_OK)s=pn_font_size(font,land?20:22);
+    for(int slot=0;slot<PN_GSLOT_COUNT && s==PN_OK;slot++)s=draw_gesture_pill(font,f,slot,g);
+    const char *tip=*u->message?u->message:vertical?"上滑翻到下一页，下滑返回上一页。边缘手势仍可用。":
+        mode==PN_SWIPE_TURN_OFF?"已关闭滑动翻页，自定义快捷手势仍可用。":"轻点按钮设置动作。同一侧上滑和下滑共用一个动作。";
+    if(land){
+        if(s==PN_OK)s=pn_font_size(font,19);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,tip,292,658,892,PN_ALIGN_CENTER,5,false);
+    }else if(s==PN_OK)s=pn_w_callout(font,f,tip,1102,84,2u);
     if(s==PN_OK && u->gesture_pick_slot>=0 && u->gesture_pick_slot<(int)PN_GSLOT_COUNT){
         s=draw_picker_modal(font,f,gslot_titles[u->gesture_pick_slot],"锁屏与立即全刷也适用于四个主页",gact_names,PN_GACT_COUNT,(int)g->slots[u->gesture_pick_slot]);
     }
@@ -485,9 +463,10 @@ static int visual_settings_hit(const su_t *u,const pn_settings_ui_t *ui,int x,in
     }
     if(u->keys_tab==KEYS_TAB_GESTURES){
         int sy=pn_ui_landscape()?GS_LAND_SWIPE_Y:GS_SWIPE_Y,sh=pn_ui_landscape()?GS_LAND_SWIPE_H:GS_SWIPE_H;
-        int sc=pn_ui_landscape()?pn_w_segments_hit_in(PN_SWIPE_TURN_COUNT,292,sy,892,sh,x,y):pn_w_segments_hit(PN_SWIPE_TURN_COUNT,sy,sh,x,y);
+        int sc=pn_ui_landscape()?pn_w_segments_hit_in(PN_SWIPE_TURN_COUNT,GS_LAND_SWIPE_X,sy,GS_LAND_SWIPE_W,sh,x,y):pn_w_segments_hit(PN_SWIPE_TURN_COUNT,sy,sh,x,y);
         if(sc>=0)return PN_SETUI_SWIPE_TURN+sc;
         for(int slot=0;slot<(int)PN_GSLOT_COUNT;slot++){
+            if(gesture_reserved(&ui->gestures,slot))continue;
             int rx,ry,rw,rh;gesture_pill_rect(slot,&rx,&ry,&rw,&rh);
             if(x>=rx-6 && x<rx+rw+6 && y>=ry-6 && y<ry+rh+6)return PN_SETUI_GSLOT+slot;
         }

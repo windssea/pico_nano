@@ -729,6 +729,17 @@ int main(int argc,char **argv){
             PN_SETUI_GSLOT+5,PN_SETUI_GSLOT+6,PN_SETUI_GSLOT+7,PN_SETUI_GSLOT+8
         };
         scan_settings_hitboxes(&ui,ktab1,sizeof ktab1/sizeof ktab1[0]);
+        pn_gesture_prefs_t before=ui.gestures;
+        assert(pn_settings_ui_hit(&ui,342,294)==PN_SETUI_SWIPE_TURN+PN_SWIPE_TURN_TB);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_SWIPE_TURN+PN_SWIPE_TURN_TB,present,NULL)==PN_OK);
+        assert(pn_settings_ui_hit(&ui,342,562)==-1 && pn_settings_ui_hit(&ui,342,712)==-1);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_GSLOT+PN_GSLOT_SWIPE_UP,present,NULL)==PN_EMPTY);
+        assert(pn_settings_ui_hit(&ui,216,846)==PN_SETUI_GSLOT+PN_GSLOT_LEFT_EDGE_VERT);
+        assert(pn_settings_ui_hit(&ui,468,846)==PN_SETUI_GSLOT+PN_GSLOT_RIGHT_EDGE_VERT);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_SWIPE_TURN+before.swipe_turn,present,NULL)==PN_OK);
+        assert(!memcmp(ui.gestures.slots,before.slots,sizeof before.slots));
+        assert(pn_settings_ui_hit(&ui,342,562)==PN_SETUI_GSLOT+PN_GSLOT_SWIPE_UP);
+        assert(pn_settings_ui_hit(&ui,342,712)==PN_SETUI_GSLOT+PN_GSLOT_SWIPE_DOWN);
     }
     assert(pn_settings_ui_event(&ui,PN_SETUI_KEYS_TAB+2,present,NULL)==PN_OK && pn_settings_ui_tab(&ui)==2);
     {

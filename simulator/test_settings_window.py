@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as folder:
         return r.stdout
     # V2 翻页与按键 4 页签直达：Tab 1 屏幕手势关闭滑动，Tab 2 触控区域关闭点击，保存后一次 Back 即回设置首页。
     # V2 Page Turn & Keys 4 direct tabs: Tab 1 Gestures (swipe off), Tab 2 Tap Zones (tap off), single Back returns to Settings root.
-    out=run('settings,tap:100:318,tap:264:162,tap:560:235,tap:419:162,tap:150:1060,back,back')
+    out=run('settings,tap:100:318,tap:264:162,tap:560:294,tap:419:162,tap:150:1060,back,back')
     assert 'settings command=498 status=0' in out and 'settings command=486 status=0' in out,out
     assert 'settings closed request=0' in out and list(state.glob('gestures.[ab]')),out
     # V2 时间、更新与关于 2 页签直达：Tab 0（时间与更新）PC 校时按钮禁用，可切 Tab 1（设备与存储），一次 Back 回设置首页。

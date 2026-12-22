@@ -981,6 +981,11 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_hit(&sui,120,435)==PN_SETUI_KEYS_TAB+3);
     assert(pn_settings_ui_hit(&sui,120,436)==-1);
     assert(pn_settings_ui_event(&sui, PN_SETUI_KEYS_TAB + 1, noop_present, NULL) == PN_OK);
+    assert(pn_settings_ui_hit(&sui,848,177)==PN_SETUI_SWIPE_TURN+PN_SWIPE_TURN_TB);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_SWIPE_TURN+PN_SWIPE_TURN_TB,noop_present,NULL)==PN_OK);
+    assert(pn_settings_ui_hit(&sui,738,380)==-1 && pn_settings_ui_hit(&sui,738,496)==-1);
+    assert(pn_settings_ui_hit(&sui,430,482)==PN_SETUI_GSLOT+PN_GSLOT_LEFT_EDGE_VERT);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_SWIPE_TURN+PN_SWIPE_TURN_LR,noop_present,NULL)==PN_OK);
     assert(pn_settings_ui_hit(&sui, 430, 364) == PN_SETUI_GSLOT + PN_GSLOT_LEFT_EDGE_IN);
     assert(pn_settings_ui_hit(&sui, 1046, 364) == PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN);
     assert(pn_settings_ui_event(&sui, PN_SETUI_GSLOT + PN_GSLOT_RIGHT_EDGE_IN, noop_present, NULL) == PN_OK);

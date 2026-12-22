@@ -2915,7 +2915,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             if(next.swipe_turn==ui->gestures.swipe_turn)return PN_OK;
             status=commit_gestures(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
-        if(command>=PN_SETUI_GSLOT && command<PN_SETUI_GSLOT+(int)PN_GSLOT_COUNT){u->gesture_pick_slot=command-PN_SETUI_GSLOT;return show(ui,present,ctx);}
+        if(command>=PN_SETUI_GSLOT && command<PN_SETUI_GSLOT+(int)PN_GSLOT_COUNT){
+            int slot=command-PN_SETUI_GSLOT;
+            if(gesture_reserved(&ui->gestures,slot))return PN_EMPTY;
+            u->gesture_pick_slot=slot;return show(ui,present,ctx);
+        }
         if(command>=PN_SETUI_GACT_PICK && command<PN_SETUI_GACT_PICK+(int)PN_GACT_COUNT && u->gesture_pick_slot>=0 && u->gesture_pick_slot<(int)PN_GSLOT_COUNT){
             pn_gesture_prefs_t next=ui->gestures;next.slots[u->gesture_pick_slot]=(uint8_t)(command-PN_SETUI_GACT_PICK);u->gesture_pick_slot=-1;
             status=commit_gestures(ui,u,&next);pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
