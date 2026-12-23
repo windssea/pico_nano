@@ -4,6 +4,8 @@ idf_component_register(SRCS pn_install_proof.c pn_source_blocks.c pn_bootstrap.c
 if(NOT PN_DIAG_IMAGE)
     set_source_files_properties(
         pn_jump_ui.c pn_reader_toolbar.c pn_style_ui.c pn_font_ui.c pn_bookmark_ui.c
+        pn_online_ui.c pn_dict_ui.c pn_toc_ui.c pn_footnote_ui.c pn_reader_chrome.c
+        pn_transfer_view.c pn_transfer_hub.c pn_usb_view.c
         PROPERTIES COMPILE_OPTIONS "-Os")
 endif()
 
