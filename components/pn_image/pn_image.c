@@ -41,6 +41,10 @@ pn_status_t pn_image_draw_comic(pn_pool_t *pool,const pn_image_input_t *input,pn
 typedef struct {
     pn_pool_t *pool;pn_image_input_t input;replay_t replay;pn_png_job_t png;pn_jpeg_job_t jpeg;pn_image_kind_t kind;
 } image_job_t;
+void pn_image_job_fast_gray(pn_image_job_t *job,bool enable){
+    image_job_t *j=job?job->impl:NULL;
+    if(j && j->kind==PN_IMAGE_JPEG)pn_jpeg_job_fast_gray(&j->jpeg,enable);
+}
 void pn_image_job_tone(pn_image_job_t *job,const pn_tone_t *tone){
     image_job_t *j=job?job->impl:NULL;
     if(j){pn_png_job_tone(&j->png,tone);pn_jpeg_job_tone(&j->jpeg,tone);}
@@ -67,10 +71,12 @@ pn_status_t pn_image_job_step(pn_image_job_t *job,pn_image_info_t *info){
     if(!job || !job->impl || !info)return PN_INVALID;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     image_job_t *j=job->impl;pn_profile_span_t span;pn_profile_begin(&span,j->pool,j->kind==PN_IMAGE_PNG?"image.png-step":"image.jpeg-step");pn_image_info_t candidate={0};
+    if(j->kind==PN_IMAGE_JPEG)pn_jpeg_job_batch(&j->jpeg,true);
     for(unsigned i=0;i<8;i++){
         if(j->kind==PN_IMAGE_PNG){pn_png_info_t h;s=pn_png_job_step(&j->png,&h);if(s==PN_OK)candidate=(pn_image_info_t){PN_IMAGE_PNG,h.width,h.height,false,h.interlace!=0};}
         else{pn_jpeg_info_t h;s=pn_jpeg_job_step(&j->jpeg,&h);if(s==PN_OK)candidate=(pn_image_info_t){PN_IMAGE_JPEG,h.width,h.height,h.progressive,false};}
         if(s!=PN_BUSY)break;
     }
+    if(j->kind==PN_IMAGE_JPEG)pn_jpeg_job_batch(&j->jpeg,false);
     pn_profile_end(&span,s);if(s==PN_OK)*info=candidate;if(s!=PN_BUSY)pn_image_job_close(job);return s;
 }

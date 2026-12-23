@@ -32,3 +32,7 @@ void pn_jpeg_job_tone(pn_jpeg_job_t *,const pn_tone_t *);
 void pn_jpeg_job_comic(pn_jpeg_job_t *,bool enhance);
 /// 释放暂定解码，源由调用方关闭。/ Release provisional decoding; the caller closes the source.
 void pn_jpeg_job_close(pn_jpeg_job_t *);
+/// 标记图像调度批次边界。/ Mark an image scheduling batch boundary.
+void pn_jpeg_job_batch(pn_jpeg_job_t *,bool begin);
+/// 首步前显式启用独立漫画 JPEG 灰度解码。/ Explicit standalone comic JPEG grayscale opt-in before the first step.
+void pn_jpeg_job_fast_gray(pn_jpeg_job_t *,bool enable);

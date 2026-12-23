@@ -55,3 +55,8 @@ void pn_profile_end(pn_profile_span_t *s,pn_status_t status){
     pn_cache_snapshot(s->pool);
     pn_profile_event_t event={.phase=s->phase,.elapsed_us=end>=s->started?end-s->started:0,.status=status,.begin_bytes=s->begin_bytes,.end_bytes=s->pool?s->pool->used:0,.peak_bytes=s->peak_bytes,.attempts=s->pool?s->pool->attempts-s->attempts:0,.pool=s->pool};emit_port(port_ctx,&event);
 }
+void pn_profile_jpeg(pn_pool_t *pool,pn_status_t status,const pn_profile_jpeg_t *j){
+    if(!emit_port)return;
+    pn_profile_event_t e={.phase="image.jpeg.summary",.pool=pool,.elapsed_us=j->total_us,.status=status,.jpeg=j};
+    emit_port(port_ctx,&e);
+}

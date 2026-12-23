@@ -111,7 +111,7 @@ static pn_status_t back_restore(app_t *a,pn_frame_t *frame,const pn_epub_reader_
         if(s==PN_OK)s=font_size(a,b->pixels);
         if(s==PN_OK)s=pn_font_chain_validate(chain(a));
         if(s==PN_OK)s=pn_style_fonts_validate(&a->special_fonts);
-        if(s==PN_OK){back_unpack(frame->pixels,b->data);*missing=b->missing;}
+        if(s==PN_OK){pn_profile_observe(a->pool,"epub.back_ram",PN_OK,0,NULL);back_unpack(frame->pixels,b->data);*missing=b->missing;}
         pn_cache_unpin(&a->back_owner);
         pn_profile_observe(a->pool,r->intent==PN_READ_PREVIOUS?"epub.back.restore":"epub.forward.restore",s,0,NULL);
         return s==PN_NO_MEMORY?PN_EMPTY:s;

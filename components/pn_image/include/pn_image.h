@@ -38,3 +38,8 @@ void pn_image_job_tone(pn_image_job_t *,const pn_tone_t *);
 void pn_image_job_comic(pn_image_job_t *,bool enhance);
 /// 取消并释放，不读取剩余源、不提交像素；幂等。/ Cancel and release without draining the source or presenting pixels, idempotently.
 void pn_image_job_close(pn_image_job_t *);
+/// 首步前显式启用独立漫画 JPEG 灰度解码。/ Explicit standalone comic JPEG grayscale opt-in before the first step.
+void pn_image_job_fast_gray(pn_image_job_t *,bool enable);
+#ifndef PN_COMIC_FAST_GRAY
+#define PN_COMIC_FAST_GRAY 1 ///< 漫画 JPEG 版本开关 / Comic JPEG version switch
+#endif

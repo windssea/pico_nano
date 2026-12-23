@@ -12,7 +12,9 @@
 #include "jinclude.h"
 #include "jpeglib.h"
 #include "jmemsys.h"
-#include "pn_alloc.h"
+#include "pn_jpeg_memory.h"
+static _Thread_local pn_profile_jpeg_t *active_stats;
+pn_profile_jpeg_t *pn_jpeg_stats_scope(pn_profile_jpeg_t *p){pn_profile_jpeg_t *old=active_stats;active_stats=p;return old;}
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -37,24 +39,41 @@ size_t jpeg_mem_available(j_common_ptr cinfo,size_t minimum,size_t maximum,size_
 #define GROUP_BLOCKS 64u
 #define BLOCK_BYTES ((long)sizeof(JBLOCK))
 #define PACKED_MAX (GROUP_BLOCKS*(sizeof(JBLOCK)+8u))
-typedef struct {size_t groups;uint8_t **data;uint8_t *scratch;} sparse_t;
+typedef struct {
+    uint8_t *ptr; ///< 组内容 / Group payload
+    uint16_t len,cap; ///< 有效字节和容量 / Payload length and capacity
+} packed_group_t;
+typedef struct {
+    size_t groups; ///< 分组数 / Group count
+    packed_group_t *data; ///< 压缩组 / Packed groups
+    uint8_t *scratch; ///< 完整合并工作区 / Whole-group merge buffer
+    pn_profile_jpeg_t *stats; ///< 全分量共享容量与诊断 / Shared accounting across components
+} sparse_t;
+#define EXTRA_LIMIT (96u*1024u)
 _Static_assert(DCTSIZE2==64 && sizeof(JCOEF)==2,"JPEG coefficient format");
 // 按两段32位掩码一次编码，只写非零系数，避免在S3上逐位移动64位整数。
 // Encode once using two 32-bit masks. Avoid variable-width 64-bit shifts on the S3.
 static uint8_t *encode_block(const uint8_t *src,uint8_t *out){
-    JBLOCK block;memcpy(block,src,sizeof block);
     uint32_t masks[2]={0};uint8_t *at=out+8;
-    for(unsigned i=0;i<DCTSIZE2;i++){
-        JCOEF v=block[i];if(!v)continue;
-        masks[i/32]|=UINT32_C(1)<<(i%32);
-        memcpy(at,&v,sizeof v);at+=sizeof v;
+    for(unsigned k=0;k<DCTSIZE2;k+=2){
+        uint32_t pair;memcpy(&pair,src+k*sizeof(JCOEF),sizeof pair);
+        if(!pair)continue;
+        for(unsigned i=k;i<k+2;i++){
+            JCOEF v;memcpy(&v,src+i*sizeof v,sizeof v);
+            if(!v)continue;
+            masks[i/32]|=UINT32_C(1)<<(i%32);
+            memcpy(at,&v,sizeof v);at+=sizeof v;
+        }
     }
     memcpy(out,masks,8);return at;
 }
 // 跳过未请求的块，读取时只展开掩码中置位的位置。/ Skip untouched blocks and expand only set bits.
-static const uint8_t *read_block(const uint8_t *src,uint8_t *out){
+static const uint8_t *read_block(j_common_ptr cinfo,const uint8_t *src,const uint8_t *end,uint8_t *out){
+    if(end-src<8)ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
     uint32_t masks[2];memcpy(masks,src,8);src+=8;
-    if(!out)return src+sizeof(JCOEF)*(__builtin_popcount(masks[0])+__builtin_popcount(masks[1]));
+    size_t payload=sizeof(JCOEF)*(__builtin_popcount(masks[0])+__builtin_popcount(masks[1]));
+    if(payload>(size_t)(end-src))ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
+    if(!out)return src+payload;
     JBLOCK block={0};
     for(unsigned h=0;h<2;h++){
         for(uint32_t bits=masks[h];bits;bits&=bits-1){
@@ -73,31 +92,58 @@ static void transfer(j_common_ptr cinfo,backing_store_ptr info,void *buffer,long
     while(blocks){
         size_t group=first/GROUP_BLOCKS,within=first%GROUP_BLOCKS,take=GROUP_BLOCKS-within;if(take>blocks)take=blocks;
         if(group>=s->groups)ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
-        uint8_t *old=s->data[group];const uint8_t *cursor=old;
-        if(old)for(size_t i=0;i<within;i++)cursor=read_block(cursor,NULL);
+        pn_profile_jpeg_t *stats=s->stats;
+        if(stats){if(write)stats->write_blocks+=take;else stats->read_blocks+=take;}
+        packed_group_t *g=&s->data[group];
+        uint8_t *old=g->ptr;const uint8_t *cursor=old,*end=old?old+g->len:NULL;
+        if(old)for(size_t i=0;i<within;i++)cursor=read_block(cinfo,cursor,end,NULL);
         if(write){
             size_t prefix=old?(size_t)(cursor-old):within*8;
             if(old)memcpy(s->scratch,old,prefix);else memset(s->scratch,0,prefix);
             uint8_t *next=s->scratch+prefix;
             for(size_t i=0;i<take;i++)next=encode_block(bytes+i*sizeof(JBLOCK),next);
-            size_t previous=old?pn_alloc_size(old)-pn_alloc_overhead():0;
             if(within+take<GROUP_BLOCKS){
                 size_t suffix=(GROUP_BLOCKS-within-take)*8;
                 if(old){
-                    for(size_t i=0;i<take;i++)cursor=read_block(cursor,NULL);
-                    suffix=previous-(size_t)(cursor-old);memcpy(next,cursor,suffix);
+                    for(size_t i=0;i<take;i++)cursor=read_block(cinfo,cursor,end,NULL);
+                    suffix=(size_t)(end-cursor);
+                    if(suffix>PACKED_MAX-(size_t)(next-s->scratch))ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
+                    memcpy(next,cursor,suffix);
                 }else memset(next,0,suffix);
                 next+=suffix;
             }
             size_t need=(size_t)(next-s->scratch);
-            if(need!=previous){
-                uint8_t *fresh=pn_alloc(active_pool,need);
+            // 仅完整合并后才判零，尾组空块也有掩码。/ Only test after merging, including padded masks in the last group.
+            size_t cap=g->cap,len=g->len;
+            // 先扣除其他组已用的冗余，缩小时也不可突破整图上限。/ Charge other groups first, including when a group shrinks.
+            size_t other=stats?stats->cap-stats->len-(cap-len):0;
+            size_t credit=stats && stats->extra_budget>other?stats->extra_budget-other:0;
+            if(need==GROUP_BLOCKS*8u){
+                if(stats){stats->zero++;if(old)stats->freed++;}
+                pn_free(old);*g=(packed_group_t){0};need=0;
+            }else if(need<=cap && cap-need<=credit){
+                if(stats)stats->reuse++;
+            }else{
+                // 余量仅供漫画扩容，不逐出工作集，精确分配成功前保留旧组。
+                // Optional growth is comic-only and non-evicting. Preserve the old group until allocation succeeds.
+                size_t grow=(need+127u)&~(size_t)127u;
+                uint8_t *fresh=NULL;
+                if(old && need>cap && grow>need && grow-need<=credit && pn_pool_available(active_pool)>=1024u*1024u+grow)
+                    fresh=pn_alloc_optional(active_pool,PN_MEM_IMAGE,grow);
+                if(!fresh){grow=need;fresh=pn_alloc(active_pool,need);}
                 if(!fresh)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
-                pn_free(old);s->data[group]=fresh;
+                if(stats){if(old){stats->grow++;stats->freed++;}else stats->created++;}
+                pn_free(old);g->ptr=fresh;g->cap=(uint16_t)grow;
             }
-            memcpy(s->data[group],s->scratch,need);
+            if(need)memcpy(g->ptr,s->scratch,need);
+            g->len=(uint16_t)need;
+            if(stats){
+                stats->len=stats->len-len+need;stats->cap=stats->cap-cap+g->cap;
+                if(stats->len>stats->peak_len)stats->peak_len=stats->len;
+                if(stats->cap>stats->peak_cap)stats->peak_cap=stats->cap;
+            }
         }else if(old){
-            for(size_t i=0;i<take;i++)cursor=read_block(cursor,bytes+i*sizeof(JBLOCK));
+            for(size_t i=0;i<take;i++)cursor=read_block(cinfo,cursor,end,bytes+i*sizeof(JBLOCK));
         }else memset(bytes,0,take*sizeof(JBLOCK));
         bytes+=take*sizeof(JBLOCK);first+=take;blocks-=take;
     }
@@ -106,16 +152,21 @@ static void sparse_read(j_common_ptr cinfo,backing_store_ptr info,void *buffer,l
 static void sparse_write(j_common_ptr cinfo,backing_store_ptr info,void *buffer,long offset,long count){transfer(cinfo,info,buffer,offset,count,true);}
 static void sparse_close(j_common_ptr cinfo,backing_store_ptr info){
     (void)cinfo;sparse_t *s=(sparse_t *)info->temp_file;if(!s)return;
-    if(s->data)for(size_t i=0;i<s->groups;i++)pn_free(s->data[i]);
+    if(s->data)for(size_t i=0;i<s->groups;i++){
+        packed_group_t *g=&s->data[i];
+        if(s->stats && g->ptr){s->stats->freed++;s->stats->len-=g->len;s->stats->cap-=g->cap;}
+        pn_free(g->ptr);
+    }
     pn_free(s->data);pn_free(s->scratch);pn_free(s);info->temp_file=NULL;
 }
 void jpeg_open_backing_store(j_common_ptr cinfo,backing_store_ptr info,long size){
     if(size<=0 || size%BLOCK_BYTES)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
+    if(active_stats && active_stats->extra_budget>EXTRA_LIMIT)active_stats->extra_budget=EXTRA_LIMIT;
     size_t blocks=(size_t)(size/BLOCK_BYTES),groups=(blocks+GROUP_BLOCKS-1)/GROUP_BLOCKS;
     sparse_t *s=pn_alloc(active_pool,sizeof *s);if(!s)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
-    *s=(sparse_t){groups,pn_alloc(active_pool,groups*sizeof(uint8_t *)),pn_alloc(active_pool,PACKED_MAX)};
+    *s=(sparse_t){groups,pn_alloc(active_pool,groups*sizeof *s->data),pn_alloc(active_pool,PACKED_MAX),active_stats};
     info->temp_file=(FILE *)(void *)s;info->read_backing_store=sparse_read;info->write_backing_store=sparse_write;info->close_backing_store=sparse_close;
-    if(s->data)memset(s->data,0,groups*sizeof(uint8_t *));
+    if(s->data)memset(s->data,0,groups*sizeof *s->data);
     if(!s->data || !s->scratch){sparse_close(cinfo,info);ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);}
 }
 long jpeg_mem_init(j_common_ptr cinfo){(void)cinfo;return 0;}

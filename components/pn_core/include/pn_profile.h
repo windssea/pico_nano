@@ -17,6 +17,15 @@ typedef struct {
     int slot,copy; ///< -1用户进度，否则续读槽0/1；copy为主0/备1或不适用-1 / -1 user progress, otherwise resume slot 0/1; copy main 0, backup 1, or -1 inapplicable
 } pn_profile_position_t;
 typedef struct {
+    uint64_t phase_us[6],total_us,max_us; ///< 六阶段和外层批次 / Six phases and outer batches
+    size_t extra_budget; ///< 全图冗余硬上限 / Image-wide spare capacity limit
+    size_t len,cap,peak_len,peak_cap; ///< 稀疏系数有效长度与容量 / Sparse coefficient lengths and capacities
+    unsigned steps,created,grow,reuse,freed,zero,read_blocks,write_blocks; ///< 批次及稀疏操作 / Batches and sparse operations
+} pn_profile_jpeg_t;
+/// 解码终态汇总，回调同步借用。/ Terminal decoder summary borrowed synchronously.
+void pn_profile_jpeg(pn_pool_t *,pn_status_t,const pn_profile_jpeg_t *);
+typedef struct {
+    const pn_profile_jpeg_t *jpeg; ///< 解码汇总 / Decoder summary
     const char *phase; ///< 阶段名称仅在同步回调期间借用 / Phase name borrowed only during the synchronous callback
     uint64_t elapsed_us; ///< 单调时钟耗时，包含嵌套阶段 / Monotonic elapsed time including nested phases
     pn_status_t status; ///< 操作真实结果，失败样本不隐藏 / Actual operation result, including failures

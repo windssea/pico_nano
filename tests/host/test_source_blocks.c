@@ -30,6 +30,16 @@ static pn_status_t capture_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,s
     return s;
 }
 static void flip(const char *path,long offset){FILE *f=fopen(path,"r+b");assert(f && !fseek(f,offset,SEEK_SET));int c=fgetc(f);assert(c!=EOF && !fseek(f,offset,SEEK_SET) && fputc(c^1,f)!=EOF && !fclose(f));}
+#ifdef PN_TEST_IMMUTABLE_FILE
+// 第二块首片后报错，旧索引必须已撤销。/ Fail after filling a prefix of block two, with the old index already revoked.
+static bool fail_prefix;
+pn_status_t __real_pn_text_file_read_uncached(const pn_text_source_t *,uint64_t,uint8_t *,size_t,size_t *);
+pn_status_t __wrap_pn_text_file_read_uncached(const pn_text_source_t *s,uint64_t off,uint8_t *out,size_t cap,size_t *n){
+    if(fail_prefix && off>=16384+4096)return PN_IO;
+    if(fail_prefix && cap>4096)cap=4096;
+    return __real_pn_text_file_read_uncached(s,off,out,cap,n);
+}
+#endif
 int main(void){
     if(getenv("PN_SOURCE_DIGEST_PORT"))pn_identity_digest_port(&digest_port);
     char root[]="/tmp/pn-source-blocks-XXXXXX";assert(mkdtemp(root));
@@ -73,6 +83,36 @@ int main(void){
         assert(!file.identity_known && pn_source_blocks_partial(&loaded));pn_source_blocks_close(&loaded);
     }
     pn_source_blocks_t loaded={0};assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_OK);
+#ifdef PN_TEST_IMMUTABLE_FILE
+    assert(pn_text_file_immutable(&raw));
+    uint8_t first[23],again[23];size_t got=0;
+    uint64_t reads=file.io_reads;
+    assert(source.read_at(source.ctx,0,first,sizeof first,&got)==PN_OK && got==sizeof first);
+    assert(file.io_reads==reads+1);
+    assert(source.read_at(source.ctx,0,again,sizeof again,&got)==PN_OK && file.io_reads==reads+1);
+    assert(!memcmp(first,again,sizeof first));
+    fail_prefix=true;got=321;
+    assert(source.read_at(source.ctx,16384,again,sizeof again,&got)==PN_IO && got==321);
+    fail_prefix=false;assert(source.read_at(source.ctx,0,again,sizeof again,&got)==PN_OK && !memcmp(first,again,sizeof first));
+    assert(source.read_at(source.ctx,16384,again,sizeof again,&got)==PN_OK && memcmp(first,again,sizeof first));
+    pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_SOURCE].bytes>=16384);
+    pn_cache_scope_t protection=pn_cache_scope_enter(&pool);
+    assert(!pn_cache_reclaim_pure(&pool,pool.limit));
+    assert(pn_cache_scope_leave(&pool,protection));
+    assert(pn_cache_reclaim_pure(&pool,pool.limit)>=16384);
+    pool.fail_at=pool.attempts+1;
+    assert(source.read_at(source.ctx,32768,again,sizeof again,&got)==PN_OK);
+    pool.fail_at=0;
+    pn_source_blocks_close(&loaded);
+    assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_OK);
+#endif
+    // 跨块后半损坏时，连首十字节也不得交付。/ Corrupt block two must leave even the first ten bytes untouched.
+    flip(file_path,16390);
+    uint8_t sentinels[23];memset(sentinels,0xaa,sizeof sentinels);size_t unchanged=42;
+    assert(source.read_at(source.ctx,16374,sentinels,sizeof sentinels,&unchanged)==PN_STALE_JOB && unchanged==42);
+    for(unsigned i=0;i<sizeof sentinels;i++)assert(sentinels[i]==0xaa);
+    pn_source_blocks_close(&loaded);flip(file_path,16390);
+    assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_OK);
     flip(file_path,150001);assert(pn_source_blocks_check(&loaded,0,100)==PN_OK);
     uint8_t out[23];memset(out,0xaa,sizeof out);size_t n=123;
     assert(source.read_at(source.ctx,150001,out,sizeof out,&n)==PN_STALE_JOB && n==123);
@@ -80,7 +120,21 @@ int main(void){
     assert(source.validate(source.ctx)==PN_STALE_JOB);pn_source_blocks_close(&loaded);flip(file_path,150001);
     // 最后不足4KiB的一块也必须绕过小读/stdio缓存。/ The final short block must bypass both small-read and stdio caches.
     assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_OK);
-    assert(pn_source_blocks_check(&loaded,raw.size-1,1)==PN_OK);flip(file_path,(long)raw.size-1);
+#ifdef PN_TEST_IMMUTABLE_FILE
+    assert(source.read_at(source.ctx,raw.size-1,out,sizeof out,&n)==PN_OK && n==1);
+    reads=file.io_reads;
+    assert(source.read_at(source.ctx,raw.size-1,out,sizeof out,&n)==PN_OK && n==1 && file.io_reads==reads);
+    pn_source_blocks_close(&loaded);
+    assert(pn_text_file_close(&file)==PN_OK);
+#else
+    assert(pn_source_blocks_check(&loaded,raw.size-1,1)==PN_OK);
+#endif
+    flip(file_path,(long)raw.size-1);
+#ifdef PN_TEST_IMMUTABLE_FILE
+    // 新代重新开文件，避免在不可变租约内复用 stdio 缓冲。/ Open a fresh generation instead of reusing immutable stdio buffers.
+    assert(pn_text_file_open(&file,&media,&guard,file_path,&raw)==PN_OK);
+    assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_OK);
+#endif
     assert(pn_source_blocks_check(&loaded,raw.size-1,1)==PN_STALE_JOB);pn_source_blocks_close(&loaded);flip(file_path,(long)raw.size-1);
     char backup[520];snprintf(backup,sizeof backup,"%s.bak",packet);(void)remove(backup);
     flip(packet,70);assert(pn_source_blocks_open(&loaded,&pool,&media,&guard,&raw,&book,tf,state_path,&source)==PN_EMPTY && !loaded.impl);flip(packet,70);

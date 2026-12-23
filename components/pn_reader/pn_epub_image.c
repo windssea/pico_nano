@@ -6,6 +6,7 @@
  * Frozen: never mix indices from another ZIP; closing streams never closes the borrowed publication.
  */
 #include "pn_epub_image.h"
+#include "pn_profile.h"
 static pn_status_t read_image(void *ctx,uint8_t *out,size_t cap,size_t *n){
     pn_zip_stream_t *s=ctx;pn_status_t status=pn_zip_stream_read(s,out,cap,n);
     return status==PN_EMPTY && !pn_zip_stream_verified(s)?PN_CORRUPT:status;
@@ -42,6 +43,10 @@ static pn_status_t run(bool comic,pn_pool_t *pool,pn_epub_t *epub,const char *pa
     if(status==PN_OK && frame && !pn_zip_stream_verified(&stream))status=PN_CORRUPT;
     pn_zip_stream_close(&stream);if(status==PN_OK)*out=info;return status;
 }
-pn_status_t pn_epub_image_probe(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_image_info_t *info){return run(false,pool,epub,path,NULL,(pn_image_rect_t){0},info);}
+pn_status_t pn_epub_image_probe(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_image_info_t *info){
+    pn_profile_span_t span;pn_profile_begin(&span,pool,"epub.image-probe");
+    pn_status_t s=run(false,pool,epub,path,NULL,(pn_image_rect_t){0},info);
+    pn_profile_end(&span,s);return s;
+}
 pn_status_t pn_epub_image_draw(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info){if(!frame)return PN_INVALID;return run(false,pool,epub,path,frame,rect,info);}
 pn_status_t pn_epub_image_draw_comic(pn_pool_t *pool,pn_epub_t *epub,const char *path,pn_frame_t *frame,pn_image_rect_t rect,pn_image_info_t *info){if(!frame)return PN_INVALID;return run(true,pool,epub,path,frame,rect,info);}

@@ -519,6 +519,15 @@ static void profile_emit(void *ctx,const pn_profile_event_t *e){
 #endif
 #if PN_DEVICE_TEST_CONSOLE
     // 生命周期沿实际读写记录同一文件标识，不能把缺历史的missing猜成清理或未生成。/ Correlate lifecycle events by actual file identity; missing history never proves eviction or non-generation.
+    if(e->jpeg){
+        const pn_profile_jpeg_t *j=e->jpeg;
+        const uint64_t *t=j->phase_us;
+        ESP_LOGI(TAG,"image.jpeg.summary status=%d steps=%u total_us=%llu max_us=%llu",e->status,j->steps,j->total_us,j->max_us);
+        ESP_LOGI(TAG,"jpeg.us header_start=%llu input=%llu output=%llu row=%llu paint=%llu end_padding=%llu",t[0],t[1],t[2],t[3],t[4],t[5]);
+        ESP_LOGI(TAG,"jpeg.sparse new=%u grow=%u reuse=%u free=%u zero=%u peak_len=%zu peak_cap=%zu read_blocks=%u write_blocks=%u",
+                 j->created,j->grow,j->reuse,j->freed,j->zero,j->peak_len,j->peak_cap,j->read_blocks,j->write_blocks);
+        return;
+    }
     if(e->position){const pn_profile_position_t *p=e->position;char book[65];for(unsigned i=0;i<32;i++)snprintf(book+i*2,3,"%02x",p->book[i]);
         // 控制台每行仅200字节；分组短行保留完整位置，路径块不切断UTF-8，不增加日志缓冲或深栈副本。/ The console keeps only 200 bytes per line; grouped short records preserve the full position with UTF-8-safe path chunks, without larger log buffers or deep-stack copies.
         static uint32_t position_sequence;uint32_t id=++position_sequence;
@@ -533,11 +542,11 @@ static void profile_emit(void *ctx,const pn_profile_event_t *e){
     if(e->status==PN_OK && !strcmp(e->phase,"epub.bitmap.step"))return;
     // 保留分段总计，避免数万行串口小步日志拖慢大书。/ Retain aggregate I/O and final spans without per-slice serial flooding.
     if(e->status==PN_BUSY && (!strcmp(e->phase,"content.sha-step") || !strcmp(e->phase,"epub.open.identity") ||
-       !strcmp(e->phase,"image.png-step") || !strcmp(e->phase,"epub.bitmap.image")))return;
+       !strcmp(e->phase,"image.jpeg-step") || !strcmp(e->phase,"image.png-step") || !strcmp(e->phase,"epub.bitmap.image")))return;
     // 前台短批次的外层scope保留耗时/池峰，避免每小步重复串口日志拖慢NEXT。/ The foreground batch scope retains timing/pool peaks without duplicate per-step serial traffic delaying NEXT.
     if(e->status==PN_BUSY && ((!strcmp(e->phase,"epub.next") && atomic_load(&reading_presentation)) || (!strcmp(e->phase,"epub.prefetch") && (atomic_load(&reading_presentation) || reader_prefetch_batch))))return;
     // 空轮次不输出；完整计数仍在独立heap命令中，避免诊断自身主导响应。/ Skip empty ticks; explicit heap commands retain snapshots without diagnostics dominating responsiveness.
-    if(e->status==PN_EMPTY && strncmp(e->phase,"resume.miss.",12) && strncmp(e->phase,"bootstrap.miss.",15) && strncmp(e->phase,"source.blocks.miss.",19) && (strncmp(e->phase,"idle.",5) || e->elapsed_us<8000u))return;
+    if(e->status==PN_EMPTY && strcmp(e->phase,"epub.model-load") && strcmp(e->phase,"epub.image-probe") && strcmp(e->phase,"epub.gray.disk-miss") && strncmp(e->phase,"resume.miss.",12) && strncmp(e->phase,"bootstrap.miss.",15) && strncmp(e->phase,"source.blocks.miss.",19) && (strncmp(e->phase,"idle.",5) || e->elapsed_us<8000u))return;
     // 短预读轮次沿用累计计数，在阶段边界输出。/ Accumulate short warmup slices until the next phase boundary.
     if(e->status==PN_OK && e->elapsed_us<16000u && !strcmp(e->phase,"idle.prepare"))return;
     profile_io_flush();
@@ -1306,7 +1315,20 @@ static bool active_has_reading_background(void){
 }
 static bool toolbar_bookmarked; ///< 当前工具栏会话是否刚添加书签 / Whether the current toolbar session just added a bookmark
 static void toolbar_show_notice(const char *);
+#ifdef CONFIG_PN_PROFILE
+static uint64_t turn_input_us,turn_ack_us; ///< 阅读线程跨批次计时 / Reader-thread timing across batches
+static pn_status_t timed_turn_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
+    pn_status_t s=pn_turn_present(ctx,frame,profile);
+    if(s==PN_OK)turn_ack_us=pn_profile_time();
+    return s;
+}
+#else
+#define timed_turn_present pn_turn_present
+#endif
 static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
+#ifdef CONFIG_PN_PROFILE
+    if(!reader_turn_pending){turn_input_us=pn_profile_time();turn_ack_us=0;}
+#endif
     static uint64_t waiting_reported; ///< BUSY诊断节流，不改变调度期限 / Throttle BUSY diagnostics without changing scheduling deadlines
     reading_stats_pause();
     uint64_t started=reader_turn_pending?reader_turn_started:now_ms();(void)started;
@@ -1337,7 +1359,7 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     // 短批次摊薄让出开销；单次库调用仍可能超过软预算。/ Short batches amortize yield overhead; an individual library call can exceed the soft budget.
     pn_profile_span_t batch_timing={0};if(epub.impl && action==PN_APP_NEXT)pn_profile_begin(&batch_timing,&pool,"epub.next.batch");
     pn_status_t status;uint64_t batch_started=now_ms();unsigned batch_steps=0;
-    do{reader_turn_steps++;status=epub.impl?pn_epub_app_step_yield(&epub,action,now,pn_turn_present,&effect):pn_reader_app_step(&reader,action,now,pn_turn_present,&effect);}
+    do{reader_turn_steps++;status=epub.impl?pn_epub_app_step_yield(&epub,action,now,timed_turn_present,&effect):pn_reader_app_step(&reader,action,now,timed_turn_present,&effect);}
     while(epub.impl && action==PN_APP_NEXT && status==PN_BUSY && ++batch_steps<32u && now_ms()-batch_started<8u);
     pn_profile_end(&batch_timing,status);
     atomic_store(&turn_scope,0);
@@ -1361,6 +1383,13 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
         toolbar_show_notice(notice);
     }
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && (epub.impl?pn_epub_app_last_confirmed(&epub):pn_reader_app_last_confirmed(&reader)))reading_stats_turn();
+#ifdef CONFIG_PN_PROFILE
+    if(action==PN_APP_NEXT || action==PN_APP_PREVIOUS){
+        uint64_t end=pn_profile_time();
+        ESP_LOGI(TAG,"turn action=%u input_us=%llu ack_us=%llu end_us=%llu to_ack_us=%llu post_us=%llu",
+                 (unsigned)action,turn_input_us,turn_ack_us,end,turn_ack_us?turn_ack_us-turn_input_us:0,turn_ack_us?end-turn_ack_us:0);
+    }
+#endif
     ESP_LOGI(TAG,"Reader action=%u status=%d elapsed=%llu ms",(unsigned)action,(int)status,(unsigned long long)(now_ms()-started));
 #if PN_DEVICE_TEST_CONSOLE
     // 记录已提交的文档位置，供跨章节连续性核验。/ Log committed document positions for chapter continuity checks.

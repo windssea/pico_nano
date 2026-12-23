@@ -10,6 +10,7 @@
 #include "pn_crc32.h"
 #include "pn_profile.h"
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -29,6 +30,10 @@ typedef struct {
     pn_book_id_t book,hash,roots[4];
     uint8_t *hashes;
     uint8_t checked[MAX_BLOCKS/8];
+    pn_cache_owner_t block_owner; ///< 单块可回收字节，不含摘要 / Reclaimable block bytes only, never hashes
+    uint8_t *cached_data; ///< 只读代内的单块 / One block in this immutable generation
+    unsigned cached_index,cached_len; ///< 发布索引与实际长度 / Published index and actual length
+    uint64_t hits,saved; ///< 逻辑命中和交付量 / Logical hits and bytes served
     pn_identity_accumulator_t capture;
     pn_identity_digest_t capture_digest; ///< 同一完整块SHA的可选硬件端口，状态计入原池 / Optional hardware port for the same complete-block SHA, charged to the existing pool
     bool capture_hardware; ///< 当前块使用硬件上下文 / Current block uses the hardware context
@@ -100,13 +105,39 @@ bool pn_source_blocks_hint(const char *tf,const char *state,const pn_book_id_t *
     if(!table){strcat(path,".bak");table=!block_stat(path,&st) && S_ISREG(st.st_mode) && st.st_size>=96;}
     return table;
 }
-typedef struct {blocks_t *b;uint64_t offset,size;} range_t;
+static size_t block_bytes(void *ctx){return pn_alloc_size(((blocks_t *)ctx)->cached_data);}
+static void block_drop(void *ctx){
+    blocks_t *b=ctx;
+    b->cached_index=UINT_MAX;b->cached_len=0;
+    pn_free(b->cached_data);b->cached_data=NULL;
+}
+static size_t block_trim(void *ctx,size_t target){
+    blocks_t *b=ctx;
+    if(pn_cache_owner_protected(b->pool,&b->block_owner))return 0;
+    size_t bytes=block_bytes(ctx);
+    if(target)block_drop(ctx);
+    return bytes;
+}
+static uint8_t *block_fill(blocks_t *b){
+    if(!b->block_owner.pool || pn_cache_owner_protected(b->pool,&b->block_owner))return NULL;
+    if(!b->cached_data && pn_cache_allow(b->pool,PN_CACHE_SOURCE,b->block))
+        b->cached_data=pn_cache_alloc(b->pool,PN_CACHE_SOURCE,PN_MEM_DOCUMENT,b->block);
+    if(!b->cached_data)return NULL;
+    // 哈希分配或读取失败后不得再用旧索引。/ Invalidate before hashing or overwriting any bytes.
+    b->cached_index=UINT_MAX;b->cached_len=0;pn_cache_pin(&b->block_owner);
+    return b->cached_data;
+}
+typedef struct {blocks_t *b;uint64_t offset,size;uint8_t *fill;size_t copied;} range_t;
 static pn_status_t range_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,size_t *n){
     range_t *r=ctx;pn_status_t s=valid(r->b);if(s!=PN_OK)return s;
     if(offset>r->size)return PN_INVALID;
     if(cap>r->size-offset)cap=(size_t)(r->size-offset);
     s=pn_text_file_read_uncached(&r->b->raw,r->offset+offset,out,cap,n);
-    return s==PN_UNSUPPORTED?r->b->raw.read_at(r->b->raw.ctx,r->offset+offset,out,cap,n):s;
+    if(s==PN_UNSUPPORTED)s=r->b->raw.read_at(r->b->raw.ctx,r->offset+offset,out,cap,n);
+    if(s==PN_OK && r->fill && offset==r->copied && *n<=cap){
+        memcpy(r->fill+offset,out,*n);r->copied+=*n;
+    }
+    return s;
 }
 pn_status_t pn_source_blocks_check(pn_source_blocks_t *h,uint64_t offset,uint64_t size){
     blocks_t *b=h?h->impl:NULL;if(!b || !b->ready)return PN_EMPTY;
@@ -116,10 +147,15 @@ pn_status_t pn_source_blocks_check(pn_source_blocks_t *h,uint64_t offset,uint64_
     unsigned end=(unsigned)((offset+size-1)/b->block);
     for(unsigned i=(unsigned)(offset/b->block);i<=end;i++){
         if(b->immutable && (b->checked[i/8]&(1u<<(i%8))))continue;
-        range_t range={b,(uint64_t)i*b->block,b->block};if(range.size>b->raw.size-range.offset)range.size=b->raw.size-range.offset;
+        range_t range={.b=b,.offset=(uint64_t)i*b->block,.size=b->block,.fill=block_fill(b)};if(range.size>b->raw.size-range.offset)range.size=b->raw.size-range.offset;
         pn_book_id_t hash;pn_profile_span_t timing;pn_profile_begin(&timing,b->pool,"source.blocks.verify");
         s=pn_identity_stream_pooled(b->pool,&range,range.size,range_read,&hash);
         if(s==PN_OK && memcmp(hash.sha256,b->hashes+32u*i,32)){b->failed=true;s=PN_STALE_JOB;}
+        if(range.fill){
+            if(s==PN_OK)s=valid(b);
+            if(s==PN_OK && range.copied==range.size){b->cached_len=(unsigned)range.size;b->cached_index=i;}
+            pn_cache_unpin(&b->block_owner);
+        }
         pn_profile_end(&timing,s);if(s!=PN_OK)return s;
         b->checked[i/8]|=(uint8_t)(1u<<(i%8));
     }
@@ -130,7 +166,14 @@ static pn_status_t read_blocks(void *ctx,uint64_t off,uint8_t *out,size_t cap,si
     if(off>b->raw.size)return PN_INVALID;
     if(cap>b->raw.size-off)cap=(size_t)(b->raw.size-off);
     if(b->partial){pn_source_blocks_t h={b};s=pn_source_blocks_check(&h,off,cap);}
-    return s==PN_OK?b->raw.read_at(b->raw.ctx,off,out,cap,n):s;
+    if(s!=PN_OK)return s;
+    if(cap && b->cached_data && off/b->block==(off+cap-1)/b->block && off/b->block==b->cached_index &&
+       off%b->block+cap<=b->cached_len){
+        if(!out || !n)return PN_INVALID;
+        memcpy(out,b->cached_data+off%b->block,cap);*n=cap;
+        b->hits++;b->saved+=cap;return PN_OK;
+    }
+    return b->raw.read_at(b->raw.ctx,off,out,cap,n);
 }
 static pn_text_source_t wrapped(blocks_t *b){return (pn_text_source_t){b,b->raw.size,read_blocks,valid};}
 pn_status_t pn_source_blocks_open(pn_source_blocks_t *h,pn_pool_t *pool,pn_media_t *media,const pn_media_lease_t *guard,const pn_text_source_t *raw,const pn_book_id_t *book,const char *tf,const char *state,pn_text_source_t *out){
@@ -141,7 +184,12 @@ pn_status_t pn_source_blocks_open(pn_source_blocks_t *h,pn_pool_t *pool,pn_media
     if(s==PN_OK){miss="source.blocks.miss.root-unavailable";if(pn_reading_root_load(b->root,"PNSR",b->roots,pool,"source.blocks.root")==PN_OK)b->root_count=2;if(pn_reading_root_load(b->rbak,"PNSR",b->roots+b->root_count,pool,"source.blocks.root")==PN_OK)b->root_count+=2;if(!b->root_count)s=PN_EMPTY;}
     if(s==PN_OK){miss="source.blocks.miss.packet-unusable";s=pn_cache_file_load(media,guard,b->path,load_one,b);}
     if(s!=PN_OK){pn_profile_observe(pool,miss,s,0,NULL);pn_free(b->hashes);pn_free(b);return pn_cache_file_miss(s)?PN_EMPTY:s;}
-    b->ready=b->partial=true;h->impl=b;*out=wrapped(b);pn_profile_observe(pool,"source.blocks.hit",PN_OK,0,NULL);return PN_OK;
+    b->ready=b->partial=true;b->cached_index=UINT_MAX;
+    if(b->immutable && b->block<=32768u){
+        pn_cache_attach(pool,&b->block_owner,PN_CACHE_SOURCE,b,block_bytes,block_drop);
+        if(b->block_owner.pool){b->block_owner.policy=PN_CACHE_EVICT_PURE;b->block_owner.trim=block_trim;}
+    }
+    h->impl=b;*out=wrapped(b);pn_profile_observe(pool,"source.blocks.hit",PN_OK,0,NULL);return PN_OK;
 }
 pn_status_t pn_source_blocks_rebind(pn_source_blocks_t *h,pn_media_t *media,const pn_media_lease_t *lease){
     blocks_t *b=h?h->impl:NULL;
@@ -188,7 +236,14 @@ void pn_source_blocks_abort(pn_source_blocks_t *h){
     if(b->writer.ticket)(void)pn_media_release(b->media,&b->writer);
     b->owned=b->root_owned=false;b->phase=0;b->written=0;b->commit=(pn_cache_commit_t){0};
 }
-void pn_source_blocks_close(pn_source_blocks_t *h){if(h && h->impl){blocks_t *b=h->impl;pn_source_blocks_abort(h);pn_identity_digest_close(&b->capture_digest);pn_free(b->hashes);pn_free(b);h->impl=NULL;}}
+void pn_source_blocks_close(pn_source_blocks_t *h){
+    if(!h || !h->impl)return;
+    blocks_t *b=h->impl;
+    if(b->hits)pn_profile_observe(b->pool,"source.blocks.logical",PN_OK,0,&(pn_profile_io_t){.hits=b->hits,.bytes=b->saved});
+    pn_cache_detach(&b->block_owner);block_drop(b);
+    pn_source_blocks_abort(h);pn_identity_digest_close(&b->capture_digest);pn_free(b->hashes);pn_free(b);
+    h->impl=NULL;
+}
 pn_status_t pn_source_blocks_store(pn_source_blocks_t *h,pn_media_t *state,const pn_media_lease_t *trust,const char *tf,const char *root){
     blocks_t *b=h?h->impl:NULL;if(!pn_source_blocks_dirty(h))return PN_EMPTY;
     pn_status_t s=valid(b);if(s!=PN_OK)return s;
