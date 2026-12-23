@@ -49,10 +49,33 @@ static void index_metrics(pn_pool_t *pool,pn_font_t *font){
     for(unsigned i=0;i<1700;i++){int32_t got=0;assert(pn_font_advance(font,0x4e00+i,&got)==statuses[i]);if(statuses[i]==PN_OK)assert(got==widths[i]);}
     assert(index_outline_loads-before<first/20+1);index_track=false;pn_cache_snapshot(pool);assert(pool->cache_stats[PN_CACHE_GLYPH].bytes<=pool->cache_caps[PN_CACHE_GLYPH]);
 }
+// 大字号填满字节预算后，刚画过的字仍能命中，字宽表和输出保持一致。
+// After large glyphs fill the byte budget, recent rasters still hit without dropping advances or changing pixels.
+static void saturated_bitmap_cache(pn_pool_t *pool,pn_font_t *font){
+    uint8_t pixels[128*64],expected[128*64];pn_frame_t frame;
+    assert(pn_frame_bind(&frame,pixels,sizeof pixels,128,128));
+    pn_font_trim(font);assert(pn_font_size(font,128)==PN_OK);
+    pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,'W',0,102,PN_FONT_GRAY));
+    memcpy(expected,pixels,sizeof pixels);
+    int32_t advance;assert(!pn_font_advance(font,'W',&advance));
+    for(int i=0;i<192;i++){
+        uint32_t cp="WMXZ"[i%4];int x=i/4;
+        pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,cp,x,102,PN_FONT_GRAY));
+        size_t loads=outline_loads;
+        assert(!pn_font_draw(font,&frame,cp,x,102,PN_FONT_GRAY) && outline_loads==loads);
+        pn_cache_snapshot(pool);
+        assert(pool->cache_stats[PN_CACHE_GLYPH].bytes<=pool->cache_caps[PN_CACHE_GLYPH]);
+    }
+    int32_t again;size_t loads=outline_loads;
+    assert(!pn_font_advance(font,'W',&again) && again==advance && outline_loads==loads);
+    pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,'W',0,102,PN_FONT_GRAY));
+    assert(!memcmp(expected,pixels,sizeof pixels));
+    pn_font_trim(font);assert(pn_font_size(font,44)==PN_OK);
+}
 int main(void){
     pn_pool_t pool;assert(!pn_pool_init(&pool,4u*1024u*1024u,NULL,NULL,NULL));
     pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();assert(!pn_font_open(&font,&pool,&source,44));
-    mixed_sizes(&font);
+    saturated_bitmap_cache(&pool,&font);mixed_sizes(&font);
     // 引文加粗后切回正文，复用原位图且两种字重的像素不会混用。 / Switching back from a bold quote reuses the original raster without mixing weights.
     uint8_t variants[2][5000],restored[5000];pn_frame_t sample;
     for(unsigned pass=0;pass<3;pass++){

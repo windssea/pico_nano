@@ -170,6 +170,30 @@ static void gray_fixture(const char *book,const char *font,const char *mode){
     assert(pn_epub_app_close(&app,2)==PN_OK && !pool.live);
     pn_profile_port(NULL,NULL,NULL);
 }
+static void reverse_event(void *ctx,const pn_profile_event_t *event){
+    if(!strcmp(event->phase,"epub.back.restore") && event->status==PN_OK)*(bool *)ctx=true;
+}
+// 检查回翻缓存只替换正文绘制，失败时不提前提交进度。/ Verify body reuse and no progress commit on failed presentation.
+static void reverse_pixels(const char *book,const char *font){
+    pn_pool_t pool;pn_epub_app_t a={0};screen_t screen={0};bool hit=false;
+    assert(!pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL));
+    assert(!pn_epub_app_open(&a,&pool,book,font,NULL,44,0));
+    assert(!pn_epub_app_step(&a,PN_APP_OPEN,1,present,&screen));
+    uint64_t first=screen.center_hash;pn_epub_progress_t before,after;
+    assert(!pn_epub_app_step(&a,PN_APP_NEXT,2,present,&screen));
+    uint64_t second=screen.center_hash;
+    assert(!pn_epub_app_progress(&a,&before));
+    screen.fail=true;pn_profile_port(probe_time,reverse_event,&hit);
+    assert(pn_epub_app_step(&a,PN_APP_PREVIOUS,3,present,&screen)==PN_IO);
+    assert(!pn_epub_app_progress(&a,&after) && same(&before,&after));
+    screen.fail=false;hit=false;
+    assert(!pn_epub_app_step(&a,PN_APP_PREVIOUS,4,present,&screen));
+    pn_profile_port(NULL,NULL,NULL);
+    assert(hit && first==screen.center_hash);
+    assert(!pn_epub_app_step(&a,PN_APP_NEXT,5,present,&screen));
+    assert(second==screen.center_hash);
+    assert(!pn_epub_app_close(&a,6) && !pool.live && !pool.used);
+}
 int main(int argc,char **argv){
     if(argc==5 && !strcmp(argv[4],"bad-turn")){
         pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
@@ -193,6 +217,7 @@ int main(int argc,char **argv){
     if(argc==5){changed_archive(argv[1],argv[3],argv[4]);return 0;}
     pn_epub_app_t app={0};assert(pn_epub_app_close(&app,0)==PN_OK && !pn_epub_app_last_confirmed(&app));if(argc==1)return 0;assert(argc==4);
     if(pn_cbz_path(argv[1])){comic_session(argv[1],argv[3],argv[2]);return 0;}
+    reverse_pixels(argv[1],argv[3]);
     pn_pool_t pool;assert(!pn_pool_init(&pool,2*1024*1024,NULL,NULL,NULL));screen_t screen={.fail=true};pn_epub_progress_t first,current,after;uint64_t now=1;
     assert(pn_epub_app_open(&app,&pool,argv[1],argv[3],argv[2],44,0)==PN_OK);
     assert(pn_epub_app_step(&app,PN_APP_OPEN,now++,present,&screen)==PN_IO && !pn_epub_app_last_confirmed(&app) && pn_epub_app_progress(&app,&first)==PN_EMPTY);

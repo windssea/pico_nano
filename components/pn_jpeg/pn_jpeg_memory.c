@@ -36,27 +36,36 @@ size_t jpeg_mem_available(j_common_ptr cinfo,size_t minimum,size_t maximum,size_
  * Sparse backing store: groups of 64 blocks, each allocated separately; each block = 8-byte nonzero mask (natural order) + nonzero int16 coefficients. Never-written groups read back as zero. */
 #define GROUP_BLOCKS 64u
 #define BLOCK_BYTES ((long)sizeof(JBLOCK))
-typedef struct {size_t groups;uint8_t **data;JBLOCK *scratch;} sparse_t;
-static size_t encode_group(const JBLOCK *blocks,uint8_t *out){
-    size_t at=0;
-    for(unsigned b=0;b<GROUP_BLOCKS;b++){
-        uint64_t mask=0;for(unsigned i=0;i<DCTSIZE2;i++)if(blocks[b][i])mask|=(uint64_t)1u<<i;
-        if(out){memcpy(out+at,&mask,8);}
-        at+=8;
-        for(unsigned i=0;i<DCTSIZE2;i++)if(mask>>i&1u){if(out){memcpy(out+at,&blocks[b][i],2);}at+=2;}
+#define PACKED_MAX (GROUP_BLOCKS*(sizeof(JBLOCK)+8u))
+typedef struct {size_t groups;uint8_t **data;uint8_t *scratch;} sparse_t;
+_Static_assert(DCTSIZE2==64 && sizeof(JCOEF)==2,"JPEG coefficient format");
+// 按两段32位掩码一次编码，只写非零系数，避免在S3上逐位移动64位整数。
+// Encode once using two 32-bit masks. Avoid variable-width 64-bit shifts on the S3.
+static uint8_t *encode_block(const uint8_t *src,uint8_t *out){
+    JBLOCK block;memcpy(block,src,sizeof block);
+    uint32_t masks[2]={0};uint8_t *at=out+8;
+    for(unsigned i=0;i<DCTSIZE2;i++){
+        JCOEF v=block[i];if(!v)continue;
+        masks[i/32]|=UINT32_C(1)<<(i%32);
+        memcpy(at,&v,sizeof v);at+=sizeof v;
     }
-    return at;
+    memcpy(out,masks,8);return at;
 }
-static void decode_group(const uint8_t *in,JBLOCK *blocks){
-    if(!in){memset(blocks,0,GROUP_BLOCKS*sizeof(JBLOCK));return;}
-    size_t at=0;
-    for(unsigned b=0;b<GROUP_BLOCKS;b++){
-        uint64_t mask;memcpy(&mask,in+at,8);at+=8;
-        for(unsigned i=0;i<DCTSIZE2;i++){if(mask>>i&1u){memcpy(&blocks[b][i],in+at,2);at+=2;}else blocks[b][i]=0;}
+// 跳过未请求的块，读取时只展开掩码中置位的位置。/ Skip untouched blocks and expand only set bits.
+static const uint8_t *read_block(const uint8_t *src,uint8_t *out){
+    uint32_t masks[2];memcpy(masks,src,8);src+=8;
+    if(!out)return src+sizeof(JCOEF)*(__builtin_popcount(masks[0])+__builtin_popcount(masks[1]));
+    JBLOCK block={0};
+    for(unsigned h=0;h<2;h++){
+        for(uint32_t bits=masks[h];bits;bits&=bits-1){
+            unsigned i=h*32+(unsigned)__builtin_ctz(bits);
+            memcpy(&block[i],src,sizeof(JCOEF));src+=sizeof(JCOEF);
+        }
     }
+    memcpy(out,block,sizeof block);return src;
 }
-/// 按组遍历[offset,offset+count)；write为真时整组改写后重新编码，组内部分覆盖先解出原组再合并。
-/// Walk [offset,offset+count) by group; when writing, merge partial coverage into the decoded group and re-encode the whole group.
+// 部分覆盖直接保留旧压缩前后缀，未写入过的块等价于全零掩码。
+// Preserve encoded prefixes and suffixes on partial writes. Unwritten blocks have empty masks.
 static void transfer(j_common_ptr cinfo,backing_store_ptr info,void *buffer,long offset,long count,bool write){
     sparse_t *s=(sparse_t *)info->temp_file;uint8_t *bytes=buffer;
     if(offset<0 || count<0 || offset%BLOCK_BYTES || count%BLOCK_BYTES)ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
@@ -64,12 +73,32 @@ static void transfer(j_common_ptr cinfo,backing_store_ptr info,void *buffer,long
     while(blocks){
         size_t group=first/GROUP_BLOCKS,within=first%GROUP_BLOCKS,take=GROUP_BLOCKS-within;if(take>blocks)take=blocks;
         if(group>=s->groups)ERREXIT(cinfo,JERR_BAD_ALLOC_CHUNK);
-        decode_group(s->data[group],s->scratch);
+        uint8_t *old=s->data[group];const uint8_t *cursor=old;
+        if(old)for(size_t i=0;i<within;i++)cursor=read_block(cursor,NULL);
         if(write){
-            memcpy(&s->scratch[within],bytes,take*sizeof(JBLOCK));
-            size_t need=encode_group(s->scratch,NULL);uint8_t *fresh=pn_alloc(active_pool,need);if(!fresh)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
-            encode_group(s->scratch,fresh);pn_free(s->data[group]);s->data[group]=fresh;
-        }else memcpy(bytes,&s->scratch[within],take*sizeof(JBLOCK));
+            size_t prefix=old?(size_t)(cursor-old):within*8;
+            if(old)memcpy(s->scratch,old,prefix);else memset(s->scratch,0,prefix);
+            uint8_t *next=s->scratch+prefix;
+            for(size_t i=0;i<take;i++)next=encode_block(bytes+i*sizeof(JBLOCK),next);
+            size_t previous=old?pn_alloc_size(old)-pn_alloc_overhead():0;
+            if(within+take<GROUP_BLOCKS){
+                size_t suffix=(GROUP_BLOCKS-within-take)*8;
+                if(old){
+                    for(size_t i=0;i<take;i++)cursor=read_block(cursor,NULL);
+                    suffix=previous-(size_t)(cursor-old);memcpy(next,cursor,suffix);
+                }else memset(next,0,suffix);
+                next+=suffix;
+            }
+            size_t need=(size_t)(next-s->scratch);
+            if(need!=previous){
+                uint8_t *fresh=pn_alloc(active_pool,need);
+                if(!fresh)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
+                pn_free(old);s->data[group]=fresh;
+            }
+            memcpy(s->data[group],s->scratch,need);
+        }else if(old){
+            for(size_t i=0;i<take;i++)cursor=read_block(cursor,bytes+i*sizeof(JBLOCK));
+        }else memset(bytes,0,take*sizeof(JBLOCK));
         bytes+=take*sizeof(JBLOCK);first+=take;blocks-=take;
     }
 }
@@ -84,10 +113,10 @@ void jpeg_open_backing_store(j_common_ptr cinfo,backing_store_ptr info,long size
     if(size<=0 || size%BLOCK_BYTES)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
     size_t blocks=(size_t)(size/BLOCK_BYTES),groups=(blocks+GROUP_BLOCKS-1)/GROUP_BLOCKS;
     sparse_t *s=pn_alloc(active_pool,sizeof *s);if(!s)ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);
-    *s=(sparse_t){groups,pn_alloc(active_pool,groups*sizeof(uint8_t *)),pn_alloc(active_pool,GROUP_BLOCKS*sizeof(JBLOCK))};
+    *s=(sparse_t){groups,pn_alloc(active_pool,groups*sizeof(uint8_t *)),pn_alloc(active_pool,PACKED_MAX)};
     info->temp_file=(FILE *)(void *)s;info->read_backing_store=sparse_read;info->write_backing_store=sparse_write;info->close_backing_store=sparse_close;
+    if(s->data)memset(s->data,0,groups*sizeof(uint8_t *));
     if(!s->data || !s->scratch){sparse_close(cinfo,info);ERREXIT1(cinfo,JERR_OUT_OF_MEMORY,0);}
-    memset(s->data,0,groups*sizeof(uint8_t *));
 }
 long jpeg_mem_init(j_common_ptr cinfo){(void)cinfo;return 0;}
 void jpeg_mem_term(j_common_ptr cinfo){(void)cinfo;}

@@ -29,6 +29,19 @@ int main(void){
     // 内部仅余512KiB仍可提交140B可信根，TF大表保留空间独立。/ A 140-byte trusted root fits with 512 KiB internal free; the large TF table has its own reserve.
     pn_book_id_t book={{42}},key={{9}};pn_page_index_t index={0};uint64_t free_bytes=64u*1024u*1024u,internal_free=512u*1024u;pn_page_index_tf_space_port(capacity,&free_bytes);pn_page_index_space_port(internal_capacity,&internal_free);
     assert(pn_page_index_open(&index,&pool,&state,&write,root,&book,&key)==PN_OK && pn_page_index_use_tf(&index,&sd,&read,tf)==PN_OK && access(tf,F_OK));
+    // 重建句柄后只允许相同书籍与排版命中，低余量不覆盖已有记录。/ Reopen by book and layout. Low space preserves the saved record.
+    pn_page_index_entry_t tail={.section=3,.begin=987,.end=UINT64_MAX,.first={.element=12}},got_tail={0};
+    assert(pn_page_index_tail(&index,root,&got_tail,false)==PN_EMPTY);
+    assert(pn_page_index_tail(&index,root,&tail,true)==PN_OK);
+    pn_page_index_close(&index);
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&book,&key) && !pn_page_index_use_tf(&index,&sd,&read,tf));
+    internal_free=1024;tail.begin++;
+    assert(pn_page_index_tail(&index,root,&tail,true)==PN_NO_MEMORY);
+    assert(!pn_page_index_tail(&index,root,&got_tail,false) && got_tail.begin==987 && got_tail.first.element==12);
+    internal_free=512u*1024u;pn_page_index_close(&index);
+    pn_book_id_t wrong={{10}};
+    assert(!pn_page_index_open(&index,&pool,&state,&write,root,&book,&wrong) && !pn_page_index_use_tf(&index,&sd,&read,tf));
+    assert(pn_page_index_tail(&index,root,&got_tail,false)==PN_EMPTY && got_tail.begin==987);
     pn_page_index_close(&index);
     pn_book_id_t legacy={{98}},layout={{59}};
     assert(!pn_page_index_open(&index,&pool,&state,&write,root,&legacy,&layout));

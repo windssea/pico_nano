@@ -76,18 +76,16 @@ static pn_status_t dma_stream(void *ctx,uint64_t size,pn_identity_read_fn read,p
 #define DMA_STREAM_LARGE (48u*1024u)
 #define DMA_INTERNAL_RESERVE (64u*1024u)
 #define DMA_LARGEST_RESERVE (32u*1024u)
-// 先借实际工作块，再确认剩余总量和连续空间。探测块在任何读盘或回调前归还，不遍历 TLSF。
-// Borrow the actual buffer first and check both remaining reserves. Release the probe before I/O or callbacks without walking TLSF.
+// 只分配实际工作块，借用后检查连续余量，避免探测分配触发系统失败回调。
+// Allocate only the working block. Query remaining contiguous space without triggering failed-allocation callbacks.
 static uint8_t *stream_borrow(size_t bytes,uint32_t caps){
     // 单步小块在输入轮前归还，给显示与文件系统保留48 KiB及连续8 KiB。/ Short jobs return scratch before input, keeping 48 KiB free including 8 KiB contiguous.
     const size_t reserve_bytes=bytes<=16384u?48u*1024u:DMA_INTERNAL_RESERVE;
     if(heap_caps_get_free_size(caps)<bytes+reserve_bytes)return NULL;
     uint8_t *block=heap_caps_aligned_alloc(16,bytes,caps);
     if(!block)return NULL;
-    if(heap_caps_get_free_size(caps)>=reserve_bytes){
-        void *reserve=heap_caps_malloc(bytes<=16384u?8192u:DMA_LARGEST_RESERVE,caps);
-        if(reserve){heap_caps_free(reserve);return block;}
-    }
+    const size_t contiguous=bytes<=16384u?8192u:DMA_LARGEST_RESERVE;
+    if(heap_caps_get_free_size(caps)>=reserve_bytes && heap_caps_get_largest_free_block(caps)>=contiguous)return block;
     heap_caps_free(block);return NULL;
 }
 static pn_status_t stream(void *ctx,uint64_t size,pn_identity_read_fn read,uint8_t *buffer,size_t capacity,pn_book_id_t *out){

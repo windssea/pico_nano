@@ -80,7 +80,7 @@ static pn_status_t builtin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 #define BMP_BUDGET (704u*1024u)
 #define BMP_ENTRY_MAX (64u*1024u)
 typedef struct {uint32_t cp;uint16_t pixels;uint8_t state;int32_t advance;} adv_t; ///< state 0空槽 1有字 2缺字 / 0 empty slot, 1 present, 2 missing
-typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width,rows;uint32_t age;uint8_t data[];} bmp_t;
+typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width,rows;uint32_t age;uint16_t older,newer;uint8_t data[];} bmp_t;
 typedef struct {
     pn_pool_t *pool;
     pn_cache_owner_t cache; ///< 字形借用保护 / Glyph borrowing protection
@@ -100,6 +100,7 @@ typedef struct {
     size_t bmp_budget; ///< 位图总预算 / Bitmap cache byte budget
     size_t cache_bytes; ///< 含头字形计费快照，查询无需扫描槽 / Charged glyph snapshot including headers, queried without scanning slots
     size_t bmp_bytes;
+    uint16_t oldest,newest; ///< 字形槽下标加一，零表示空 / One-based LRU slot links, zero for empty
     uint32_t bmp_clock; ///< 组内LRU时钟，回绕时清零年龄 / Per-set LRU clock, clearing ages on wrap
     bool warming; ///< 可选光栅预热，禁止触碰呈现帧 / Optional raster warming without touching presentation frames
     int8_t weight; ///< 合成字重-4..12 / Synthetic weight -4..12
@@ -176,9 +177,62 @@ static pn_status_t result(engine_t *e,FT_Error error) {
 /// 仅回收本face的可重建字形；回退引擎独立注册。/ Reclaim only this face's rebuildable glyphs; fallback engines register independently.
 static size_t glyph_bytes(void *ctx){return ((engine_t *)ctx)->cache_bytes;}
 static void *glyph_alloc(engine_t *e,size_t bytes){void *p=pn_cache_alloc(e->pool,PN_CACHE_GLYPH,PN_MEM_FONT,bytes);e->cache_bytes+=pn_alloc_size(p);return p;}
-static void glyph_drop(void *ctx){engine_t *e=ctx;if(e->bmp){for(unsigned i=0;i<e->bmp_slots;i++)pn_free(e->bmp[i]);pn_free(e->bmp);e->bmp=NULL;e->bmp_slots=0;}pn_free(e->adv);e->adv=NULL;e->adv_slots=0;e->bmp_bytes=0;e->cache_bytes=0;}
+static void glyph_drop(void *ctx){engine_t *e=ctx;if(e->bmp){for(unsigned i=0;i<e->bmp_slots;i++)pn_free(e->bmp[i]);pn_free(e->bmp);e->bmp=NULL;e->bmp_slots=0;}pn_free(e->adv);e->adv=NULL;e->adv_slots=0;e->bmp_bytes=0;e->cache_bytes=0;e->oldest=e->newest=0;}
 /// 八路组相联LRU时间戳，回绕时清零年龄。/ Eight-way set-associative LRU stamp, clearing ages on wrap.
 static uint32_t bitmap_stamp(engine_t *e){if(++e->bmp_clock)return e->bmp_clock;if(e->bmp)for(unsigned i=0;i<e->bmp_slots;i++)if(e->bmp[i])e->bmp[i]->age=0;return ++e->bmp_clock;}
+// 八路查找不变，跨组按使用顺序回收，避免字节预算先于槽位耗尽后永久拒绝新字。
+// Keep eight-way lookup and recycle across sets when the byte budget fills before the slots.
+static void bitmap_unlink(engine_t *e,bmp_t *b){
+    if(b->older)e->bmp[b->older-1]->newer=b->newer;else e->oldest=b->newer;
+    if(b->newer)e->bmp[b->newer-1]->older=b->older;else e->newest=b->older;
+}
+static void bitmap_touch(engine_t *e,bmp_t **slot){
+    bmp_t *b=*slot;
+    uint16_t id=(uint16_t)(slot-e->bmp+1);
+    if(e->newest==id)return;
+    if(b->newer)bitmap_unlink(e,b);
+    b->older=e->newest;b->newer=0;
+    if(e->newest)e->bmp[e->newest-1]->newer=id;else e->oldest=id;
+    e->newest=id;
+}
+static void bitmap_remove(engine_t *e,bmp_t **slot){
+    bmp_t *b=*slot;if(!b)return;
+    bitmap_unlink(e,b);
+    e->bmp_bytes-=(size_t)b->width*b->rows;
+    e->cache_bytes-=pn_alloc_size(b);pn_free(b);*slot=NULL;
+}
+static void bitmap_room(engine_t *e,size_t bytes){
+    pn_pool_t *p=e->pool;
+    if(!e->bmp || (p->speculative && !e->warming) || bytes>e->bmp_budget)return;
+    size_t cap=p->cache_caps[PN_CACHE_GLYPH];
+    // 只在字形分类内留出轮廓加载空间，不改变总池或前台保留量。
+    // Leave outline scratch within the glyph cap without changing the pool or foreground reserve.
+    size_t need=bytes+sizeof(bmp_t)+pn_alloc_overhead()+(cap>=256u*1024u?64u*1024u:0);
+    if(need>cap || (p->speculative && cap<256u*1024u))return;
+    pn_cache_snapshot(p);
+    size_t used=p->cache_stats[PN_CACHE_GLYPH].bytes;
+    // 低余量时只用当前字形占用和剩余可选空间，避免挤掉邻页或前台工作区。
+    // Under pressure, restrict growth to current glyphs plus room above the foreground reserve.
+    if(p->used>p->limit || p->limit-p->used<p->cache_reserve)return;
+    size_t spare=p->limit-p->used-p->cache_reserve;
+    if(used<cap && spare<cap-used)cap=used+spare;
+    if(cap<need)return;
+    for(unsigned n=0;n<32 && (used>cap-need || e->bmp_bytes+bytes>e->bmp_budget);n++){
+        engine_t *victim=e;
+        // 预热只轮换自身；前台可平衡同池中未借用的字体。/ Warming stays local. Foreground may balance unpinned faces.
+        if(!p->speculative && e->bmp_bytes+bytes<=e->bmp_budget){
+            for(pn_cache_owner_t *o=p->caches;o;o=o->next){
+                if(o->pins || o->drop!=glyph_drop)continue;
+                engine_t *other=o->ctx;
+                if(other->bmp_bytes>victim->bmp_bytes)victim=other;
+            }
+        }
+        if(!victim->oldest)break;
+        bmp_t **slot=&victim->bmp[victim->oldest-1];
+        used-=pn_alloc_size(*slot);
+        bitmap_remove(victim,slot);
+    }
+}
 void pn_font_trim(pn_font_t *font){
     if(!font || !font->impl)return;
     engine_t *e=font->impl;
@@ -220,9 +274,7 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     if(source->size>32u*1024u*1024u)return PN_LIMIT;
     if(source->validate){pn_status_t s=source->validate(source->ctx);if(s!=PN_OK)return s;}
     // 所有文件字体共用源端缓存；未知/跨池源保留原读取路径。/ All file fonts share their source cache; unknown or cross-pool sources retain their existing read path.
-    (void)pn_text_file_cache_bind(source,pool);
-    // 随机字形冷读不盲目搬运整4KiB；大请求仍自动覆盖，不改变原字体解析/提示/灰阶。/ Cold random glyph reads avoid blindly fetching 4 KiB; larger requests still fit automatically, preserving font parsing/hinting/grayscale.
-    (void)pn_text_file_cache_window(source,1024);
+    (void)pn_text_file_cache_font(source,pool);
     engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=!direct && (source->read_at==harmony_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at));
     e->bmp_budget=BMP_BUDGET;
     e->memory=(struct FT_MemoryRec_){e,allocate,release,resize};
@@ -400,7 +452,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
         for(unsigned i=0;i<BMP_WAYS;i++){bmp_t **candidate=&e->bmp[base+i];bmp_t *entry=*candidate;
             if(entry && entry->cp==cp && entry->pixels==font->pixels && entry->delta==offset && entry->weight==e->weight && entry->clarity==e->clarity){
                 pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
-                pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);
+                pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);bitmap_touch(e,candidate);
                 baseline=cell_baseline(font,baseline,entry->top,entry->rows);
                 if(!warm)composite(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
                 return PN_OK;
@@ -418,7 +470,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(!b->width || !b->rows){
         // 空白字形也记住，免得再加载一遍。/ Remember blank glyphs too so they are not loaded again.
         bmp_t *blank=slot && cache_allowed(e,sizeof *blank)?glyph_alloc(e,sizeof *blank):NULL;
-        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};e->cache_bytes-=pn_alloc_size(*slot);if(*slot)e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;pn_free(*slot);*slot=blank;}
+        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};bitmap_remove(e,slot);*slot=blank;bitmap_touch(e,slot);}
         return PN_OK;
     }
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || b->num_grays!=256 || b->width>512 || b->rows>512 || !b->buffer)return PN_LIMIT;
@@ -431,14 +483,15 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     size_t bytes=(size_t)b->width*b->rows;
     bmp_t *entry=NULL;
     if(slot && bytes<=BMP_ENTRY_MAX){
+        bitmap_room(e,bytes);
         size_t freed=*slot?(size_t)(*slot)->width*(*slot)->rows:0;
         if(e->bmp_bytes-freed+bytes<=e->bmp_budget && cache_allowed(e,sizeof *entry+bytes))entry=glyph_alloc(e,sizeof *entry+bytes);
     }
     if(entry){
         *entry=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.left=glyph->bitmap_left,.top=glyph->bitmap_top,.width=b->width,.rows=b->rows,.age=bitmap_stamp(e)};
         for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;memcpy(entry->data+(size_t)y*b->width,b->buffer+row*(size_t)pitch,b->width);}
-        if(*slot){e->bmp_bytes-=(size_t)(*slot)->width*(*slot)->rows;e->cache_bytes-=pn_alloc_size(*slot);pn_free(*slot);}
-        *slot=entry;e->bmp_bytes+=bytes;
+        bitmap_remove(e,slot);
+        *slot=entry;e->bmp_bytes+=bytes;bitmap_touch(e,slot);
         if(!warm)composite(frame,left,top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
     }else{
         if(warm)return PN_EMPTY;

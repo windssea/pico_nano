@@ -162,6 +162,51 @@ pn_status_t pn_page_index_open(pn_page_index_t *h,pn_pool_t *pool,pn_media_t *me
     h->impl=i;return PN_OK;
 }
 #include "pn_page_index_tf.inc"
+// 用现有页表编码保存一个可丢弃的自然末页；不在翻页路径强制提交整张 TF 页表。
+// Persist one disposable natural tail using the index codec without forcing a full TF commit on page turns.
+typedef struct {
+    pn_journal_files_t files; ///< 内部状态双槽 / Internal state slots
+    pn_record_t record; ///< 已校验的日志记录 / Verified journal record
+    char paths[2][PN_JOURNAL_PATH_MAX]; ///< 固定路径 / Fixed paths
+    uint8_t payload[68+RECORD]; ///< 版本、书籍、排版和页表项 / Version, book, layout and index entry
+} tail_io_t;
+static bool valid_tail(const pn_page_index_entry_t *e){
+    return e->section!=BUILD_SECTION && e->begin<UINT64_MAX && e->end==UINT64_MAX && !e->flags &&
+        e->first.element && (e->first.kind==PN_XHTML_TEXT_POSITION ||
+        (e->first.kind==PN_XHTML_ELEMENT && !e->first.offset && !e->first.run));
+}
+pn_status_t pn_page_index_tail(pn_page_index_t *h,const char *root,pn_page_index_entry_t *entry,bool save){
+    if(!h || !h->impl || !root || !*root || !entry || (save && !valid_tail(entry)))return PN_INVALID;
+    index_t *i=h->impl;
+    if(!i->tf)return PN_EMPTY;
+    pn_status_t s=checked(i);if(s!=PN_OK)return s;
+    tail_io_t *t=pn_alloc_tagged(i->pool,PN_MEM_INDEX,sizeof *t);if(!t)return PN_NO_MEMORY;
+    for(unsigned j=0;j<2;j++){
+        int n=snprintf(t->paths[j],sizeof t->paths[j],"%s/epub-tail.%c",root,'a'+j);
+        if(n<0 || (size_t)n>=sizeof t->paths[j]){pn_free(t);return PN_LIMIT;}
+    }
+    pn_journal_io_t io;
+    s=pn_journal_files_init(&t->files,i->trust_media,&i->trust_lease,t->paths[0],t->paths[1],&io);
+    if(s!=PN_OK){pn_free(t);return s;}
+    memcpy(t->payload,"PNT1",4);memcpy(t->payload+4,i->book.sha256,32);memcpy(t->payload+36,i->key.sha256,32);
+    s=pn_journal_load(&io,&t->record);
+    bool match=s==PN_OK && t->record.size==sizeof t->payload && !memcmp(t->record.payload,t->payload,68);
+    if(!save && s==PN_OK){
+        pn_page_index_entry_t found;
+        if(!match || !decode(t->record.payload+68,&found) || !valid_tail(&found))s=PN_EMPTY;
+        else *entry=found;
+    }else if(save && (s==PN_OK || s==PN_EMPTY)){
+        encode(t->payload+68,entry);
+        if(!match || memcmp(t->record.payload+68,t->payload+68,RECORD)){
+            uint64_t available=0;s=PN_OK;
+            if(capacity_port)s=capacity_port(capacity_ctx,&available);
+            else{struct statvfs fs;if(statvfs(root,&fs))s=PN_IO;else available=(uint64_t)fs.f_bavail*fs.f_frsize;}
+            if(s==PN_OK && available<65536u+PN_JOURNAL_RECORD_MAX)s=PN_NO_MEMORY;
+            if(s==PN_OK)s=pn_journal_save(&io,t->payload,sizeof t->payload);
+        }
+    }
+    pn_free(t);return s;
+}
 bool pn_page_index_near(pn_page_index_t *h,uint32_t section,uint64_t before,bool strict,pn_page_index_entry_t *out){
     if(!h || !h->impl || !out)return false;
     index_t *i=h->impl;bool found=false;

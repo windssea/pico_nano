@@ -31,6 +31,8 @@ pn_status_t pn_page_index_key_known(const pn_book_id_t *,const pn_style_t *,cons
 pn_status_t pn_page_index_open(pn_page_index_t *,pn_pool_t *,pn_media_t *,const pn_media_lease_t *,const char *,const pn_book_id_t *,const pn_book_id_t *);
 /// 绑定TF增量页表，借用原READ资格，内部窗口仅作缺失退路；不创建目录，不跳过源验证。/ Attach an incremental TF table using the original READ guard, retaining the internal window as a missing-cache fallback; no mkdir or bypassed source verification.
 pn_status_t pn_page_index_use_tf(pn_page_index_t *,pn_media_t *,const pn_media_lease_t *,const char *);
+/// 内部状态卷单个双槽章末提示，按书籍与排版键隔离。/ One A/B chapter-tail hint in state storage, keyed by book and layout.
+pn_status_t pn_page_index_tail(pn_page_index_t *,const char *root,pn_page_index_entry_t *entry,bool save);
 /// 最近不晚于before的边界；strict排除当前位置。/ Nearest boundary at/before before; strict excludes the current position.
 bool pn_page_index_near(pn_page_index_t *,uint32_t,uint64_t,bool,pn_page_index_entry_t *);
 /// 完整解析后记录边界，不写进度；内存最多512项。/ Record after complete parsing without progress writes; at most 512 entries in memory.

@@ -50,6 +50,23 @@ int main(void){
             for(unsigned i=0;i<5;i++){check(&source,17,5);check(&another,31u*4096+17,5);}
             hits=second.cache_hits;check(&another,31u*4096+17,5);assert(second.cache_hits==hits+1);
             pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_SOURCE].bytes==pool.used && pool.cache_stats[PN_CACHE_SOURCE].bytes<=pool.cache_caps[PN_CACHE_SOURCE]);assert(pn_text_file_close(&second)==PN_OK);
+            // 大字体随机小读不再挤占整块，交替读普通源时不混用块长。
+            // Keep 64 random font windows hot and alternate with a regular source without mixing block sizes.
+            assert(pn_text_file_open(&second,&media,&lease,path,&another)==PN_OK);
+            assert(pn_text_file_cache_font(&another,&pool)==PN_OK);
+            assert(pn_text_file_cache_font(&another,&other)==PN_BUSY);
+            pn_cache_reclaim(&pool,SIZE_MAX);
+            for(unsigned i=0;i<64;i++)check(&another,(uint64_t)i*2048+13,23);
+            physical=second.io_reads;
+            for(unsigned i=0;i<64;i++)check(&another,(uint64_t)i*2048+13,23);
+            assert(second.io_reads==physical);
+            for(unsigned i=0;i<80;i++){
+                check(&source,(uint64_t)(i%40)*4096+5,3072);
+                check(&another,(uint64_t)(i%64)*2048+1019,24);
+            }
+            pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_SOURCE].bytes==pool.used);
+            assert(pool.used<=pool.cache_caps[PN_CACHE_SOURCE]);
+            assert(pn_text_file_close(&second)==PN_OK);
             // 冷跨界字形只填一次窗；窗口内/窗口尾和近EOF仍逐字节核对。/ A cold crossing glyph fills one window; check its interior/tail and near EOF byte for byte.
             pn_cache_reclaim(&pool,SIZE_MAX);physical=file.io_reads;check(&source,4093,17);assert(file.io_reads==physical+1);
             physical=file.io_reads;check(&source,4094,17);assert(file.io_reads==physical);

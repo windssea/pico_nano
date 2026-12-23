@@ -24,47 +24,57 @@ static pn_status_t validate(void *ctx) {
 }
 #define BLOCK_BYTES 4096u
 #define CACHE_SLOTS 32u
+#define FONT_SLOTS 64u
+#define FONT_BLOCK 1024u
 typedef struct {
     uint8_t *data; ///< 可回收块，读期间不向调用方借出 / Reclaimable block, never borrowed by a caller
     uint64_t start,age; ///< 源偏移与LRU序号 / Source offset and LRU sequence
     size_t length; ///< 成功读取后才发布 / Published only after a successful read
 } read_slot_t;
 typedef struct {
-    read_slot_t slots[CACHE_SLOTS]; ///< 不变源的有界槽表 / Bounded slots for an immutable source
+    unsigned count,block; ///< 槽数和实际块容量 / Slot count and block capacity
     size_t charged; ///< 含槽表和块头的计费快照，查询不遍历块 / Charged snapshot including table and block headers; queries never walk blocks
+    read_slot_t slots[]; ///< 按源类型分配 / Sized for the source type
 } read_cache_t;
 static size_t cache_bytes(void *ctx){
     const read_cache_t *cache=((pn_text_file_t *)ctx)->read_cache;return cache?cache->charged:0;
 }
 static void cache_drop(void *ctx){
     pn_text_file_t *file=ctx;read_cache_t *cache=file->read_cache;
-    if(cache)for(unsigned i=0;i<CACHE_SLOTS;i++)pn_free(cache->slots[i].data);
+    if(cache)for(unsigned i=0;i<cache->count;i++)pn_free(cache->slots[i].data);
     pn_free(cache);file->read_cache=NULL;
 }
 static void cache_touch(pn_pool_t *pool,read_slot_t *slot){
     if(pool->source_cache_clock==UINT64_MAX){
         for(pn_cache_owner_t *owner=pool->caches;owner;owner=owner->next)if(owner->kind==PN_CACHE_SOURCE && owner->bytes==cache_bytes){
             read_cache_t *cache=((pn_text_file_t *)owner->ctx)->read_cache;
-            if(cache)for(unsigned i=0;i<CACHE_SLOTS;i++)cache->slots[i].age=0;
+            if(cache)for(unsigned i=0;i<cache->count;i++)cache->slots[i].age=0;
         }
         pool->source_cache_clock=0;
     }
     slot->age=++pool->source_cache_clock;
 }
 // 前台可在文件块类别内转交最旧块，预热不得抢其他源；不回收字形/邻页，不读卡。/ Foreground may transfer the oldest file-class block; warming cannot steal from other sources, reclaim glyphs/neighbors or perform IO here.
-static uint8_t *cache_take_block(pn_text_file_t *file){
+static uint8_t *cache_take_block(pn_text_file_t *file,unsigned block){
     pn_pool_t *pool=file->cache_owner.pool;if(pool->speculative)return NULL;
     read_slot_t *oldest=NULL;read_cache_t *old_cache=NULL;
     for(pn_cache_owner_t *owner=pool->caches;owner;owner=owner->next){
         if(owner==&file->cache_owner || owner->pins || owner->kind!=PN_CACHE_SOURCE || owner->bytes!=cache_bytes)continue;
         read_cache_t *cache=((pn_text_file_t *)owner->ctx)->read_cache;if(!cache)continue;
-        for(unsigned i=0;i<CACHE_SLOTS;i++){read_slot_t *slot=&cache->slots[i];if(slot->data && (!oldest || slot->age<oldest->age)){oldest=slot;old_cache=cache;}}
+        for(unsigned i=0;i<cache->count;i++){read_slot_t *slot=&cache->slots[i];if(slot->data && (!oldest || slot->age<oldest->age)){oldest=slot;old_cache=cache;}}
     }
     if(!oldest)return NULL;
-    uint8_t *data=oldest->data;old_cache->charged-=pn_alloc_size(data);*oldest=(read_slot_t){0};pool->cache_stats[PN_CACHE_SOURCE].evictions++;return data;
+    uint8_t *data=oldest->data;old_cache->charged-=pn_alloc_size(data);*oldest=(read_slot_t){0};
+    pool->cache_stats[PN_CACHE_SOURCE].evictions++;
+    // 不同块大小只转交预算，绝不把小块当大块写。/ Transfer budget, never a short buffer, across block sizes.
+    if(block && old_cache->block!=block){
+        pn_free(data);
+        return pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,block);
+    }
+    return data;
 }
-/* 小读取使用有界供数窗，默认4KiB；字体可收小窗减少无用搬运，块分配/总额度保持。大读取直通。
- * Small reads use bounded fill windows, 4 KiB by default; fonts may narrow them without changing block allocations or total caps. Large reads bypass the cache. */
+/* 小读取使用有界供数窗，默认4KiB；字体用独立1KiB块，类别总额保持。大读取直通。
+ * Small reads use bounded fill windows, 4 KiB by default; fonts use independent 1 KiB blocks under the same shared cap. Large reads bypass the cache. */
 static pn_status_t read_direct(pn_text_file_t *file,uint64_t offset,uint8_t *out,size_t cap,size_t *got) {
     // 完整扫描连续读取，不反复触发FAT定位；随机读与失败后仍重新定位。/ Read full scans sequentially without repeated FAT seeks; random reads and recovery still seek.
     if(!file->read_position_known || file->read_position!=offset){
@@ -83,37 +93,45 @@ static pn_status_t read_direct(pn_text_file_t *file,uint64_t offset,uint8_t *out
 static pn_status_t read_pooled(pn_text_file_t *file,uint64_t offset,uint8_t *out,size_t cap,size_t *copied){
     pn_pool_t *pool=file->cache_owner.pool;pn_cache_pin(&file->cache_owner);
     if(!file->read_cache){
-        read_cache_t *cache=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,sizeof *cache);
-        if(!cache && !pn_cache_allow(pool,PN_CACHE_SOURCE,sizeof *cache)){uint8_t *block=cache_take_block(file);if(block){pn_free(block);cache=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,sizeof *cache);}}
-        if(cache){memset(cache,0,sizeof *cache);cache->charged=pn_alloc_size(cache);file->read_cache=cache;}
+        unsigned count=file->font_blocks?FONT_SLOTS:CACHE_SLOTS;
+        size_t bytes=sizeof(read_cache_t)+count*sizeof(read_slot_t);
+        read_cache_t *cache=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,bytes);
+        if(!cache && !pn_cache_allow(pool,PN_CACHE_SOURCE,bytes)){
+            uint8_t *block=cache_take_block(file,0);
+            if(block){pn_free(block);cache=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,bytes);}
+        }
+        if(cache){
+            memset(cache,0,bytes);cache->count=count;cache->block=file->font_blocks?FONT_BLOCK:BLOCK_BYTES;
+            cache->charged=pn_alloc_size(cache);file->read_cache=cache;
+        }
     }
     pn_status_t status=PN_OK;
     while(*copied<cap){
-        unsigned window=file->cache_fill_bytes?file->cache_fill_bytes:BLOCK_BYTES;
+        unsigned window=file->font_blocks?FONT_BLOCK:file->cache_fill_bytes?file->cache_fill_bytes:BLOCK_BYTES;
         size_t remaining=cap-*copied;while(window<remaining && window<BLOCK_BYTES)window*=2;
         read_cache_t *cache=file->read_cache;uint64_t position=offset+*copied,start=position&~(uint64_t)(window-1u);read_slot_t *slot=NULL,*victim=NULL,*extend=NULL;
         if(remaining>window-(position-start))start=position;
         size_t want=file->size-start<window?(size_t)(file->size-start):window;
-        if(cache)for(unsigned i=0;i<CACHE_SLOTS;i++){
+        if(cache)for(unsigned i=0;i<cache->count;i++){
             read_slot_t *candidate=&cache->slots[i];
             if(candidate->length && position>=candidate->start && position-candidate->start<candidate->length){slot=candidate;break;}
             if(!victim || (!candidate->data && victim->data) || (candidate->data && victim->data && candidate->age<victim->age))victim=candidate;
-            // 相邻小窗合并到原4KiB分配，不增加读取范围、不挤占另一槽。/ Merge adjacent small windows in the original 4 KiB allocation, without extending reads or consuming another slot.
+            // 相邻小窗仅在块内容量足够时合并。/ Merge adjacent windows within the allocated block, without extending reads or consuming another slot.
             uint64_t end=start+want,old_end=candidate->start+candidate->length;
             uint64_t low=start<candidate->start?start:candidate->start,high=end>old_end?end:old_end;
-            if(candidate->length && start<=old_end && end>=candidate->start && high-low<=BLOCK_BYTES && !(start<candidate->start && end>old_end))extend=candidate;
+            if(candidate->length && start<=old_end && end>=candidate->start && high-low<=cache->block && !(start<candidate->start && end>old_end))extend=candidate;
         }
         pn_cache_observe(pool,PN_CACHE_SOURCE,slot!=NULL);
         if(slot)file->cache_hits++;
         else if(victim){
             if(extend)victim=extend;
             if(!victim->data){
-                victim->data=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,BLOCK_BYTES);
-                if(!victim->data && !pn_cache_allow(pool,PN_CACHE_SOURCE,BLOCK_BYTES))victim->data=cache_take_block(file);
+                victim->data=pn_cache_alloc(pool,PN_CACHE_SOURCE,PN_MEM_FONT,cache->block);
+                if(!victim->data && !pn_cache_allow(pool,PN_CACHE_SOURCE,cache->block))victim->data=cache_take_block(file,cache->block);
                 if(victim->data)cache->charged+=pn_alloc_size(victim->data);
             }
             // 准入不足时复用已有LRU槽，不把缓存拒绝当作文件读取失败。/ Reuse an existing LRU slot on admission denial; cache denial is not a file-read failure.
-            if(!victim->data){for(unsigned i=0;i<CACHE_SLOTS;i++)if(cache->slots[i].data && (!slot || cache->slots[i].age<slot->age))slot=&cache->slots[i];}
+            if(!victim->data){for(unsigned i=0;i<cache->count;i++)if(cache->slots[i].data && (!slot || cache->slots[i].age<slot->age))slot=&cache->slots[i];}
             else slot=victim;
             if(slot){
                 // 跨对齐边界的小请求从请求起点填窗，字形不因边界强制拆成两次读；总块数/字节额度保持。/ Fill a crossing small request from its own start so glyphs do not require two reads just for alignment; block counts and byte caps stay unchanged.
@@ -171,7 +189,7 @@ static pn_status_t read_at(void *ctx,uint64_t offset,uint8_t *out,size_t cap,siz
     size_t copied=0;bool error=false;
     if(!cap){
         // EOF零长度保持校验，不移动句柄、不读卡。/ Validate zero-length EOF reads without moving the handle or reading the card.
-    }else if(cap>=BLOCK_BYTES){
+    }else if(cap>=(file->font_blocks?FONT_BLOCK:BLOCK_BYTES)){
         error=read_direct(file,offset,out,cap,&copied)!=PN_OK;
     }else if(file->cache_owner.pool){
         error=read_pooled(file,offset,out,cap,&copied)!=PN_OK;
@@ -224,6 +242,15 @@ pn_status_t pn_text_file_cache_bind(const pn_text_source_t *source,pn_pool_t *po
     if(file->cache_owner.pool)return file->cache_owner.pool==pool?PN_OK:PN_BUSY;
     free(file->block);file->block=NULL;file->block_length=0;
     pn_cache_attach(pool,&file->cache_owner,PN_CACHE_SOURCE,file,cache_bytes,cache_drop);return PN_OK;
+}
+pn_status_t pn_text_file_cache_font(const pn_text_source_t *source,pn_pool_t *pool){
+    pn_status_t status=pn_text_file_cache_bind(source,pool);
+    if(status!=PN_OK)return status;
+    pn_text_file_t *file=source->ctx;
+    // 已有块不能改变容量。/ Never reinterpret live blocks with another capacity.
+    if(!file->read_cache)file->font_blocks=true;
+    file->cache_fill_bytes=FONT_BLOCK;
+    return PN_OK;
 }
 pn_status_t pn_text_file_cache_window(const pn_text_source_t *source,unsigned bytes){
     if(!source || (bytes!=512 && bytes!=1024 && bytes!=2048 && bytes!=BLOCK_BYTES))return PN_INVALID;
