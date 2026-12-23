@@ -1385,6 +1385,7 @@ pn_status_t pn_reader_app_paint_unshown(pn_reader_app_t *app,size_t budget,size_
     if(a->reader.decoder.source.validate)s=a->reader.decoder.source.validate(a->reader.decoder.source.ctx);
     pn_draw_lease_t lease={0};pn_frame_t *frame=NULL;if(s==PN_OK)s=pn_display_begin_draw(&a->display,a->reader.token,&lease,&frame);
     pn_first_scope_t scope=pn_first_scope_enter(a->pool,reserve);
+    if(!scope.held.pool && s==PN_OK)s=PN_LIMIT;
     if(s==PN_OK && !pn_first_paint_matches(&a->first_paint,receipt.token,receipt.ticket)){
         a->first_paint=(pn_first_paint_t){.token=receipt.token,.ticket=receipt.ticket,.guide=INT_MIN};s=pn_paper_draw_style(&a->paper,&a->style,frame);
     }

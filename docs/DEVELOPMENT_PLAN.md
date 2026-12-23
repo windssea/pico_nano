@@ -1,15 +1,11 @@
 # PicoNano 后续开发指南
 
-## 内存统一治理（v2 定稿，待办）
+## 内存统一治理（v2 定稿，进行中）
 
-已完成源码审计与 Codex（`gpt-6.3-astra` / `xhigh`）交叉评审，详细定稿见本地忽略文件 `docs/local/memory-governance-v2.md`；待当前翻页残影真机实拍与阶段 2 收口后再按以下四阶段推进（严禁与翻页底层改动同时切换，并保留刷新阶段 1 已落地的 `device_ripple` `15→8→1 KiB` LUT 降档与显式容量校验）：
+已完成源码审计与 Codex（`gpt-6.3-astra` / `xhigh`）交叉评审，详细定稿见本地忽略文件 `docs/local/memory-governance-v2.md`；保留刷新收口已落地的 `device_ripple` `15→8→1 KiB` LUT 降档、`panel_deep_write` 与 `+3W FOLLOW`，按以下四阶段推进：
 
-- **Phase 1（证据与窄修复，不动主池、不切帧槽）**：
-  1. 统一四路开书（冷开、已准备、热命中、部分 EPUB 接管 `foreground_open`）封面交接、关闭遮罩并在成功进阅读时显式释放非活动封面（`315 KiB / 384 KiB` 类内竞争），失败/取消恢复可重绘态，热恢复显示失败保留原会话。
-  2. 用 64 位单调 `attach_gen` 同步保护作用域替代 `pn_hot_session.c` 与 `pn_first_paint.h` 的头插假设遍历（修复 `pn_alloc.c` 尾插下 EPUB 分步打开时 `pn_zip_job.inc::look_owner` 被误减 `pin` 的问题）；统一覆盖 5 处淘汰判定，跨轮活任务（`zip_job`/`xhtml_job`/`resume`/`comic_cache`）使用独立持有票据。
-  3. 前台 `PN_READ_NEXT` 改为带身份参数的共享包装，保留完整 `pin`、计时、取消与介质校验（严禁裸调 `impl`），仅对必要工作区放开 `speculative` 限制；TXT 回收前先保护即将命中的邻页。
-  4. 增加细分拒因统计与安全点延迟采样诊断（热路径禁查最大连续块，避免扫描重叠欠载）；补齐先败后通反例回归。
-- **Phase 2（场景交接与在线缓冲先行，不迁在线栈、不缩主池）**：
+- **Phase 1（已完成，证据与窄修复，不动主池、不切帧槽）**：详情见忽略记录 `docs/local/memory-phase1-dev.md`。已完成四路开书封面统一交接与首屏确认后释放、64 位单调 `attach_gen` 同步保护作用域覆盖全部 5 处淘汰点、前台 `PN_READ_NEXT` 安全共享包装与 TXT 邻页先保护后回收、7 类细分拒因统计与空闲延迟采样诊断，四组反例先败后通，Host ASan/UBSan 全量 430/430、文档校验、可见 SDL 重启及 CI/诊断双固件构建通过。
+- **Phase 2（当前推进：场景交接与在线缓冲先行，不迁在线栈、不缩主池）**：
   1. 先以纯 C 镜像状态与借用图对齐 `main/app_main.c` 与 `simulator/library_sdl.c`（保留设置页与对时/OTA/扫描共存，介质仲裁仍以 `pn_media.c` 票据与写屏障为准，保存失败不解绑/不越过禁止 park 条件）。
   2. 修复 `main/device_online.c` 已知 `Content-Length` 接收缓冲在 `used == cap` 时先倍扩导致 `512 KiB` 占 `1 MiB + 1 B` 及 `max_bytes` 边界误报 `PN_LIMIT` 的问题，先释放旧 `detail_raw` 并按引用/代次共享原图，补齐 `max±1`/截断单测。
   3. 为 `online`/`transfer`/`ota`/`pn_install_proof` 建立不双花的父子额度票据（按含外置字体 `pn_w_handoff_font_prepare()` ~463.9 KiB tiles 在内的合法基线核算，废弃 256 KiB 硬门禁；`pn_online` 维持 16 KiB 片内栈直至另立 Cache-disabled 安全评审）。

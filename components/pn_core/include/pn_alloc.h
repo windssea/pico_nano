@@ -35,6 +35,7 @@ struct pn_cache_owner {
     pn_cache_bytes_fn bytes; ///< 仅查询可回收计费字节 / Query reclaimable charged bytes only
     pn_cache_drop_fn drop; ///< 仅释放缓存，禁止分配/IO/注销 / Free caches only; no allocation, IO or detachment
     pn_cache_class_t kind; ///< 回收顺序 / Reclamation order
+    uint64_t attach_gen; ///< 本次注册代次 / Generation of this attachment
     unsigned pins; ///< 借用期间禁止回收 / Prevent reclamation during borrowing
 };
 typedef struct {
@@ -60,6 +61,20 @@ typedef struct {
     size_t used,peak,live; ///< 含分配头的当前/峰值/活动块 / Charged current/peak bytes and live blocks
     size_t allocations,failures; ///< 成功与失败请求数 / Successful and failed requests
 } pn_memory_stats_t;
+typedef struct {
+    pn_pool_t *pool; ///< 令牌所属池 / Owning pool
+    uint64_t previous,serial,parent; ///< 原阈值和本层、父层序号 / Previous threshold and current/parent serials
+    unsigned depth; ///< 本层深度 / Nesting level
+} pn_cache_scope_t;
+typedef struct {
+    size_t denied_probe; ///< 仅外部探测失败 / Standalone rejected probes only
+    size_t denied_injected; ///< 注入失败 / Injected failures
+    size_t denied_invalid; ///< 无效或重入请求 / Invalid or reentrant requests
+    size_t denied_class_cap; ///< 分项上限 / Class cap
+    size_t denied_shared; ///< 共享额度 / Shared allowance
+    size_t denied_pool; ///< 总池或前台余量 / Pool capacity or reserve
+    size_t denied_backing; ///< 底层最终失败 / Final backing failure
+} pn_denials_t;
 struct pn_pool {
     size_t limit; ///< 含分配头的总上限 / Total cap including allocation headers
     size_t used; ///< 当前计费字节 / Current charged bytes
@@ -74,6 +89,13 @@ struct pn_pool {
     pn_cache_owner_t *caches; ///< owner串行访问的回收链 / Serialized owner reclamation chain
     size_t cache_limit,cache_reserve,cache_caps[PN_CACHE_COUNT]; ///< 总缓存/前台余量/分项上限 / Aggregate cache cap, foreground headroom and class caps
     pn_cache_stats_t cache_stats[PN_CACHE_COUNT]; ///< 池内可回收缓存诊断 / Reclaimable pool-cache diagnostics
+    uint64_t next_attach_gen,protect_until_gen; ///< 最近注册和同步保护上界 / Latest attachment and inclusive protection bound
+    uint64_t scope_serial,scope_top; ///< 唯一令牌与栈顶 / Unique serial and stack top
+    unsigned protect_depth; ///< 同步借用层数 / Synchronous borrowing depth
+    pn_denials_t denials; ///< 每次最终拒绝仅记一项 / One reason per final rejection
+    size_t denied_at,denied_bytes,denied_free; ///< 最近失败的请求序号、载荷及池余量 / Last failed request index, payload and free bytes
+    uint64_t denied_us; ///< 最近失败时刻，未绑定时钟时为零 / Last failure time, zero without a clock
+    pn_memory_tag_t denied_tag; ///< 最近拒绝分类 / Last rejected tag
     uint64_t source_cache_clock; ///< 不变文件块的同池LRU时钟，owner串行 / Same-pool LRU clock for immutable-file blocks, serialized owner
     unsigned speculative; ///< 预排范围不回收或重试 / Speculative scopes never reclaim or retry
     pn_cache_class_t speculative_kind; ///< 最外层可选分配类别 / Outermost optional allocation class
@@ -100,6 +122,12 @@ void pn_free(void *ptr);
 size_t pn_alloc_size(const void *ptr);
 /// 每个块的分配头计费尺寸。/ Charged allocation-header size per block.
 size_t pn_alloc_overhead(void);
+/// 同步保护进入时已注册的缓存，空链也须配对退出。/ Protect existing registrations, pairing even empty scopes.
+pn_cache_scope_t pn_cache_scope_enter(pn_pool_t *);
+/// 仅栈顶令牌可恢复阈值，错序或重复退出返回 false。/ Only the top token restores the cutoff. Reject stale or misordered tokens.
+bool pn_cache_scope_leave(pn_pool_t *,pn_cache_scope_t);
+/// 独立借用或同步作用域均阻止淘汰。/ Both independent pins and synchronous scopes prevent eviction.
+bool pn_cache_owner_protected(const pn_pool_t *,const pn_cache_owner_t *);
 /// 初始化零值owner；同一owner先注销再重新注册。/ Attach a zero-initialized owner; detach before registering it again.
 void pn_cache_attach(pn_pool_t *,pn_cache_owner_t *,pn_cache_class_t,void *,pn_cache_bytes_fn,pn_cache_drop_fn);
 /// 关闭前注销；不得在回收回调内调用。/ Detach before closing; never call inside a reclamation callback.

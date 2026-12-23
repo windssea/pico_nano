@@ -220,7 +220,7 @@ static gray_page_t *gray_begin(app_t *a,const char *path,const pn_frame_t *view,
     if(pn_zip_find(&a->zip,path,&index)!=PN_OK)return NULL;
     for(unsigned i=0;i<GRAY_SLOTS;i++){
         gray_page_t *v=&g->page[i];
-        if(!v->owner.pins && (!p || !v->pixels || v->age<p->age))p=v;
+        if(!pn_cache_owner_protected(a->pool,&v->owner) && (!p || !v->pixels || v->age<p->age))p=v;
     }
     if(!p)return NULL;
     gray_drop(p);
@@ -254,7 +254,7 @@ static gray_page_t *gray_begin(app_t *a,const char *path,const pn_frame_t *view,
     return p;
 }
 static void gray_bind(app_t *a,gray_page_t *p,pn_tone_t *tone){
-    if(!p || !p->pixels || p->ready || p->owner.pins || a->gray->capture)return;
+    if(!p || !p->pixels || p->ready || pn_cache_owner_protected(a->pool,&p->owner) || a->gray->capture)return;
     pn_cache_pin(&p->owner);a->gray->capture=p;p->opaque=false;
     tone->raw=p->pixels;tone->width=p->head.w;tone->height=p->head.h;tone->opaque_area=&p->opaque;
 }
@@ -307,7 +307,7 @@ static bool gray_extra_step(app_t *a,pn_frame_t view){
         gray_page_t *old=NULL;
         for(unsigned i=0;i<GRAY_SLOTS;i++){
             gray_page_t *v=&g->page[i];
-            if(!v->owner.pins && (!old || !v->pixels || v->age<old->age))old=v;
+            if(!pn_cache_owner_protected(a->pool,&v->owner) && (!old || !v->pixels || v->age<old->age))old=v;
         }
         if(!old || !w || !h || a->pool->limit-a->pool->used+old->size<(size_t)w*h*3/2+640u*1024u)goto stop;
         gray_page_t *p=gray_begin(a,g->hint,&view,w,h,true);

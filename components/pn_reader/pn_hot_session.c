@@ -39,9 +39,8 @@ static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media
     if(pool->limit<4u*1024u*1024u || pool->used>pool->limit || pool->limit-pool->used<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     struct stat directory;if(state && (stat(state,&directory) || !S_ISDIR(directory.st_mode)))return PN_EMPTY;
-    // 单owner内pin旧链；新对象只在链首注册，不能回收或转走已有菜单缓存。
-    // Pin the old chain in the single owner; new objects register at its head and cannot reclaim or transfer existing menu caches.
-    pn_cache_owner_t *held=pool->caches;for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_pin(p);
+    pn_cache_scope_t held=pn_cache_scope_enter(pool);
+    if(!held.pool)return PN_LIMIT;
     h->prepared=true;
     s=pn_book_is_archive(item->format)?pn_epub_app_open_on_media(&h->epub,pool,media,item->path,font,state,pixels,now):pn_reader_app_open_on_media(&h->txt,pool,media,item->path,font,state,pixels,now);
     pn_book_id_t id;if(s==PN_OK)s=h->epub.impl?pn_epub_app_identity(&h->epub,&id):pn_reader_app_identity(&h->txt,&id);
@@ -50,7 +49,7 @@ static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media
     if(s==PN_OK)s=pn_cancel_checkpoint();
     if(s==PN_OK && (pool->used>pool->limit || pool->limit-pool->used<PN_HOT_HEADROOM))s=PN_EMPTY;
     if(s!=PN_OK){pn_status_t discarded=pn_hot_session_drop(h);if(s==PN_EMPTY && discarded!=PN_OK)s=discarded;}
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_unpin(p);
+    pn_cache_scope_leave(pool,held);
     if(s!=PN_OK)return s;
     strcpy(h->path,item->path);h->book=id;h->media=media;h->epoch=media->epoch;h->policy=policy;h->at=now;h->prepared=true;h->prepare_pool=pool;h->layout_pending=sources;h->preparations++;return PN_OK;
 }
@@ -67,10 +66,11 @@ pn_status_t pn_hot_session_prepare_step(pn_hot_session_t *h,pn_pool_t *pool,pn_m
     if(pool->limit<4u*1024u*1024u || pool->used>pool->limit || pool->limit-pool->used<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     struct stat directory;if(state && (stat(state,&directory) || !S_ISDIR(directory.st_mode)))return PN_EMPTY;
-    pn_cache_owner_t *held=pool->caches;for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_pin(p);
+    pn_cache_scope_t held=pn_cache_scope_enter(pool);
+    if(!held.pool)return PN_LIMIT;
     // 预热与点击共用已知版本入口；须认证块表/所用块，缺证明仍完整复核，不能让接管退回整书扫描。/ Warmup shares the known-version entry with clicks: authenticate the table/used blocks, fall back to full verification without proof, and never force takeover into an avoidable whole-book scan.
     s=pn_epub_app_open_job_begin_trusted(&h->opening,pool,media,item->path,font,state,pixels,now,&item->expected,item->size);
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_unpin(p);
+    pn_cache_scope_leave(pool,held);
     if(s!=PN_OK)return s;
     strcpy(h->path,item->path);h->book=item->expected;h->media=media;h->epoch=media->epoch;h->policy=policy;h->at=now;h->prepare_pool=pool;
     return PN_BUSY;
@@ -80,10 +80,10 @@ pn_status_t pn_hot_session_source_progress(const pn_hot_session_t *h,uint64_t *b
 pn_status_t pn_hot_session_source_step(pn_hot_session_t *h,uint64_t now){
     if(!h)return PN_INVALID;
     if(!pn_hot_session_source_pending(h) || now<h->at || now-h->at>=PN_HOT_SESSION_MS)return PN_EMPTY;
-    pn_pool_t *pool=h->prepare_pool;pn_cache_owner_t *held=pool->caches;
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_pin(p);
+    pn_pool_t *pool=h->prepare_pool;pn_cache_scope_t held=pn_cache_scope_enter(pool);
+    if(!held.pool)return PN_LIMIT;
     pn_status_t s=pn_epub_app_open_job_step(&h->opening,&h->epub);
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_unpin(p);
+    pn_cache_scope_leave(pool,held);
     if(s==PN_OK){
         // 所有权已转入未显示app；身份不符时也必须用未显示析构归还。
         // Ownership has moved into an unshown app; identity mismatches must use unshown disposal too.
@@ -103,13 +103,11 @@ pn_status_t pn_hot_session_layout(pn_hot_session_t *h,uint64_t now){
     if(!h)return PN_INVALID;
     if(!pn_hot_session_layout_pending(h) || now<h->at || now-h->at>=PN_HOT_SESSION_MS)return PN_EMPTY;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
-    pn_pool_t *pool=h->prepare_pool;pn_cache_owner_t *held=pool->caches;
-    // pin跨过本次布局，不跨输入轮持有；完整身份/句柄随未显示对象保留。
-    // Pin across this layout only, never across input ticks; complete identities/handles stay with the unshown object.
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_pin(p);
+    pn_pool_t *pool=h->prepare_pool;pn_cache_scope_t held=pn_cache_scope_enter(pool);
+    if(!held.pool)return PN_LIMIT;
     s=h->epub.impl?pn_epub_app_prepare_unshown(&h->epub):pn_reader_app_prepare_unshown(&h->txt);
     if(s==PN_OK)s=pn_cancel_checkpoint();
-    for(pn_cache_owner_t *p=held;p;p=p->next)pn_cache_unpin(p);
+    pn_cache_scope_leave(pool,held);
     bool room=pool->used<=pool->limit && pool->limit-pool->used>=PN_HOT_HEADROOM;
     if(!room || (s!=PN_OK && s!=PN_CANCELLED)){pn_status_t dropped=pn_hot_session_drop(h);if(s==PN_OK)s=dropped==PN_OK?PN_EMPTY:dropped;return s;}
     if(s==PN_OK)h->layout_pending=false;

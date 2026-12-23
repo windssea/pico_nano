@@ -160,6 +160,16 @@ static void gray_fixture(const char *book,const char *font,const char *mode){
     if(!strcmp(mode,"gray-hit"))assert(events[0]==1);
     else assert(!events[0]);
     if(!strcmp(mode,"gray-bad"))assert(events[3]);
+    if(!strcmp(mode,"gray-scope")){
+        // 旧灰度槽即使空闲也不能在作用域内重用。/ Even idle gray slots remain unavailable for reuse within the scope.
+        pn_cache_scope_t scope=pn_cache_scope_enter(&pool);
+        pn_cache_snapshot(&pool);size_t first=pool.cache_stats[PN_CACHE_GRAY].bytes;assert(first);
+        assert(pn_epub_app_step(&app,PN_APP_NEXT,2,present,&screen)==PN_OK);
+        pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_GRAY].bytes==first);
+        assert(pn_cache_scope_leave(&pool,scope));
+        assert(pn_epub_app_step(&app,PN_APP_NEXT,3,present,&screen)==PN_OK);
+        pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_GRAY].bytes>first);
+    }
     if(!strcmp(mode,"gray-new")){
         uint8_t *raw=NULL;unsigned w,h;
         assert(pn_epub_app_comic_preview(&app,&raw,&w,&h)==PN_OK && raw && events[2]==1);
@@ -167,7 +177,7 @@ static void gray_fixture(const char *book,const char *font,const char *mode){
         for(unsigned i=0;i<128 && !events[1];i++)(void)pn_epub_app_prefetch(&app);
         assert(events[1]);
     }
-    assert(pn_epub_app_close(&app,2)==PN_OK && !pool.live);
+    assert(pn_epub_app_close(&app,4)==PN_OK && !pool.live);
     pn_profile_port(NULL,NULL,NULL);
 }
 static void reverse_event(void *ctx,const pn_profile_event_t *event){

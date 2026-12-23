@@ -59,7 +59,7 @@ static uint8_t *cache_take_block(pn_text_file_t *file,unsigned block){
     pn_pool_t *pool=file->cache_owner.pool;if(pool->speculative)return NULL;
     read_slot_t *oldest=NULL;read_cache_t *old_cache=NULL;
     for(pn_cache_owner_t *owner=pool->caches;owner;owner=owner->next){
-        if(owner==&file->cache_owner || owner->pins || owner->kind!=PN_CACHE_SOURCE || owner->bytes!=cache_bytes)continue;
+        if(owner==&file->cache_owner || pn_cache_owner_protected(pool,owner) || owner->kind!=PN_CACHE_SOURCE || owner->bytes!=cache_bytes)continue;
         read_cache_t *cache=((pn_text_file_t *)owner->ctx)->read_cache;if(!cache)continue;
         for(unsigned i=0;i<cache->count;i++){read_slot_t *slot=&cache->slots[i];if(slot->data && (!oldest || slot->age<oldest->age)){oldest=slot;old_cache=cache;}}
     }

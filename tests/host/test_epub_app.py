@@ -69,10 +69,11 @@ with tempfile.TemporaryDirectory() as folder:
   import os,struct,zlib
   def chunk(tag,data):
    return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
-  def gray_book(value):
+  def gray_book(value,pages=1):
    data=bytes([value])*900
    blob=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',900,1280,8,0,0,0,0))+chunk(b'IDAT',zlib.compress((bytes([0])+data)*1280))+chunk(b'IEND',b'')
-   with zipfile.ZipFile(root/'gray.cbz','w') as z:z.writestr('0001.png',blob)
+   with zipfile.ZipFile(root/'gray.cbz','w') as z:
+    for i in range(pages):z.writestr(f'{i+1:04d}.png',blob)
   cache=root/'derived'
   def invoke(mode):
    return subprocess.check_output([sys.argv[1],str(root/'gray.cbz'),str(state),sys.argv[2],'gray-'+mode],
@@ -86,3 +87,5 @@ with tempfile.TemporaryDirectory() as folder:
   data[len(data)//2]^=127;entry.write_bytes(data)
   gray_book(140)
   assert invoke('changed')!=expected
+  gray_book(80,3)
+  invoke('scope')

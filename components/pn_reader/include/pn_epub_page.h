@@ -61,6 +61,7 @@ typedef struct {
     uint64_t begin_order,next_order; ///< 临时源顺序，用于有界上一页重建 / Transient source order for bounded previous-page reconstruction
     pn_xhtml_position_t begin,next; ///< 首节点及下一页位置，不是永久页号 / First node and next-page positions, not permanent page numbers
     bool valid,has_next; ///< 完整CRC成功及还有下一页 / Complete CRC success and another page exists
+    size_t candidate_limit; ///< 暂存候选各缓冲含头总额，零为常规页 / Charged buffer cap for staged candidates, zero for ordinary pages
     pn_pool_t *owner; ///< 非NULL为可增长的池内缓冲，NULL为调用方固定缓冲 / Non-NULL pooled growable buffers, NULL fixed caller buffers
 } pn_epub_page_t;
 /// 创建/增长自有缓冲，保留已有节点，最多4096/16项；不接管固定调用方缓冲。/ Create/grow owned buffers preserving nodes, bounded to 4096/16; never adopt fixed caller buffers.

@@ -44,6 +44,12 @@ int main(void){
             pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_SOURCE].bytes<=pool.cache_caps[PN_CACHE_SOURCE]);
             // 两个活源共享同一类别硬顶，不按文件把预算翻倍。/ Two live sources share the class cap rather than doubling its budget per file.
             pn_text_file_t second={0};pn_text_source_t another={0};assert(pn_text_file_open(&second,&media,&lease,path,&another)==PN_OK);assert(pn_text_file_cache_bind(&another,&pool)==PN_OK);
+            // 同步作用域内不得从旧源转交文件块。/ A scope blocks local block transfer from an older source.
+            pn_cache_scope_t protected_source=pn_cache_scope_enter(&pool);
+            size_t cap=pool.cache_caps[PN_CACHE_SOURCE],original=pool.used;
+            pool.cache_caps[PN_CACHE_SOURCE]=original;
+            check(&another,17,5);assert(!second.read_cache && pool.used==original);
+            pool.cache_caps[PN_CACHE_SOURCE]=cap;assert(pn_cache_scope_leave(&pool,protected_source));
             for(unsigned i=0;i<32;i++)check(&another,(uint64_t)i*4096+17,5);
             // 首源已满，后来字体也必须取得块，反复访问两源仍有热命中。/ A later font must obtain blocks when the first source is full; alternating sources retain hot hits.
             uint64_t hits=second.cache_hits;check(&another,31u*4096+17,5);assert(second.cache_hits==hits+1);

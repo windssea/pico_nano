@@ -214,9 +214,11 @@ pn_status_t pn_reader_prepare_impl(pn_reader_t *r,pn_read_intent_t intent,uint64
 }
 pn_status_t pn_reader_prepare(pn_reader_t *r,pn_read_intent_t intent,uint64_t offset,pn_reader_receipt_t *receipt){
     pn_profile_span_t span;pn_profile_begin(&span,r?r->neighbor_pool:NULL,intent==PN_READ_NEXT?"txt.next":intent==PN_READ_PREVIOUS?"txt.previous":intent==PN_READ_JUMP?"txt.jump":"txt.prepare");
-    if(r)pn_cache_reclaim(r->neighbor_pool,r->neighbor_pool?r->neighbor_pool->cache_reserve:0);
     bool borrowing=r && ((intent==PN_READ_NEXT && r->ahead.valid) || (intent==PN_READ_PREVIOUS && r->behind.valid));
     if(borrowing)pn_cache_pin(&r->cache);
+    pn_pool_t *pool=r?r->neighbor_pool:NULL;
+    if(pool && !borrowing && (pool->used>pool->limit || pool->limit-pool->used<pool->cache_reserve))
+        pn_cache_reclaim(pool,pool->cache_reserve);
     pn_status_t status=pn_reader_prepare_impl(r,intent,offset,receipt);if(borrowing)pn_cache_unpin(&r->cache);pn_profile_end(&span,status);return status;
 }
 pn_status_t pn_reader_prepared(const pn_reader_t *r,pn_reader_receipt_t *out){

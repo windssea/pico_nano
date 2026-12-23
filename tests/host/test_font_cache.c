@@ -70,6 +70,19 @@ static void saturated_bitmap_cache(pn_pool_t *pool,pn_font_t *font){
     assert(!pn_font_advance(font,'W',&again) && again==advance && outline_loads==loads);
     pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,'W',0,102,PN_FONT_GRAY));
     assert(!memcmp(expected,pixels,sizeof pixels));
+    // 新 face 不能为自己腾空作用域内的旧字形。/ A new face cannot balance away a protected face’s glyphs.
+    pn_cache_scope_t scope=pn_cache_scope_enter(pool);
+    pn_font_t other={0};pn_text_source_t source=pn_font_builtin_source();
+    assert(!pn_font_open(&other,pool,&source,128));
+    assert(!pn_font_draw(&other,&frame,'A',0,102,PN_FONT_GRAY));
+    pn_cache_snapshot(pool);size_t cap=pool->cache_caps[PN_CACHE_GLYPH];
+    pool->cache_caps[PN_CACHE_GLYPH]=pool->cache_stats[PN_CACHE_GLYPH].bytes;
+    pn_cache_owner_t *owner=pool->caches;while(owner && owner->ctx!=font->impl)owner=owner->next;
+    assert(owner);size_t old=owner->bytes(owner->ctx);
+    assert(!pn_font_draw(&other,&frame,'M',0,102,PN_FONT_GRAY) && owner->bytes(owner->ctx)==old);
+    assert(pn_cache_scope_leave(pool,scope));
+    assert(!pn_font_draw(&other,&frame,'X',0,102,PN_FONT_GRAY) && owner->bytes(owner->ctx)<old);
+    pool->cache_caps[PN_CACHE_GLYPH]=cap;pn_font_close(&other);
     pn_font_trim(font);assert(pn_font_size(font,44)==PN_OK);
 }
 int main(void){

@@ -221,11 +221,12 @@ static pn_status_t xj_step(pn_xhtml_job_t *job,pn_xhtml_stats_t *stats,bool comp
     xhtml_job_t *j=job->impl;if(j->status!=PN_BUSY)return j->status;
     // 编译无显示回执；旧窗口挤满分项额度时只回收本任务独占借用的旧模型，避免新窗口反复准入失败。/ Compilation has no display receipt: reclaim only this job's exclusively borrowed old model when it crowds the class cap, avoiding repeated new-window admission failure.
     if(compiler && j->hold){
-        if(!j->pool->speculative && !j->hold->busy && j->hold->owner.pins==1 && !pn_cache_allow(j->pool,PN_CACHE_CHAPTER,64u*1024u)){
+        pn_cache_unpin(&j->hold->owner);
+        if(!j->pool->speculative && !j->hold->busy && !pn_cache_owner_protected(j->pool,&j->hold->owner) && !pn_cache_allow(j->pool,PN_CACHE_CHAPTER,64u*1024u)){
             size_t old=j->pool->used;model_drop(j->hold);j->pool->cache_stats[PN_CACHE_CHAPTER].evictions++;j->pool->cache_stats[PN_CACHE_CHAPTER].reclaimed+=old-j->pool->used;
             pn_profile_observe(j->pool,"index.reclaim",PN_OK,0,NULL);
         }
-        pn_cache_unpin(&j->hold->owner);j->hold=NULL;
+        j->hold=NULL;
     }
     size_t ordinal;pn_status_t s=pn_cancel_checkpoint();if(s==PN_OK)s=pn_epub_spine_find(j->epub,j->path,&ordinal);if(s!=PN_OK)return s;
     if(j->loading){pn_profile_span_t span;if(compiler)pn_profile_begin(&span,j->pool,"index.load");s=xj_load_step(j);if(compiler)pn_profile_end(&span,s);return s;}

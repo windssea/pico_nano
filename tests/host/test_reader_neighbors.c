@@ -23,6 +23,10 @@ int main(void){
  s.reads=s.measures=0;assert(pn_reader_prepare(&r,PN_READ_NEXT,0,&receipt)==PN_OK && !s.reads && !s.measures && receipt.anchor.begin==10);assert(pn_reader_complete(&r,&receipt,false,2)==PN_IO && r.visible.begin==0);
  assert(pn_reader_prepare(&r,PN_READ_NEXT,0,&receipt)==PN_OK && !s.measures && pn_reader_complete(&r,&receipt,true,3)==PN_OK);
  assert(pn_reader_prepare(&r,PN_READ_PREVIOUS,0,&receipt)==PN_OK && !s.measures && pn_reader_complete(&r,&receipt,true,4)==PN_OK && r.visible.begin==0);
+ // 余量不足也要先借用命中页。/ Borrow the hit before reclaiming under pressure.
+ size_t original_limit=pool.limit;pool.limit=pool.used+1;
+ s.reads=s.measures=0;assert(pn_reader_prepare(&r,PN_READ_NEXT,0,&receipt)==PN_OK && !s.reads && !s.measures && receipt.anchor.begin==10);
+ assert(pn_reader_complete(&r,&receipt,false,4)==PN_IO && !r.cache.pins);pool.limit=original_limit;
  pn_async_t q;pn_async_init(&q);pn_async_scope_t scope;pn_async_begin(&q,&scope,true);pn_async_event_t e={.bytes=1};pn_async_send(&q,&e);r.ahead.valid=false;
  assert(pn_reader_prefetch(&r)==PN_CANCELLED && !r.ahead.valid && r.visible.begin==0);pn_async_end(&scope);
  pn_async_take(&q,&e);s.interrupt=&q;s.stop_measure=3;s.measures=0;pn_async_begin(&q,&scope,true);

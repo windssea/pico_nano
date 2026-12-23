@@ -3,6 +3,7 @@
  * English: actual TXT/EPUB session ownership, pixels, failed receipts, budgets and media handoff. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_hot_session.h"
+#include "pn_zip.h"
 #include "pn_cancel.h"
 #include "pn_identity.h"
 #include "pn_profile.h"
@@ -181,6 +182,10 @@ static void opening_case(const char *path){
     pn_reader_app_t t={0};pn_epub_app_t e={0};screen_t screen={.pixels=malloc(415872)};assert(screen.pixels);
     assert(!pn_epub_app_open_on_media(&e,&pool,&media,path,NULL,NULL,32,0) && !step(&t,&e,PN_APP_OPEN,1,&screen) && !pn_epub_app_close(&e,2));
     menu_cache_t menu={0};menu.bytes=pn_cache_alloc(&pool,PN_CACHE_GLYPH,PN_MEM_UI,128u*1024u);assert(menu.bytes);memset(menu.bytes,0x5a,128u*1024u);pn_cache_attach(&pool,&menu.owner,PN_CACHE_GLYPH,&menu,menu_bytes,menu_drop);
+    // 用同一 ZIP 实现的回调识别读窗，不依赖私有布局。/ Identify ZIP windows by their real callbacks without private layout assumptions.
+    pn_zip_job_t probe={0};pn_text_source_t source=pn_font_builtin_source();
+    assert(!pn_zip_job_begin(&probe,&pool,&source));
+    pn_cache_bytes_fn look=menu.owner.next->bytes;pn_zip_job_close(&probe);
     size_t used=pool.used,live=pool.live;screen.compare=true;
     for(unsigned mode=0;mode<4;mode++){
         pn_hot_session_t h={0};assert(pn_hot_session_prepare_step(&h,&pool,&media,&item,NULL,NULL,32,1,0,mode)==PN_BUSY);
@@ -195,7 +200,16 @@ static void opening_case(const char *path){
             assert(bytes<=32768);uint64_t before=bytes;unsigned left=1;pn_cancel_scope_t scope;pn_cancel_enter(&scope,cancel_after,&left);assert(pn_hot_session_source_step(&h,1)==PN_CANCELLED);pn_cancel_leave(&scope);
             assert(!pn_hot_session_source_progress(&h,&bytes,&total) && bytes==before && h.opening.impl && !h.prepared);
         }
-        if(mode==2)while(pn_hot_session_source_pending(&h)){pn_status_t s=pn_hot_session_source_step(&h,1);assert(++phases<4096 && (s==PN_BUSY || s==PN_OK));}
+        if(mode==2){
+            unsigned windows=0;
+            while(pn_hot_session_source_pending(&h)){
+                pn_status_t s=pn_hot_session_source_step(&h,1);assert(++phases<4096 && (s==PN_BUSY || s==PN_OK));
+                for(pn_cache_owner_t *o=pool.caches;o;o=o->next)if(o->bytes==look){
+                    assert(s==PN_BUSY && o->pins==1 && !menu.owner.pins);windows++;
+                }
+            }
+            assert(windows);
+        }
         unsigned shown=screen.calls;
         if(mode==3){
             pn_epub_open_job_t request={0},busy={.impl=(void *)(uintptr_t)1};void *original=h.opening.impl;uint64_t before=bytes,after,size;

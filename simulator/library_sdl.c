@@ -285,6 +285,7 @@ static pn_status_t active_step(library_t *s,pn_reader_action_t action,uint64_t n
     return status;
 }
 static pn_status_t opening_abort(library_t *s){
+    if(s->opening_book || s->index_gate || s->foreground_open.impl)s->covers_inactive=false;
     pn_opening_view_close(&s->opening_view);
     if(s->opening_book || s->index_gate)s->pending_highlight_jump_id=0;
     if(s->index_gate){s->index_gate=false;if(s->epub.impl)(void)pn_epub_app_discard_unshown(&s->epub);if(s->reader.impl)(void)pn_reader_app_discard_unshown(&s->reader);}
@@ -474,7 +475,10 @@ static pn_status_t read_marks_ensure(library_t *s){
     pn_status_t status=read_marks_load(s);s->read_marks_valid=status==PN_OK;return status;
 }
 static size_t cover_bytes(void *ctx){library_t *s=ctx;return pn_alloc_size(s->covers);}
-static void cover_drop(void *ctx){library_t *s=ctx;if(s->covers_inactive){pn_free(s->covers);s->covers=NULL;s->covers_dirty=false;pn_free(s->favorites);s->favorites=NULL;s->favorites_valid=false;pn_free(s->read_marks);s->read_marks=NULL;s->read_marks_valid=false;}}
+static void release_covers(library_t *s){
+    if(s->covers_inactive){pn_free(s->covers);s->covers=NULL;s->covers_dirty=false;}
+}
+static void cover_drop(void *ctx){library_t *s=ctx;if(s->covers_inactive){release_covers(s);pn_free(s->favorites);s->favorites=NULL;s->favorites_valid=false;pn_free(s->read_marks);s->read_marks=NULL;s->read_marks_valid=false;}}
 static void covers_ensure(library_t *s){
     s->covers_inactive=false;
     if(!s->covers){s->covers=pn_cache_alloc(s->pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *s->covers);if(s->covers)pn_shelf_covers_reset(s->covers,NULL);}
@@ -1120,7 +1124,7 @@ static pn_status_t game_return_to_entertainment(library_t *s){
 }
 /// 复用已验证封面，不因开场反馈重新解析书籍。/ Reuse verified covers without reparsing books for opening feedback.
 static pn_status_t opening_paint(library_t *s,pn_font_t *font,pn_frame_t *frame,const pn_catalog_item_t *book,const char *note){
-    pn_status_t status=pn_opening_view_resolve(&s->opening_view,s->pool,&s->media,s->cover_dir,book,s->covers);
+    pn_status_t status=pn_opening_view_resolve(&s->opening_view,s->pool,&s->media,s->cover_dir,book,s->covers_inactive?NULL:s->covers);
     return status==PN_OK?pn_reader_opening_render(font,frame,book->name,s->opening_view.preview,note):status;
 }
 static void opening_loading(library_t *s,const pn_catalog_item_t *book){
@@ -1142,10 +1146,10 @@ static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64
     }
     if(status==PN_OK && !s->index_finishing && s->index_wait && (s->epub.impl?pn_epub_app_index_pending(&s->epub):pn_reader_app_index_pending(&s->reader))){
         s->opening_index=(pn_book_index_state_t){0};pn_status_t built=s->epub.impl?pn_epub_app_index_step(&s->epub,&s->opening_index):pn_reader_app_index_step(&s->reader,&s->opening_index);
-        if(built==PN_CANCELLED || built==PN_STALE_MEDIA)return built;
+        if(built==PN_CANCELLED || built==PN_STALE_MEDIA)status=built;
         if(built==PN_BUSY){
-            if(!s->opening_book){s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)return PN_NO_MEMORY;*s->opening_book=*book;}
-            s->index_gate=true;s->async.defer_ack=true;opening_loading(s,s->opening_book);s->index_progress_at=SDL_GetTicks64();printf("book_index wait begin\n");return PN_BUSY;
+            if(!s->opening_book){s->opening_book=pn_alloc_tagged(s->pool,PN_MEM_DOCUMENT,sizeof *s->opening_book);if(!s->opening_book)status=PN_NO_MEMORY;else *s->opening_book=*book;}
+            if(s->opening_book){s->index_gate=true;s->async.defer_ack=true;opening_loading(s,s->opening_book);s->index_progress_at=SDL_GetTicks64();printf("book_index wait begin\n");return PN_BUSY;}
         }
     }
     if(status==PN_OK){
@@ -1161,6 +1165,8 @@ static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64
     }
     if(s->open_measure_us){uint64_t end=pn_profile_time();pn_profile_observe(s->pool,"sim.open.request",status,end-s->open_measure_us,NULL);s->open_measure_us=0;}
     fprintf(stderr,"library_open first-page name=%s status=%d\n",book->name,(int)status);
+    if(status==PN_OK)release_covers(s);
+    else{s->covers_inactive=false;s->shelf_draw_valid=false;}
     if(status==PN_OK){pn_txt_progress_t progress;s->last_read=*book;
         s->last_read.identified=(s->epub.impl?pn_epub_app_identity(&s->epub,&s->last_read.expected):pn_reader_app_identity(&s->reader,&s->last_read.expected))==PN_OK;s->last_read_known=s->last_read.identified;
         printf("library_open name=%s\n",book->name);
@@ -1176,9 +1182,12 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
     if(book->format!=PN_BOOK_TXT && !pn_book_is_archive(book->format)){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 此格式尚未接入");return PN_EMPTY;}
     pn_status_t status;
     // 进入阅读后不再使用书架备份，先释放，给首章图片留出解码预算。/ The shelf backup is unused after entering reading; release it before decoding first-section images.
-    s->covers_inactive=true;
-    s->open_failed=false;pn_free(s->page_px);s->page_px=NULL;
+    status=pn_opening_view_resolve_resident(&s->opening_view,s->pool,book,s->covers);
+    if(status!=PN_OK)return status;
+    if(s->opening_view.lookup_status==PN_EMPTY)pn_opening_view_close(&s->opening_view);
     pn_wallpaper_mask_close(&s->lock_mask);
+    s->covers_inactive=true;s->shelf_draw_valid=false;
+    s->open_failed=false;pn_free(s->page_px);s->page_px=NULL;
     if(s->font.impl && s->frame.pixels && pn_hot_session_source_selected(&s->hot,&s->media,book->path,book->format,book->identified?&book->expected:NULL,1,now)){
         s->opening_feedback_shown=true;
         status=opening_paint(s,&s->font,&s->frame,book,NULL);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);if(status==PN_CANCELLED)return status;
@@ -1195,7 +1204,7 @@ static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uin
         if(s->epub.impl){pn_epub_progress_t location;if(pn_epub_app_progress(&s->epub,&location)==PN_OK)printf("epub_library_position path=%s element=%llu run=%u offset=%llu\n",location.location.path,(unsigned long long)location.location.position.element,location.location.position.run,(unsigned long long)location.location.position.offset);}
         else{pn_txt_progress_t progress;if(pn_reader_app_progress(&s->reader,&progress)==PN_OK)printf("library_position offset=%llu\n",(unsigned long long)progress.source_offset);}
         return PN_OK;}
-    if(status==PN_IO || status==PN_CANCELLED)return status;
+    if(status!=PN_EMPTY && status!=PN_STALE_JOB && status!=PN_STALE_MEDIA)return status;
     status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;
     if(!pn_book_is_archive(book->format) && pn_reader_loading_needed(book->format==PN_BOOK_TXT,book->size) && s->font.impl && s->frame.pixels){status=opening_paint(s,&s->font,&s->frame,book,NULL);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);if(status==PN_CANCELLED)return status;}
     if(pn_book_is_archive(book->format)){
@@ -1214,6 +1223,7 @@ first_page:
 }
 static pn_status_t open_item(library_t *s,const pn_catalog_item_t *book,uint64_t now){
     if((s->foreground_open.impl || s->index_gate))return PN_BUSY;
+    pn_catalog_item_t selected=*book;book=&selected;
     pn_opening_view_close(&s->opening_view);
     s->opening_feedback_shown=false;
     s->open_measure_us=pn_profile_time();
@@ -1221,6 +1231,8 @@ static pn_status_t open_item(library_t *s,const pn_catalog_item_t *book,uint64_t
     s->async.context=18;pn_async_set_view(&s->async.input,18u|(s->async.revision<<16),false);
     printf("opening begin name=%s\n",book->name);pn_status_t status=open_item_impl(s,book,now);
     if(status==PN_BUSY && (s->foreground_open.impl || s->index_gate)){s->async.defer_ack=true;return status;}
+    if(status==PN_OK)release_covers(s);
+    else s->covers_inactive=false;
     pn_opening_view_close(&s->opening_view);
     pn_async_block_controls(&s->async.input,false);pn_sdl_async_title(&s->async,PN_BRAND_NAME);
     if(s->open_measure_us){uint64_t end=pn_profile_time();pn_profile_observe(s->pool,"sim.open.request",status,end-s->open_measure_us,NULL);s->open_measure_us=0;}

@@ -10,14 +10,24 @@
 #include "pn_epub_page.h"
 #include <limits.h>
 #include <string.h>
+// 仅限制候选的自有缓冲，扩容时新旧块同时计费。/ Bound owned candidate buffers, charging both blocks during growth.
+static bool candidate_room(const pn_epub_page_t *page,size_t bytes){
+    if(!page->candidate_limit)return true;
+    size_t used=pn_alloc_size(page->nodes)+pn_alloc_size(page->images)+pn_alloc_size(page->links);
+    return used<=page->candidate_limit && bytes+pn_alloc_overhead()<=page->candidate_limit-used;
+}
 pn_status_t pn_epub_page_reserve(pn_epub_page_t *page,pn_pool_t *pool,size_t nodes,size_t images){
     if(!page || !pool || (page->owner && page->owner!=pool) || (!page->owner && (page->nodes || page->images)))return PN_INVALID;
     if(nodes>PN_PAGE_GLYPHS_MAX || images>PN_EPUB_PAGE_IMAGES_MAX)return PN_LIMIT;
-    if(nodes>page->capacity){pn_epub_page_node_t *next=pn_alloc_tagged(pool,PN_MEM_LAYOUT,nodes*sizeof *next);if(!next)return PN_NO_MEMORY;
+    if(nodes>page->capacity){
+        if(!candidate_room(page,nodes*sizeof(pn_epub_page_node_t)))return PN_NO_MEMORY;
+        pn_epub_page_node_t *next=pn_alloc_tagged(pool,PN_MEM_LAYOUT,nodes*sizeof *next);if(!next)return PN_NO_MEMORY;
         if(page->count)memcpy(next,page->nodes,page->count*sizeof *next);
         pn_free(page->nodes);page->nodes=next;page->capacity=nodes;}
     page->owner=pool;
-    if(images>page->image_capacity){pn_epub_page_image_t *next=pn_alloc_tagged(pool,PN_MEM_LAYOUT,images*sizeof *next);if(!next)return PN_NO_MEMORY;
+    if(images>page->image_capacity){
+        if(!candidate_room(page,images*sizeof(pn_epub_page_image_t)))return PN_NO_MEMORY;
+        pn_epub_page_image_t *next=pn_alloc_tagged(pool,PN_MEM_LAYOUT,images*sizeof *next);if(!next)return PN_NO_MEMORY;
         if(page->image_count)memcpy(next,page->images,page->image_count*sizeof *next);
         pn_free(page->images);page->images=next;page->image_capacity=images;}
     return PN_OK;
@@ -29,6 +39,7 @@ static pn_status_t reserve_links(pn_epub_page_t *page,size_t need){
     size_t cap=page->link_capacity?page->link_capacity*2u:4u;
     if(cap<need)cap=need;
     if(cap>PN_EPUB_PAGE_LINKS_MAX)cap=PN_EPUB_PAGE_LINKS_MAX;
+    if(!candidate_room(page,cap*sizeof(pn_epub_page_link_t)))return PN_NO_MEMORY;
     pn_epub_page_link_t *next=pn_alloc_tagged(page->owner,PN_MEM_LAYOUT,cap*sizeof *next);
     if(!next)return PN_NO_MEMORY;
     if(page->link_count)memcpy(next,page->links,page->link_count*sizeof *next);

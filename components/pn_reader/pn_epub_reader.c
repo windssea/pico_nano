@@ -193,7 +193,8 @@ static pn_status_t pn_epub_reader_prefetch_impl(pn_epub_reader_t *handle){
     // 一个有界小步内只屏蔽输入撤销，介质校验仍执行；步间保留游标给同目标NEXT接管。/ Shield input cancellation for one bounded step, retaining media validation and cursors for a matching NEXT between steps.
     pn_cancel_scope_t step;pn_cancel_enter(&step,NULL,NULL);
     if(!r->prefetch.impl){
-        status=pn_epub_page_reserve(&r->candidate,r->pool,64,0);
+        r->candidate.candidate_limit=r->pool->cache_caps[PN_CACHE_NEIGHBOR];
+        status=r->candidate.candidate_limit?pn_epub_page_reserve(&r->candidate,r->pool,64,0):PN_NO_MEMORY;
         if(status==PN_OK)status=pn_epub_page_job_begin(&r->prefetch,r->pool,r->epub,r->candidate_at.path,r->salt,r->candidate_at.chapter_start?NULL:&r->candidate_at.position,&r->layout,&r->measure,&r->candidate);
         if(status==PN_OK)status=PN_BUSY;
     }else status=pn_epub_page_job_step(&r->prefetch);
@@ -208,14 +209,27 @@ static pn_status_t pn_epub_reader_prefetch_impl(pn_epub_reader_t *handle){
     pn_epub_reader_anchor_t prepared;
     if(status==PN_OK)status=anchor_page(r,r->candidate_at.path,&r->candidate,&prepared);
     if(status==PN_OK)status=pn_cancel_checkpoint();
-    if(status==PN_OK){cached_free(&r->ahead);r->ahead=r->candidate;r->candidate=(pn_epub_page_t){0};r->ahead_anchor=prepared;r->ahead_target=r->candidate_target;r->ahead_warm=0;}
+    if(status==PN_OK){cached_free(&r->ahead);r->ahead=r->candidate;r->ahead.candidate_limit=0;r->candidate=(pn_epub_page_t){0};r->ahead_anchor=prepared;r->ahead_target=r->candidate_target;r->ahead_warm=0;}
     else r->prefetch_failed=status!=PN_NO_MEMORY && status!=PN_CANCELLED && status!=PN_BUSY;
     prefetch_abort(r);return status;
 }
+typedef enum { PREFETCH_IDLE, PREFETCH_NEXT } prefetch_caller_t;
+static pn_status_t prefetch_step(pn_epub_reader_t *handle,prefetch_caller_t caller){
+    reader_t *r=handle?handle->impl:NULL;
+    pn_profile_span_t span;pn_profile_begin(&span,r?r->pool:NULL,"epub.prefetch");
+    if(!r){pn_profile_end(&span,PN_EMPTY);return PN_EMPTY;}
+    // 首次 reserve 也能触发回收。仅前台必要分配可用保留量，缓存仍走可选准入。
+    // Pin before even the initial reserve. Only required foreground allocations may spend headroom.
+    pn_cache_pin(&r->cache);
+    if(caller==PREFETCH_IDLE)pn_cache_speculate(r->pool,true);
+    pn_status_t status=pn_epub_reader_prefetch_impl(handle);
+    if(caller==PREFETCH_IDLE)pn_cache_speculate(r->pool,false);
+    else if(status!=PN_BUSY && status!=PN_OK)pn_epub_reader_prefetch_abort(handle);
+    pn_cache_unpin(&r->cache);
+    pn_profile_end(&span,status);return status;
+}
 pn_status_t pn_epub_reader_prefetch(pn_epub_reader_t *handle){
-    pn_profile_span_t span;pn_profile_begin(&span,handle && handle->impl?((reader_t *)handle->impl)->pool:NULL,"epub.prefetch");
-    reader_t *r=handle && handle->impl?handle->impl:NULL;if(r){pn_cache_pin(&r->cache);pn_cache_speculate(r->pool,true);}
-    pn_status_t status=pn_epub_reader_prefetch_impl(handle);if(r){pn_cache_speculate(r->pool,false);pn_cache_unpin(&r->cache);}pn_profile_end(&span,status);return status;
+    return prefetch_step(handle,PREFETCH_IDLE);
 }
 bool pn_epub_reader_warm_pending(const pn_epub_reader_t *handle){
     const reader_t *r=handle?handle->impl:NULL;
@@ -244,9 +258,9 @@ static pn_status_t prepare_impl(pn_epub_reader_t *handle,pn_read_intent_t intent
     reader_t *r=handle->impl;if(r->preparing)return PN_BUSY;if(!r->next_ticket)return PN_LIMIT;
     // 同目标NEXT接续已完成的校验工作，避免新输入丢弃候选后整章重读；取消仍不提交页面。/ A matching NEXT continues validated work instead of discarding and rereading the chapter; cancellation still commits no page.
     if(intent==PN_READ_NEXT && r->has_visible && ((yielding && r->visible.has_next && !r->prefetch_failed) || ((r->prefetch.impl || r->candidate.valid) && same_location(&r->candidate_target,&r->visible.next)))){
-        pn_status_t s;do{s=pn_epub_reader_prefetch(handle);}while(!yielding && s==PN_BUSY);
+        pn_status_t s;do{s=prefetch_step(handle,PREFETCH_NEXT);}while(!yielding && s==PN_BUSY);
         if(yielding && s==PN_BUSY)return PN_BUSY;
-        if(s==PN_CANCELLED || s==PN_STALE_MEDIA){prefetch_abort(r);return s;}
+        if(s==PN_CANCELLED || s==PN_STALE_MEDIA || s==PN_STALE_JOB)return s;
     }
     prefetch_abort(r);r->prefetch_failed=false;memset(&r->candidate_target,0,sizeof r->candidate_target);
     if(!r->has_visible && intent!=PN_READ_FIRST && intent!=PN_READ_JUMP)return PN_EMPTY;

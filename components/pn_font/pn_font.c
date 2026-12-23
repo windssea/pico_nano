@@ -222,7 +222,7 @@ static void bitmap_room(engine_t *e,size_t bytes){
         // 预热只轮换自身；前台可平衡同池中未借用的字体。/ Warming stays local. Foreground may balance unpinned faces.
         if(!p->speculative && e->bmp_bytes+bytes<=e->bmp_budget){
             for(pn_cache_owner_t *o=p->caches;o;o=o->next){
-                if(o->pins || o->drop!=glyph_drop)continue;
+                if(pn_cache_owner_protected(p,o) || o->drop!=glyph_drop)continue;
                 engine_t *other=o->ctx;
                 if(other->bmp_bytes>victim->bmp_bytes)victim=other;
             }

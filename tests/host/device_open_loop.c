@@ -12,6 +12,14 @@ static void loop_delay(unsigned);
 void vTaskDelay(unsigned n){loop_delay(n);}
 esp_err_t read_pico_sd_get_info(read_pico_sd_info_t *info){*info=(read_pico_sd_info_t){.mounted=true,.present=true};return ESP_OK;}
 #include "../../main/app_main.c"
+#include "pn_identity.h"
+
+static void seed_covers(void){
+    covers_inactive=false;
+    if(!shelf_covers)shelf_covers=pn_cache_alloc(&pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *shelf_covers);
+    assert(shelf_covers);pn_shelf_covers_reset(shelf_covers,NULL);
+    assert(!pn_cache_allow(&pool,PN_CACHE_COVER,96u*1024u));
+}
 
 static const char *book_path,*scenario;
 static unsigned rounds,phase,opening_frames;
@@ -55,12 +63,30 @@ static void loop_delay(unsigned n){
         // 更早的空闲调度可能已经启动任务；明确重置本用例，并沿产品预计算入口先载入缓存。
         // Earlier idle scheduling may already have started a job; reset this scenario and load the cache as the product precompute entry does.
         identity_job_stop();identity_cache_ready();assert(pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,book_path)==PN_OK);
+        seed_covers();
+        if(!strcmp(scenario,"partial") || !strcmp(scenario,"prepared")){
+            identity_job_stop();pn_menu_cache_drop(&menu_cache);
+            pn_catalog_item_t item={.format=PN_BOOK_EPUB,.identified=true};strcpy(item.path,book_path);
+            pn_media_lease_t lease;assert(!pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease));
+            assert(!pn_identity_file(&sd_media,&lease,book_path,PN_TEXT_FILE_MAX_BYTES,&item.expected));
+            assert(!pn_media_release(&sd_media,&lease));
+            assert(pn_hot_session_prepare_step(&hot_session,&pool,&sd_media,&item,NULL,NULL,32,1,now_ms(),123)==PN_BUSY);
+            if(!strcmp(scenario,"prepared")){
+                while(pn_hot_session_source_pending(&hot_session)){
+                    pn_status_t step=pn_hot_session_source_step(&hot_session,now_ms());assert(step==PN_OK || step==PN_BUSY);
+                }
+                assert(hot_session.prepared);
+            }
+            size_t takes=hot_session.takes;start_reader();assert(hot_session.takes==takes+1 && covers_inactive);
+            phase=1;return;
+        }
         opening_frames=presents;
         start_reader();assert(opening && !identity_takeover_active && !identity_job.impl && foreground_open.impl && !pn_menu_cache_bytes(&menu_cache));
         phase=1;return;
     }
     if(phase==1 && !strcmp(scenario,"cancel")){
         opening_cancel(PN_KEY_2);assert(!opening && !identity_takeover_active && !foreground_open.impl && !reader_active() && !async_port.input.controls_blocked && !*selected_path);
+        assert(!covers_inactive && shelf_covers);
         assert(prepare_lock());wake_idle=true;unsigned before=presents;lock_and_sleep("loop cancel wake");
         assert(!locked && !opening && !reader_suspended && shelf_mode && presents>=before+2 && !atomic_load(&async_port.paused));
         phase=3;longjmp(end,1);
@@ -73,6 +99,15 @@ static void loop_delay(unsigned n){
     if(!opening){
         assert(reader_active() && !status_page && !identity_takeover_active && !foreground_open.impl && !async_port.input.controls_blocked);
         assert(!pn_menu_cache_bytes(&menu_cache));
+        assert(!shelf_covers && covers_inactive && pn_cache_allow(&pool,PN_CACHE_COVER,96u*1024u));
+        if(!strcmp(scenario,"prepared")){
+            void *parked=epub.impl;assert(leave_reader() && hot_session.epub.impl==parked);
+            seed_covers();panel_fault=true;start_reader();panel_fault=false;
+            assert(!reader_active() && hot_session.epub.impl==parked && !covers_inactive);
+            start_reader();assert(epub.impl==parked && !hot_session.epub.impl && !shelf_covers && covers_inactive);
+            phase=3;longjmp(end,1);
+        }
+        if(!strcmp(scenario,"partial")){phase=3;longjmp(end,1);}
         if(!strcmp(scenario,"rapid")){
             pn_epub_progress_t at;assert(pn_epub_app_progress(&epub,&at)==PN_OK);
             if(!rapid_start){rapid_start=now_ms();clock_us+=2000000;return;}

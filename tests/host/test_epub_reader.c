@@ -14,6 +14,12 @@
 typedef struct {unsigned calls,turns;bool fail;pn_epub_progress_t last;} save_t;
 static pn_status_t saved(void *ctx,const pn_epub_progress_t *progress,bool turn,uint64_t now){(void)now;save_t *s=ctx;s->calls++;s->turns+=turn;s->last=*progress;return s->fail?PN_IO:PN_OK;}
 static pn_status_t prefetch_done(pn_epub_reader_t *reader){pn_status_t s;unsigned steps=0;do{s=pn_epub_reader_prefetch(reader);assert(++steps<100000);}while(s==PN_BUSY);return s;}
+static size_t pressure_bytes(void *ctx){return pn_alloc_size(*(void **)ctx);}
+static pn_cache_owner_t *observed;
+static void pressure_drop(void *ctx){
+    assert(observed && observed->pins);
+    void **data=ctx;pn_free(*data);*data=NULL;
+}
 static unsigned glyphs_measured;
 static pn_async_t *interrupt_queue;
 static pn_status_t glyph(void *ctx,uint32_t cp,const pn_xhtml_style_t *style,pn_epub_metrics_t *out){glyphs_measured++;if(interrupt_queue && glyphs_measured==1){pn_async_event_t e={.bytes=1};pn_async_send(interrupt_queue,&e);}(void)ctx;(void)cp;(void)style;*out=(pn_epub_metrics_t){.advance_64=10*64,.ascent=12,.descent=3,.line_height=20,.pixels=16};return PN_OK;}
@@ -109,6 +115,35 @@ int main(int argc,char **argv){
         pn_epub_page_node_t *first=owned.nodes;pool.fail_at=pool.attempts+1;assert(prefetch_done(&owned_reader)==PN_NO_MEMORY && owned.nodes==first && owned.valid);pool.fail_at=0;
         // 分步间保留当前页与回执；取消、回收和重排后可重新建立候选。/ Keep the current page/receipt across yields and restart candidates after abort, reclaim and reflow.
         pn_epub_progress_t start_progress,kept_progress;assert(!pn_epub_reader_progress(&owned_reader,&start_progress));
+        // 同一余量下后台拒绝，前台必须分步，取消不动已确认页。/ At identical headroom reject speculation, yield foreground work and preserve the confirmed page on cancellation.
+        {
+            pn_cache_owner_t pressure={0};void *data=pn_alloc(&pool,4096);assert(data);
+            for(observed=pool.caches;observed && observed->ctx!=owned_reader.impl;observed=observed->next){}
+            assert(observed && !observed->pins);
+            pn_cache_attach(&pool,&pressure,PN_CACHE_GRAY,&data,pressure_bytes,pressure_drop);
+            size_t original=pool.limit;pool.limit=pool.used+pool.cache_reserve;
+            pn_epub_reader_receipt_t pending={.ticket=333};
+            assert(pn_epub_reader_prefetch(&owned_reader)==PN_NO_MEMORY);
+            assert(pn_epub_reader_prepare_step(&owned_reader,PN_READ_NEXT,NULL,&pending)==PN_BUSY);
+            assert(!data && !observed->pins);pn_cache_detach(&pressure);
+            assert(pending.ticket==333 && !pool.speculative && owned.valid && owned.nodes==first);
+            pn_async_t queue;pn_async_init(&queue);pn_async_scope_t cancel;pn_async_begin(&queue,&cancel,true);
+            pn_async_event_t input={.bytes=1};pn_async_send(&queue,&input);
+            assert(pn_epub_reader_prepare_step(&owned_reader,PN_READ_NEXT,NULL,&pending)==PN_CANCELLED);
+            pn_async_end(&cancel);pool.limit=original;
+            assert(!observed->pins && !observed->bytes(observed->ctx));
+            assert(!pn_epub_reader_progress(&owned_reader,&kept_progress) && same(start_progress.location,kept_progress.location));
+            assert(!pn_epub_reader_next_ready(&owned_reader) && owned.valid && owned.nodes==first && pending.ticket==333);
+            // 连同步退路也放不下时，不能留下半份回执、借用或进度。/ If even the synchronous fallback cannot fit, leave no partial receipt, borrow or progress.
+            pn_cache_scope_t frozen=pn_cache_scope_enter(&pool);pool.limit=pool.used;
+            assert(pn_epub_reader_prepare_step(&owned_reader,PN_READ_NEXT,NULL,&pending)==PN_NO_MEMORY);
+            assert(!observed->pins && !observed->bytes(observed->ctx) && pending.ticket==333);
+            assert(pn_epub_reader_prepared(&owned_reader,&pending)==PN_EMPTY && !pn_epub_reader_progress(&owned_reader,&kept_progress));
+            assert(same(start_progress.location,kept_progress.location) && pn_cache_scope_leave(&pool,frozen));
+            pool.limit=original;
+            assert(!pn_epub_reader_prepare(&owned_reader,PN_READ_CURRENT,NULL,&pending));
+            assert(!pn_epub_reader_complete(&owned_reader,&pending,true,1));first=owned.nodes;
+        }
         assert(pn_epub_reader_prefetch(&owned_reader)==PN_BUSY && owned.nodes==first && owned.valid);assert(!pn_epub_reader_progress(&owned_reader,&kept_progress) && same(start_progress.location,kept_progress.location));
         pn_epub_reader_prefetch_abort(&owned_reader);assert(owned.nodes==first && owned.valid);
         assert(pn_epub_reader_prefetch(&owned_reader)==PN_BUSY);assert(pn_cache_reclaim(&pool,SIZE_MAX)>0 && owned.nodes==first && owned.valid);
@@ -138,6 +173,19 @@ int main(int argc,char **argv){
         assert(pn_epub_reader_prepare(&owned_reader,PN_READ_NEXT,NULL,&owned_receipt)==PN_OK);
         assert(owned.nodes[0].codepoint=='C');
         assert(pn_epub_reader_complete(&owned_reader,&owned_receipt,true,6)==PN_OK);
+        // 编译器释放自身借用后，旧章仍受同步保护。/ The compiler’s own release cannot bypass protection on the old chapter.
+        pn_epub_page_t next={0};pn_epub_page_job_t job={0};
+        assert(!pn_epub_page_reserve(&next,&pool,64,0));
+        pn_cache_scope_t scope=pn_cache_scope_enter(&pool);
+        assert(!pn_epub_page_job_begin(&job,&pool,&epub,"OPS/b.xhtml",salt,NULL,&layout,&measure,&next));
+        pn_cache_owner_t *hold=pool.caches;while(hold && hold->ctx!=epub.semantic_cache)hold=hold->next;
+        assert(hold && hold->pins==1);
+        size_t chapter=pool.cache_caps[PN_CACHE_CHAPTER],drops=pool.cache_stats[PN_CACHE_CHAPTER].evictions;
+        pool.cache_caps[PN_CACHE_CHAPTER]=0;
+        (void)pn_epub_page_job_index_step(&job);
+        assert(!hold->pins && pool.cache_stats[PN_CACHE_CHAPTER].evictions==drops);
+        pool.cache_caps[PN_CACHE_CHAPTER]=chapter;assert(pn_cache_scope_leave(&pool,scope));
+        pn_epub_page_job_close(&job);pn_epub_page_release(&next);
         pn_epub_reader_close(&owned_reader);pn_epub_page_release(&owned);
     }
     assert(pn_epub_reader_init(&reader,&pool,&epub,&book,salt,&layout,&measure,&page,(pn_job_token_t){77,1},saved,&save)==PN_OK);

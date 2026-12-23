@@ -2747,6 +2747,7 @@ pn_status_t pn_epub_app_paint_unshown(pn_epub_app_t *app,size_t budget,size_t re
     pn_profile_span_t span;pn_profile_begin(&span,a->pool,"epub.first.body");s=pn_zip_validate(&a->zip);
     pn_draw_lease_t lease={0};pn_frame_t *frame=NULL;if(s==PN_OK)s=pn_display_begin_draw(&a->display,a->token,&lease,&frame);
     pn_first_scope_t scope=pn_first_scope_enter(a->pool,reserve);
+    if(!scope.held.pool && s==PN_OK)s=PN_LIMIT;
     if(s==PN_OK && !pn_first_paint_matches(&a->first_paint,receipt.token,receipt.ticket)){
         a->first_paint=(pn_first_paint_t){.token=receipt.token,.ticket=receipt.ticket};s=pn_paper_draw_style(&a->paper,&a->style,frame);if(s==PN_OK)paint_guides(a,frame,&a->page);
     }
