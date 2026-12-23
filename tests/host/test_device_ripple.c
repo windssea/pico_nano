@@ -11,9 +11,15 @@
 #include <string.h>
 enum { W=PN_RIPPLE_COLUMNS, H=PN_RIPPLE_ROWS };
 static unsigned original_lookups;
-/// 原1K构表的逐项替身：lut32[(to<<4)|from]为该相2bit动作。/ Itemwise double of the original 1K builder: lut32[(to<<4)|from] is that phase's 2-bit action.
-static void reference_build(uint8_t *lut,const EpdWaveformPhases *phases,int frame){
-    uint32_t *t=(uint32_t *)lut;for(int to=0;to<16;to++)for(int from=0;from<16;from++)t[to<<4|from]=(uint32_t)e0470_phase_action(phases,frame,to,from);
+#include "device_wave.h"
+typedef struct {int width,height;} EpdRect;
+#include "ripple_driver.inc"
+#define reference_build epd_build_1ppB_lut_1k
+static unsigned attempts,fail_count;
+static void *try_tables(size_t bytes){
+    static const size_t sizes[]={15360,8192,1024};
+    assert(attempts<3 && bytes==sizes[attempts]);
+    return attempts++<fail_count?NULL:aligned_alloc(16,bytes);
 }
 /// 原查表替身，像素0在低位；任意4像素对齐起点。/ Original lookup double with pixel zero in the low bits, from any four-pixel-aligned start.
 static void reference_lookup(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width){
@@ -103,6 +109,195 @@ static void test_row_tables(void){
         free(q.bufs);
     }
 }
+// 只替换硬件边界，全屏差分、强制脏标记、回写与构表使用原代码。
+// Stub the device boundary, retaining factory interlace, forced dirtiness, writeback and LUT build.
+enum EpdDrawMode { MODE_DU=1,MODE_GL16=5,MODE_PACKING_1PPB_DIFFERENCE=256 };
+enum EpdDrawError { EPD_DRAW_SUCCESS,EPD_DRAW_EMPTY_LINE_QUEUE };
+typedef struct {
+    uint8_t *front_fb,*back_fb,*difference_fb,*dirty_columns; ///< 原生布局 / Native buffers
+    bool *dirty_lines; ///< 行标记 / Row flags
+    const EpdWaveform *waveform; ///< 当前表 / Current waveform
+} EpdiyHighlevelState;
+#define epd_full_screen() ((EpdRect){W,H})
+#define epd_height() H
+#define epd_width() W
+#define esp_timer_get_time() 0u
+#define ESP_LOGI(...) ((void)0)
+#define hl_record_timing(a,b,c) ((void)(a),(void)(b),(void)(c))
+static void epd_difference_image_cropped(uint8_t *,uint8_t *,EpdRect,uint8_t *,bool *,uint8_t *);
+static enum EpdDrawError epd_draw_base(EpdRect,uint8_t *,EpdRect,int,int,bool *,uint8_t *,const EpdWaveform *);
+#include "ripple_full.inc"
+static void epd_difference_image_cropped(uint8_t *to,uint8_t *from,EpdRect area,uint8_t *data,bool *rows,uint8_t *cols){
+    memset(cols,0,W/2);
+    for(int r=0;r<area.height;r++)
+        rows[r]=_interlace_line_unaligned(to+r*W/2,from+r*W/2,data+r*W,cols,area.width);
+}
+static int orientation,rotation,fail_mode;
+static bool body_follow_mode;
+static const EpdWaveform *expected_gl_wave;
+static enum EpdDrawError epd_draw_base(EpdRect area,uint8_t *data,EpdRect crop,int mode,int temperature,
+                                       bool *rows,uint8_t *cols,const EpdWaveform *wave){
+    assert(area.width==W && crop.height==H && temperature==25 && !s_leading_skip_enabled);
+    for(int r=0;r<H;r++)assert(rows[r]);
+    for(int c=0;c<W/2;c++)assert(cols[c]==255);
+    bool du=mode==0x101;
+    assert(du?wave==&E0470_FOLLOW_WAVEFORM:mode==0x105);
+    pn_ripple_build_fn build=reference_build;
+    pn_ripple_lookup_fn lookup=reference_lookup;
+    assert(pn_device_ripple_select(mode,&build,&lookup));
+    const EpdWaveformPhases *seq=e0470_waveform_phases(wave,mode&63);
+    const EpdWaveformPhases *gl=e0470_waveform_phases(expected_gl_wave?expected_gl_wave:pn_device_wave_aligned(),5);
+    assert(seq && gl && seq->phases==(du?8:pn_device_ripple_ticks()));
+    if(du)assert(build==reference_build && lookup==pn_device_pack_line);
+    // 每行覆盖全部 256 种迁移，核对所有像素差分与逐拍动作（产品全屏 0xFA +3W，实验室 A 0W / B 2W / C 3W / D 4W）。
+    // Each row spans all 256 transitions; check every diff byte and per-tick action (production 0xFA +3W full-screen; lab A 0W / B 2W / C 3W / D 4W).
+    static const uint8_t follow_codes[]={0xff,0xfc,0xfa,0xf8};
+    for(int r=0;r<H;r++)for(int c=0;c<W;c++){
+        int x=orientation==PN_ORIENT_PORTRAIT?H-1-r:orientation==PN_ORIENT_LANDSCAPE_R?c:W-1-c;
+        int zone=(x*4/(orientation==PN_ORIENT_PORTRAIT?H:W)+rotation)%4;
+        int old=c%16,to=c/16%16;
+        bool push=to==15 && old<=2 && (body_follow_mode || zone>0);
+        uint8_t want_code=body_follow_mode?0xfa:follow_codes[zone];
+        assert(data[r*W+c]==(du?(push?want_code:to*17):c%256));
+    }
+    _Alignas(16) uint32_t lut[256];
+    _Alignas(16) uint8_t out[W/4];
+    if(du || seq->phases==gl->phases){
+        for(int tick=0;tick<seq->phases;tick++){
+            build((uint8_t *)lut,seq,tick);
+            for(int r=0;r<H;r++)if(r%(H/4)==0 || r%(H/4)==H/4-1){
+                lookup((const uint32_t *)(data+r*W),out,(uint8_t *)lut,W);
+                for(int c=0;c<W;c++){
+                    int d=data[r*W+c],to=d>>4,from=d&15;
+                    int want=du?(d==0xfc?(tick<2?2:0):d==0xfa?(tick<3?2:0):d==0xf8?(tick<4?2:0):0):from==to?0:e0470_phase_action(gl,tick,to,from);
+                    assert(((out[c/4]>>(2*(c%4)))&3)==want);
+                }
+            }
+        }
+    }
+    return fail_mode==(mode&63)?EPD_DRAW_EMPTY_LINE_QUEUE:EPD_DRAW_SUCCESS;
+}
+static void test_lab_follow(pn_device_ripple_memory_t *memory,uint8_t *diff){
+    // 验证两个写入深度和黑芯首擦基线。/ Verify both writing depths and the black-core erase baseline.
+    assert(pn_device_wave_full_init(&E0470_FULL_WAVEFORM,E0470_TRIM_HOLD,NULL));
+    const EpdWaveformPhases *short_gl=e0470_waveform_phases(pn_device_wave_aligned(),5);
+    const EpdWaveformPhases *long_gl=e0470_waveform_phases(pn_device_wave_full_aligned(),5);
+    assert(short_gl && short_gl->phases==37 && long_gl && long_gl->phases==48);
+    int white=0,black37=0,black48=0;
+    for(int t=0;t<37;t++){
+        white+=e0470_phase_action(short_gl,t,15,0)==2;
+        black37+=e0470_phase_action(short_gl,t,0,15)==1;
+    }
+    for(int t=0;t<48;t++)black48+=e0470_phase_action(long_gl,t,0,15)==1;
+    assert(white==18 && black37==13 && black48==18);
+    const size_t size=W*H/2;
+    uint8_t *goal=malloc(size),*front=malloc(size),*back=malloc(size),cols[W/2];
+    bool rows[H];
+    assert(goal && front && back);
+    EpdiyHighlevelState hl={front,back,diff,cols,rows,NULL};
+    for(int c=0;c<W;c+=2)goal[c/2]=(uint8_t)((c/16%16)*17);
+    for(int r=1;r<H;r++)memcpy(goal+r*W/2,goal,W/2);
+    epd_set_leading_skip(false);
+    for(int round=0;round<PN_ORIENT_COUNT*4+2;round++){
+        orientation=round/4%PN_ORIENT_COUNT;rotation=round%4;
+        fail_mode=round<PN_ORIENT_COUNT*4?0:rotation?MODE_DU:MODE_GL16;
+        memcpy(front,goal,size);
+        for(int i=0;i<W*H;i+=2)back[i/2]=(uint8_t)(i%16+(i%16+1)*16);
+        pn_device_ripple_ghost_clear();
+        assert(pn_device_ripple_begin_ex(memory,pn_device_wave_aligned(),5,false,true,true,diff,&hl.waveform));
+        pn_device_ripple_lab_columns((pn_orientation_t)orientation,rotation,false,false,true);
+        assert(!pn_device_ripple_lab_follow_begin());
+        enum EpdDrawError result=epd_hl_update_screen_full(&hl,MODE_GL16,25);
+        assert(!memcmp(back,goal,size));
+        if(result==EPD_DRAW_SUCCESS){
+            assert(pn_device_ripple_follow_needed());
+            assert(pn_device_ripple_lab_follow_begin() && !pn_device_ripple_lab_follow_begin());
+            hl.waveform=&E0470_FOLLOW_WAVEFORM;
+            result=epd_hl_update_screen_full(&hl,MODE_DU,25);
+            assert(!memcmp(back,goal,size) && !memcmp(front,goal,size));
+        }
+        assert(pn_device_ripple_end()==(fail_mode!=MODE_GL16));
+        pn_device_ripple_finish(result==EPD_DRAW_SUCCESS,false);
+        assert(pn_device_ripple_ghost_selective()==!fail_mode && !pn_device_ripple_lab_follow_begin());
+        if(fail_mode)pn_device_ripple_ghost_clear();
+        // 同轮下一步不能再吃到当页掩码。/ A subsequent scan must not replay this mask.
+        memset(diff,0xff,W*H);
+        assert(pn_device_ripple_begin_ex(memory,pn_device_wave_aligned(),5,false,true,true,diff,&hl.waveform));
+        pn_device_ripple_lab_columns(PN_ORIENT_PORTRAIT,0,true,false,false);
+        pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup) && pn_device_ripple_end());
+        for(int i=0;i<W*H;i++)assert(diff[i]==0xff);
+    }
+    // 产品正文深墨首翻：直接/高清48/水波纹/扫描均全屏执行 0xFA(+3W)，且不遗留至下页；无 0..2->15 时自动跳过二次扫描。
+    // Production post-deep-write follow: direct/crisp48/ripple/scan all apply 0xFA(+3W) full-screen without carryover; skip Pass 2 when no 0..2->15 pixels exist.
+    body_follow_mode=true;
+    for(int mode_case=0;mode_case<6;mode_case++){
+        unsigned motion=mode_case==2?1u:mode_case==3?2u:0u;
+        bool flat=motion==0u;
+        expected_gl_wave=mode_case==1?pn_device_wave_full_aligned():pn_device_wave_aligned();
+        fail_mode=mode_case==4?MODE_GL16:mode_case==5?MODE_DU:0;
+        orientation=PN_ORIENT_PORTRAIT;rotation=0;
+        memcpy(front,goal,size);
+        for(int i=0;i<W*H;i+=2)back[i/2]=(uint8_t)(i%16+(i%16+1)*16);
+        pn_device_ripple_ghost_clear();
+        assert(pn_device_ripple_begin_motion(motion,memory,expected_gl_wave,5,false,flat,true,diff,&hl.waveform));
+        pn_device_ripple_body_push(mode_case%3);
+        pn_device_ripple_body_follow();
+        assert(!pn_device_ripple_follow_needed() && !pn_device_ripple_follow_begin());
+        enum EpdDrawError result=epd_hl_update_screen_full(&hl,MODE_GL16,25);
+        assert(!memcmp(back,goal,size));
+        if(result==EPD_DRAW_SUCCESS){
+            assert(pn_device_ripple_follow_needed());
+            assert(pn_device_ripple_follow_begin() && !pn_device_ripple_follow_begin());
+            hl.waveform=&E0470_FOLLOW_WAVEFORM;
+            result=epd_hl_update_screen_full(&hl,MODE_DU,25);
+            assert(!memcmp(back,goal,size) && !memcmp(front,goal,size));
+        }
+        assert(pn_device_ripple_end()==(fail_mode!=MODE_GL16));
+        pn_device_ripple_finish(result==EPD_DRAW_SUCCESS,false);
+        assert(pn_device_ripple_ghost_selective()==!fail_mode);
+        if(fail_mode)pn_device_ripple_ghost_clear();
+        // 下一普通正文翻页不得重复追加 0xF0(+18W)。/ Next normal prose turn must not double-push 0xF0(+18W).
+        memset(diff,0xff,W*H);
+        assert(pn_device_ripple_begin_ex(memory,pn_device_wave_aligned(),5,false,true,true,diff,&hl.waveform));
+        pn_device_ripple_body_push(1);
+        pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup) && pn_device_ripple_end());
+        for(int i=0;i<W*H;i++)assert(diff[i]==0xff);
+    }
+    // 仅有中灰(3..14 -> 15)或空白页：跳过二次 DU 扫描，事务仍正常结束。/ Only mid-grays (3..14 -> 15) or blank: skip Pass 2 and end cleanly.
+    pn_device_ripple_ghost_clear();
+    memset(diff,0xff,W*H);
+    for(int g=3;g<15;g++)diff[g]=(uint8_t)(0xf0|g);
+    assert(pn_device_ripple_begin_ex(memory,pn_device_wave_aligned(),5,false,true,true,diff,&hl.waveform));
+    pn_device_ripple_body_push(0);
+    pn_device_ripple_body_follow();
+    {
+        pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup));
+        assert(!pn_device_ripple_follow_needed() && !pn_device_ripple_follow_begin());
+        assert(pn_device_ripple_end());
+    }
+    // Pass 2 遇到意外非对角差分：保持该像素并拒绝本轮。/ Unexpected non-diagonal diff in Pass 2 holds the pixel and rejects the round.
+    pn_device_ripple_ghost_clear();
+    memset(diff,0xff,W*H);diff[0]=0xf0;
+    assert(pn_device_ripple_begin_ex(memory,pn_device_wave_aligned(),5,false,true,true,diff,&hl.waveform));
+    pn_device_ripple_body_push(0);
+    pn_device_ripple_body_follow();
+    {
+        pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup) && pn_device_ripple_follow_begin());
+        memset(diff,0xff,W*H);diff[1]=0x52;
+        build=reference_build;lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x101,&build,&lookup) && diff[0]==0xfa && diff[1]==0x55);
+        assert(!pn_device_ripple_end());
+    }
+    body_follow_mode=false;
+    expected_gl_wave=NULL;
+    fail_mode=0;
+    epd_set_leading_skip(true);
+    free(goal);free(front);free(back);
+}
 int main(void){
     test_row_tables();
     e0470_waveform_init();
@@ -115,7 +310,7 @@ int main(void){
     original_lookups=0;
     const EpdWaveformPhases *gc=e0470_waveform_phases(&E0470_WAVEFORM,2);assert(gc && !gc->phase_times);
     uint8_t *difference=aligned_alloc(16,(size_t)W*H),*out=malloc(W/4+2),*lut=malloc(1024);
-    pn_device_ripple_memory_t memory={.tables=aligned_alloc(16,PN_SWEEP_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
+    pn_device_ripple_memory_t memory={.table_capacity=15,.tables=aligned_alloc(16,PN_SWEEP_BANDS*1024),.rows={malloc(sizeof(pn_ripple_row_t)*H),malloc(sizeof(pn_ripple_row_t)*H)}};
     assert(difference && out && lut && memory.tables && memory.rows[0] && memory.rows[1]);
     for(int y=0;y<H;y++)for(int x=0;x<W;x++)difference[(size_t)y*W+x]=(uint8_t)(x*7+y*17+(x>>5));
     const EpdWaveform *wave=NULL;
@@ -123,6 +318,84 @@ int main(void){
     pn_ripple_build_fn build=reference_build;pn_ripple_lookup_fn lookup=reference_lookup;
     assert(!pn_device_ripple_select(0x100|2,&build,&lookup) && build==reference_build && lookup==reference_lookup && !pn_device_ripple_end());
     assert(!pn_device_ripple_begin(&memory,&E0470_WAVEFORM,2,false,difference+4,&wave));
+    // 仅分配真实可用容量，ASan 检查越界 / Allocate exact capacities under ASan
+    for(fail_count=0;fail_count<=3;fail_count++){
+        pn_device_ripple_memory_t m={.rows={memory.rows[0],NULL}};
+        unsigned motion=2;bool flat=false;attempts=0;
+        assert(pn_device_ripple_allocate(&m,&motion,&flat,false,try_tables)==(fail_count<3));
+        assert(m.table_capacity==(fail_count==0?15:fail_count==1?8:fail_count==2?1:0));
+        if(!m.tables)continue;
+        assert(motion==2-fail_count && flat==(fail_count==2));
+        if(fail_count)assert(!pn_device_ripple_begin_motion(2,&m,&E0470_WAVEFORM,2,false,false,false,difference,&wave));
+        if(flat)assert(!pn_device_ripple_begin(&m,&E0470_WAVEFORM,2,false,difference,&wave));
+        assert(pn_device_ripple_begin_motion(motion,&m,&E0470_WAVEFORM,2,false,flat,false,difference,&wave));
+        build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x102,&build,&lookup));
+        build(lut,e0470_waveform_phases(wave,2),0);
+        assert(pn_device_ripple_end());free(m.tables);
+    }
+    {
+        pn_device_ripple_memory_t m={0};
+        unsigned motion=2;bool flat=false;attempts=2;fail_count=2;
+        assert(pn_device_ripple_allocate(&m,&motion,&flat,true,try_tables));
+        assert(attempts==3 && m.table_capacity==1 && flat && motion==0);
+        free(m.tables);
+    }
+    // 同址载体交替，旧 FF/F0 的缓存跳过 FE 黑相 / A stale FF/F0 presence skips FE black phases
+    pn_device_wave_info_t info;
+    assert(pn_device_wave_init(&E0470_WAVEFORM,E0470_TRIM_HOLD,&info));
+    test_lab_follow(&memory,difference);
+    for(int cycle=0;cycle<2;cycle++){
+        pn_device_ripple_ghost_clear();
+        memset(difference,0xff,W*H);difference[0]=0xf6;
+        assert(pn_device_ripple_begin_ex(&memory,pn_device_wave_aligned(),5,false,true,true,difference,&wave));
+        pn_device_ripple_body_push(0);build=reference_build;lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup) && difference[0]==0xf6);
+        assert(pn_device_ripple_end());
+        if(cycle)pn_device_ripple_finish(true,true);
+        memset(difference,0xff,W*H);
+        assert(pn_device_ripple_begin_ex(&memory,pn_device_wave_aligned(),5,false,true,true,difference,&wave));
+        pn_device_ripple_body_push(0);build=reference_build;lookup=reference_lookup;
+        assert(pn_device_ripple_select(0x105,&build,&lookup) && difference[0]==(cycle?0xff:0xf0));
+        assert(pn_device_ripple_end());
+        difference[0]=0xff;difference[1]=0xf0;
+        assert(pn_device_ripple_begin_ex(&memory,&E0470_FULL_WAVEFORM,2,false,true,false,difference,&wave));
+        const EpdWaveformPhases *seq=e0470_waveform_phases(wave,2);
+        uint32_t to=0xffffffffu,from=0xffffff0fu;
+        memset(s_present,0,sizeof s_present);mark_present_line((uint8_t *)&to,(uint8_t *)&from,8);
+        s_present_for=difference;s_first_active_phases=NULL;
+        build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x102,&build,&lookup));
+        assert(difference[0]==(cycle?0xff:0xfe));
+        EpdRect area={W,H};
+        assert(leading_skip_frames(seq,difference,area)==28);
+        epd_leading_skip_discard();
+        assert(leading_skip_frames(seq,difference,area)==(cycle?28:17));
+        epd_set_leading_skip(false);
+        int first=s_leading_skip_enabled?leading_skip_frames(seq,difference,area):0;
+        int blacks=0;
+        for(int tick=first;tick<seq->phases;tick++){
+            build(lut,seq,tick);lookup((const uint32_t *)difference,out,lut,W);
+            blacks+=(out[0]&3)==1;
+        }
+        assert(first==0 && blacks==(cycle?0:11) && pn_device_ripple_end());
+        epd_set_leading_skip(true);
+    }
+    for(int tick_on=0;tick_on<2;tick_on++){
+        memset(difference,0xff,W*H);
+        for(unsigned i=0;i<256;i++)difference[i]=i;
+        assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,false,difference,&wave));
+        pn_device_ripple_lab_columns(PN_ORIENT_PORTRAIT,0,false,tick_on,false);
+        build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x105,&build,&lookup));
+        for(int t=0;t<37;t++){
+            build(lut,e0470_waveform_phases(wave,5),t);lookup((const uint32_t *)difference,out,lut,W);
+            for(unsigned i=0;i<256;i++){
+                unsigned value=(out[i/4]>>(2*(i%4)))&3;
+                if(i%17==0)assert(value==(unsigned)(tick_on && i==255 && t==33?2:0));
+                else assert(value==(unsigned)e0470_phase_action(e0470_waveform_phases(&E0470_WAVEFORM,5),t,i>>4,i&15));
+            }
+        }
+        assert(pn_device_ripple_end());
+    }
+    for(int y=0;y<H;y++)for(int x=0;x<W;x++)difference[(size_t)y*W+x]=(uint8_t)(x*7+y*17+(x>>5));
     // 检查各方向的相位起点、保持及末拍。/ Check phase offsets, holds and final ticks in each orientation.
     for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<2;rev++)for(int m=1;m<=2;m++){
         pn_ui_set_orientation((pn_orientation_t)o);
@@ -237,8 +510,7 @@ int main(void){
      // 失败的清理不信任账本。/ A failed clean distrusts the ledger.
      pn_device_ripple_ghost_clear();assert(pn_device_ripple_begin(&memory,&E0470_WAVEFORM,2,false,second,&wave) && !pn_device_ripple_end() && !pn_device_ripple_ghost_selective());
      (void)gl;free(copy);free(second);}
-    // 白推与平铺：帧比较记账；白推把账上保持纯白(0xFF)的像素改为0->15（原GL16仅白相），推后出账；账外与变化像素不受影响；平铺各行同一相位。
-    // White push and flat: frame comparison records the ledger; the white push turns ledger pixels staying pure white (0xFF) into 0->15 (white phases only in the original GL16) and removes them from the ledger; off-ledger and changed pixels are unaffected; flat applies one phase to every row.
+    // 白推必须显式选策略，补白不抹除清理风险 / Explicit push policy, independent cleanup risk
     {const EpdWaveformPhases *gl=e0470_waveform_phases(&E0470_WAVEFORM,5);size_t fb=(size_t)W*H/2;uint8_t *front=calloc(fb,1),*back=calloc(fb,1),*diff=aligned_alloc(16,(size_t)W*H);assert(front && back && diff);
      for(int f=0;f<gl->phases;f++)assert(e0470_phase_action(gl,f,15,0)!=1); // 0->15只有白相或保持 / 0->15 has only white or hold phases
      pn_device_ripple_ghost_forget();pn_device_ripple_ghost_note(front,back);
@@ -249,13 +521,21 @@ int main(void){
      pn_device_ripple_ghost_note(front,back);
      for(size_t i=0;i<(size_t)W*H;i++){diff[i]=0xFF;}diff[1]=0x0F; // 像素1本次变化(0->15之外的方向) / Pixel 1 changes this turn
      assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,false,true,diff,&wave));build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x100|5,&build,&lookup));
-     for(size_t i=0;i<(size_t)W*H;i++){bool pushed=i==0 || i==7 || i==(size_t)W+5 || i==(size_t)(H-1)*W+W-1;assert(diff[i]==(i==1?0x0F:pushed?0xF0:0xFF));}
-     assert(pn_device_ripple_end() && pn_device_ripple_ghost_selective());
-     // 推过的像素出账：再次白推时不再改写；本次变化的像素1入账。/ Pushed pixels leave the ledger: another push leaves them; pixel 1, changed this turn, joins it.
-     for(size_t i=0;i<(size_t)W*H;i++)diff[i]=0xFF;
-     assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,false,true,diff,&wave));build=reference_build;lookup=reference_lookup;assert(pn_device_ripple_select(0x100|5,&build,&lookup));
-     for(size_t i=0;i<(size_t)W*H;i++){assert(diff[i]==(i==1?0xF0:0xFF));}assert(pn_device_ripple_end());
-     // 正文即刻擦灰，下一页仅补一次。/ Erase gray now and follow up just once.
+     assert(diff[0]==0xff && diff[1]==0x0f && pn_device_ripple_end());
+     pn_device_ripple_ghost_clear();
+     memset(diff,0xf6,W*H);
+     assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
+     pn_device_ripple_body_push(1);build=reference_build;lookup=reference_lookup;
+     assert(pn_device_ripple_select(0x105,&build,&lookup) && pn_device_ripple_end());
+     memset(front,0xff,fb);memset(back,0xff,fb);front[0]=0;
+     pn_device_ripple_note_area(front,back,1,0,1,1);
+     memset(diff,0xff,W*H);
+     assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
+     pn_device_ripple_body_push(1);build=reference_build;lookup=reference_lookup;
+     assert(pn_device_ripple_select(0x105,&build,&lookup) && diff[0]==0xf0 && diff[1]==0xff && pn_device_ripple_end());
+     pn_device_ripple_finish(false,false);
+     assert(!pn_device_ripple_ghost_selective());
+     // 正文保留原灰阶，下一页仅补一次。/ Preserve the gray transition and follow up just once.
      for(int flat=0;flat<=1;flat++){
          pn_device_ripple_ghost_clear();
          for(int pass=0;pass<3;pass++){
@@ -267,41 +547,48 @@ int main(void){
              assert(pn_device_ripple_select(0x105,&build,&lookup));
              for(int r=0;r<H;r++)for(int c=0;c<W;c++){
                  bool skip=(r%4==1 && c%4==2) || (r%4==3 && c%4==0);
-                 assert(diff[r*W+c]==(pass==0?(skip?0xf6:0xf0):pass==2?0xff:r*W+c==0?0x0f:skip?0xff:0xf0));
+                 assert(diff[r*W+c]==(pass==0?0xf6:pass==2?0xff:r*W+c==0?0x0f:skip?0xff:0xf0));
              }
              assert(pn_device_ripple_end());
          }
      }
      // 核对正文全白和自适应覆盖率。/ Verify full and adaptive body coverage.
-     for(int policy=1;policy<=2;policy++)for(int from=2;from<=10;from+=4){
+     for(int policy=0;policy<=2;policy++)for(int from=1;from<=14;from++){
          pn_device_ripple_ghost_clear();
          memset(diff,0xf0+from,W*H);
          assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
          pn_device_ripple_body_push(policy);
          build=reference_build;lookup=reference_lookup;
          assert(pn_device_ripple_select(0x105,&build,&lookup));
+         for(int i=0;i<W*H;i++)assert(diff[i]==0xf0+from);
+         assert(pn_device_ripple_end());
+         memset(diff,0xff,W*H);
+         assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
+         pn_device_ripple_body_push(policy);
+         build=reference_build;lookup=reference_lookup;
+         assert(pn_device_ripple_select(0x105,&build,&lookup));
          int count=0;
          for(int r=0;r<8;r++)for(int c=0;c<8;c++)count+=diff[r*W+c]==0xf0;
-         assert(count==(policy==1?64:from==2?40:from==6?48:56));
+         assert(count==(policy==0?56:policy==1?64:from<=3?40:from<=7?48:56));
          assert(pn_device_ripple_end());
      }
-     // 三种方向、两种顺序与三种墨量；候选只用一次，不能覆盖新字。/ Test rotations, order and ink density. Never replay a push or overwrite fresh ink.
-     for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<2;rev++)for(int from=0;from<=12;from+=6){
+     // 三种方向、四种顺序与三种墨量；候选只用一次，不能覆盖新字。/ Test rotations, order and ink density. Never replay a push or overwrite fresh ink.
+     for(int o=0;o<PN_ORIENT_COUNT;o++)for(int rev=0;rev<4;rev++)for(int from=0;from<=12;from+=6){
          pn_device_ripple_ghost_clear();
          for(int pass=0;pass<3;pass++){
              memset(diff,pass?0xff:0xf0+from,W*H);
              if(pass==1)diff[123]=0x0f;
              assert(pn_device_ripple_begin_ex(&memory,&E0470_WAVEFORM,5,false,true,true,diff,&wave));
-             pn_device_ripple_lab_columns((pn_orientation_t)o,rev!=0);
+             pn_device_ripple_lab_columns((pn_orientation_t)o,rev,from==12,false,false);
              build=reference_build;lookup=reference_lookup;
              assert(pn_device_ripple_select(0x100|5,&build,&lookup));
              for(int r=0;r<H;r++)for(int c=0;c<W;c++){
                  int x=o==PN_ORIENT_PORTRAIT?H-1-r:o==PN_ORIENT_LANDSCAPE_R?c:W-1-c;
                  int level=x*4/(o==PN_ORIENT_PORTRAIT?H:W);
-                 if(rev)level=3-level;
+                 level=(level+rev)%4;
                  static const unsigned rank[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
-                 unsigned limit=level==0?0:level==1?14:level==3?16:10+from/3;
-                 unsigned expected=pass==0?0xf0+from:pass==2?0xff:r*W+c==123?0x0f:rank[r%4][c%4]<limit?0xf0:0xff;
+                 bool chosen=from==12 || rank[r%4][c%4]<14;
+                 unsigned expected=pass==0?(chosen && !(level&1)?0xf0:0xf0+from):pass==2?0xff:r*W+c==123?0x0f:chosen && level<2?0xf0:0xff;
                  assert(diff[r*W+c]==expected);
              }
              assert(pn_device_ripple_end());
@@ -322,14 +609,14 @@ int main(void){
      assert(!memcmp(carrier->luts,full->luts,(size_t)full->phases*64u));build=reference_build;lookup=reference_lookup;
      assert(pn_device_ripple_select(0x100|2,&build,&lookup));build(lut,carrier,0);lookup((const uint32_t *)difference,out,lut,W);assert(pn_device_ripple_end());}
     // 平铺48相选择性GC16清理（direct-clean，用于直接/高清/极速的周期清理）：
-    // 经 ghost_note 记账后（含极速DU翻页），未变背景灰阶(13->13、12->12)全程输出0保持不闪，仅账上曾脏与本页变化像素走完整48相GC16。
+    // 经 ghost_note 记账后（含极速 FOLLOW翻页），未变背景灰阶(13->13、12->12)全程输出0保持不闪，仅账上曾脏与本页变化像素走完整48相GC16。
     // Flat 48-phase selective GC16 clean (direct-clean for direct/crisp/fast periodic cleans):
-    // after ghost_note recording (including fast-du turns), untouched gray background pixels (13->13, 12->12) output 0 (HOLD) across all 48 phases while ledger and changed pixels run full 48-phase GC16.
+    // after ghost_note recording (including fast FOLLOW turns), untouched gray background pixels (13->13, 12->12) output 0 (HOLD) across all 48 phases while ledger and changed pixels run full 48-phase GC16.
     {const EpdWaveformPhases *full=e0470_waveform_phases(&E0470_FULL_WAVEFORM,2);assert(full && full->phases==48);
      size_t fb=(size_t)W*H/2;uint8_t *front=malloc(fb),*back=malloc(fb),*diff=aligned_alloc(16,(size_t)W*H);assert(front && back && diff);
-     pn_device_ripple_memory_t flat_mem={.tables=memory.tables,.rows={NULL,NULL}}; // 平铺不需要行段表 / Flat needs no row-run buffers
+     pn_device_ripple_memory_t flat_mem={.table_capacity=15,.tables=memory.tables,.rows={NULL,NULL}}; // 平铺不需要行段表 / Flat needs no row-run buffers
      pn_device_ripple_ghost_clear();assert(pn_device_ripple_ghost_selective());
-     // 模拟静态灰底(0xDD/0xCC)上某几处文字在极速DU页变化后又擦回背景色 / Simulate text pixels changing on static gray paper (0xDD/0xCC) during a fast-du turn
+     // 模拟静态灰底(0xDD/0xCC)上某几处文字在极速 FOLLOW页变化后又擦回背景色 / Simulate text pixels changing on static gray paper (0xDD/0xCC) during a fast FOLLOW turn
      memset(back,0xDD,fb);memcpy(front,back,fb);
      const size_t dirty_px[]={0,1,13,W+7,(size_t)100*W+500};
      for(size_t i=0;i<5;i++){size_t q=dirty_px[i];front[q/2]=(uint8_t)((q&1u)?(front[q/2]&0x0Fu):(front[q/2]&0xF0u));}

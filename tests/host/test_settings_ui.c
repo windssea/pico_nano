@@ -18,10 +18,18 @@ static pn_status_t present(void *,const pn_frame_t *,pn_refresh_t);
 static bool lab_cancel_idle(void *ctx){(void)ctx;return true;}
 static pn_refresh_t lab_profiles[21];
 static unsigned lab_count;
+static int lab_fail=-1;
+static uint8_t lab_snapshot[684*1216/2];
 static pn_status_t lab_present(void *ctx,const pn_frame_t *frame,pn_refresh_t profile){
     assert(pn_cancel_checkpoint()==PN_OK);
+    if(pn_lab_profile_valid(profile)){
+        if(pn_lab_stage(profile)==PN_LAB_REFERENCE)assert(!memcmp(lab_snapshot,frame->pixels,sizeof lab_snapshot));
+        if(pn_lab_stage(profile)==PN_LAB_NEXT)assert(memcmp(lab_snapshot,frame->pixels,sizeof lab_snapshot));
+        memcpy(lab_snapshot,frame->pixels,sizeof lab_snapshot);
+    }
     assert(lab_count<21);lab_profiles[lab_count++]=profile;
-    if(ctx && profile!=PN_REFRESH_GC16)return PN_IO;
+    if(pn_lab_profile_valid(profile) && (int)pn_lab_stage(profile)==lab_fail)return PN_IO;
+    if(ctx && pn_lab_profile_valid(profile) && pn_lab_stage(profile)!=PN_LAB_SEED)return PN_IO;
     return present(NULL,frame,profile);
 }
 static unsigned last_sens_ink;
@@ -40,8 +48,8 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
     assert(count>0 && count<=32);
     int min_x[32],max_x[32],min_y[32],max_y[32];
     for(size_t i=0;i<count;i++){min_x[i]=9999;max_x[i]=-1;min_y[i]=9999;max_y[i]=-1;}
-    for(int y=0;y<1216;y+=2){
-        for(int x=0;x<684;x+=2){
+    for(int y=0;y<pn_ui_height();y+=2){
+        for(int x=0;x<pn_ui_width();x+=2){
             int h=pn_settings_ui_hit(ui,x,y);
             if(h<0)continue;
             int found=-1;
@@ -54,7 +62,7 @@ static void scan_settings_hitboxes(const pn_settings_ui_t *ui,const int *expecte
         }
     }
     for(size_t i=0;i<count;i++){
-        assert(min_x[i]>=0 && max_x[i]<684 && min_y[i]>=0 && max_y[i]<1216);
+        assert(min_x[i]>=0 && max_x[i]<pn_ui_width() && min_y[i]>=0 && max_y[i]<pn_ui_height());
         assert(max_x[i]-min_x[i]+2>=36 && max_y[i]-min_y[i]+2>=36);
         int cmd=expected[i];
         bool is_top_tab=(cmd>=PN_SETUI_KEYS_TAB && cmd<PN_SETUI_KEYS_TAB+4)
@@ -551,18 +559,61 @@ int main(int argc,char **argv){
     }
     assert(pn_settings_ui_hit(&ui,300,1012)==PN_SETUI_LAB);
     assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB,present,NULL));
-    const int lab_commands[]={PN_SETUI_BACK,PN_SETUI_LAB_MODE,PN_SETUI_LAB_MODE+1,PN_SETUI_LAB_MODE+2,PN_SETUI_LAB_PAGES,PN_SETUI_LAB_SWAP,PN_SETUI_LAB_RUN,PN_SETUI_LAB_REF};
-    scan_settings_hitboxes(&ui,lab_commands,sizeof lab_commands/sizeof *lab_commands);
+    const int lab_commands[]={PN_SETUI_BACK,PN_SETUI_LAB_MODE,PN_SETUI_LAB_MODE+1,PN_SETUI_LAB_MODE+2,PN_SETUI_LAB_PAGES,PN_SETUI_LAB_SWAP,PN_SETUI_LAB_RUN,PN_SETUI_LAB_REF,PN_SETUI_LAB_GROUP};
+    assert(pn_settings_ui_showing_lab(&ui));
+    for(int o=0;o<PN_ORIENT_COUNT;o++){
+        pn_ui_set_orientation((pn_orientation_t)o);
+        scan_settings_hitboxes(&ui,lab_commands,sizeof lab_commands/sizeof *lab_commands);
+        assert(pn_settings_ui_hit(&ui,40,pn_ui_height()-98)<0);
+        assert(pn_settings_ui_hit(&ui,40,pn_ui_height()-99)==PN_SETUI_LAB_GROUP);
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(PN_LAB_GROUP_COUNT==10 && PN_LAB_FOLLOW_GC==2 && PN_LAB_FOLLOW_48==3);
+    assert(pn_lab_profile_valid(pn_lab_profile(PN_LAB_GROUP_COUNT-1,3,PN_LAB_REFERENCE)));
+    assert(!pn_lab_profile_valid(pn_lab_profile(PN_LAB_GROUP_COUNT,0,PN_LAB_BLANK)));
+    for(int group=1;group<=PN_LAB_GROUP_COUNT;group++){
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_GROUP,present,NULL));
+        lab_count=0;
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+        bool writing=group==PN_LAB_WRITE37 || group==PN_LAB_WRITE48 || group==PN_LAB_FOLLOW_48;
+        if(writing)assert(lab_profiles[0]==pn_lab_profile(group,0,PN_LAB_BLANK));
+        assert(lab_count==2u+writing);
+        assert(lab_profiles[writing]==pn_lab_profile(group%PN_LAB_GROUP_COUNT,0,PN_LAB_SEED));
+        assert(lab_profiles[writing+1]==pn_lab_profile(group%PN_LAB_GROUP_COUNT,0,PN_LAB_FIRST));
+        if(group==PN_LAB_FOLLOW_GC || group==PN_LAB_FOLLOW_48){
+            assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+            assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+            assert(lab_count==3u+writing && lab_profiles[writing+2]==pn_lab_profile(group,0,PN_LAB_NEXT));
+            assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+            assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL));
+            assert(lab_count==4u+writing && lab_profiles[writing+3]==pn_lab_profile(group,0,PN_LAB_REFERENCE));
+        }
+    }
     for(int i=0;i<3;i++){
         assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_MODE+i,present,NULL));
         lab_count=0;
         assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
-        assert(lab_count==3 && lab_profiles[0]==PN_REFRESH_GC16 && lab_profiles[1]==lab_profiles[2] && lab_profiles[2]==(i==1?PN_REFRESH_LAB_REVERSED:PN_REFRESH_LAB_FORWARD));
-        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,present,NULL));
+        assert(lab_count==2 && lab_profiles[0]==pn_lab_profile(0,i,PN_LAB_SEED) && lab_profiles[1]==pn_lab_profile(0,i,PN_LAB_FIRST));
+        assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
+        if(i!=1){
+            assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+            assert(lab_count==3 && lab_profiles[2]==pn_lab_profile(0,i,PN_LAB_NEXT));
+        }
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL));
+        assert(lab_profiles[lab_count-1]==pn_lab_profile(0,i,PN_LAB_REFERENCE));
         assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_SWAP,present,NULL));
     }
     lab_count=0;
     assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,&ui)==PN_IO && lab_count==3 && lab_profiles[2]==PN_REFRESH_GC16);
+    // 底图与同图参考失败都必须废弃本轮 / A failed seed or reference aborts the round
+    lab_count=0;lab_fail=PN_LAB_SEED;
+    assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL)==PN_IO && lab_count==2);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL)==PN_EMPTY);
+    lab_fail=PN_LAB_REFERENCE;
+    assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+    assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL)==PN_IO);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL)==PN_EMPTY);
+    lab_fail=-1;
     // 只整刷一次底图，暂停和继续都不增加扫描。/ One seed only, with no scans for pausing or resuming.
     assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_PAGES,present,NULL));
     lab_count=0;
@@ -573,7 +624,7 @@ int main(int argc,char **argv){
         assert(!pn_settings_ui_tick(&ui,lab_present,NULL));
         assert(pn_cancel_checkpoint()==PN_CANCELLED);
         pn_cancel_leave(&idle);
-        assert(lab_count==(unsigned)page+1 && lab_profiles[0]==PN_REFRESH_GC16 && lab_profiles[page]==PN_REFRESH_LAB_REVERSED);
+        assert(lab_count==(unsigned)page+1 && lab_profiles[0]==pn_lab_profile(0,3,PN_LAB_SEED) && lab_profiles[page]==pn_lab_profile(0,3,page==1?PN_LAB_FIRST:PN_LAB_NEXT));
         if(page==5 || page==10 || page==20)assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
     }
     lab_count=0;
@@ -913,6 +964,44 @@ int main(int argc,char **argv){
     assert(pn_settings_ui_open(&ui,&pool,NULL,NULL,present,NULL)==PN_OK && ui.flags==0 && ui.auto_lock_minutes==PN_AUTO_LOCK_DEFAULT_MIN && pn_settings_ui_event(&ui,PN_SETUI_TOGGLE,present,NULL)==PN_UNSUPPORTED && ui.flags==0);
     assert(pn_settings_ui_event(&ui,PN_SETUI_LOCK,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_AUTO_LOCK+0,present,NULL)==PN_UNSUPPORTED && ui.auto_lock_minutes==PN_AUTO_LOCK_DEFAULT_MIN);pn_settings_ui_close(&ui);
     assert(pn_settings_ui_open(&ui,&pool,NULL,NULL,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_COLUMNS+1,present,NULL)==PN_UNSUPPORTED && ui.shelf.columns==3);pn_settings_ui_close(&ui);
+    // 按真实方向重开画布，检查标题留白、四区轮换和首擦直接整刷。/ Reopen at native size and check title gutters, rotation and a direct first-pass reference.
+    for(int o=0;o<PN_ORIENT_COUNT;o++){
+        pn_ui_set_orientation((pn_orientation_t)o);
+        assert(!pn_settings_ui_open(&ui,&pool,NULL,NULL,present,NULL));
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_REFRESH,present,NULL));
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB,present,NULL));
+        for(int i=0;i<2;i++)assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_GROUP,present,NULL));
+        assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_MODE+2,present,NULL));
+        unsigned ink[4]={0};
+        for(unsigned rev=0;rev<4;rev++){
+            if(rev)assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_SWAP,present,NULL));
+            lab_count=0;
+            assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL));
+            assert(lab_count==2 && lab_profiles[1]==pn_lab_profile(PN_LAB_FOLLOW_GC,rev,PN_LAB_FIRST));
+            pn_frame_t shot;
+            assert(pn_frame_bind(&shot,lab_snapshot,sizeof lab_snapshot,pn_ui_width(),pn_ui_height()));
+            int width=shot.width/4;
+            for(int col=0;col<4;col++){
+                unsigned count=0;
+                for(int y=201;y<259;y++)for(int x=0;x<width;x++)if(pn_frame_get(&shot,col*width+x,y)<15){
+                    assert(x>=8 && x<width-8 && y>205 && y<255);
+                    count++;
+                }
+                assert(count);
+                if(!rev)ink[col]=count;
+                else assert(count==ink[(col+rev)%4]);
+            }
+            assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL));
+            assert(lab_count==3 && lab_profiles[2]==pn_lab_profile(PN_LAB_FOLLOW_GC,rev,PN_LAB_REFERENCE));
+        }
+        lab_fail=PN_LAB_FIRST;lab_count=0;
+        assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_RUN,lab_present,NULL)==PN_IO);
+        assert(lab_count==3 && lab_profiles[2]==PN_REFRESH_GC16);
+        assert(pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,lab_present,NULL)==PN_EMPTY);
+        lab_fail=-1;
+        pn_settings_ui_close(&ui);
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
     /* 打开时逐分配失败回收。/ Every allocation failure during open recovers. */
     pn_pool_t probe;assert(!pn_pool_init(&probe,2u*1024u*1024u,NULL,NULL,NULL));assert(pn_settings_ui_open(&ui,&probe,&media,root,present,NULL)==PN_OK);size_t attempts=probe.attempts;pn_settings_ui_close(&ui);
     for(size_t fail=1;fail<=attempts;fail++){assert(!pn_pool_init(&probe,2u*1024u*1024u,NULL,NULL,NULL));probe.fail_at=fail;pn_status_t s=pn_settings_ui_open(&ui,&probe,&media,root,present,NULL);if(s==PN_OK)pn_settings_ui_close(&ui);else assert(!ui.impl);assert(!probe.used && !probe.live);}

@@ -10,6 +10,8 @@ static uint8_t saved[E0470_GL16_FRAMES*16*4];
 int main(void){
     e0470_waveform_init();
     const EpdWaveformPhases *gl=e0470_waveform_phases(&E0470_WAVEFORM,5),*gc=e0470_waveform_phases(&E0470_WAVEFORM,2),*du=e0470_waveform_phases(&E0470_WAVEFORM,1);
+    assert(gl && gl->phases==37);
+    for(int phase=0;phase<37;phase++)assert(e0470_phase_action(gl,phase,15,15)==(phase==33?2:0));
     assert(gl && gl->phases==E0470_GL16_FRAMES);memcpy(saved,gl->luts,sizeof saved);
     // 阅读清理可借用现成48相原表，普通对齐表仍独立。/ Reading cleans may borrow the existing 48-phase table while the ordinary aligned table remains independent.
     const EpdWaveformPhases *full_gc=e0470_waveform_phases(&E0470_FULL_WAVEFORM,2);

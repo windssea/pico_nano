@@ -30,7 +30,8 @@ unsigned pn_settings_scan_enabled(void);
 unsigned pn_settings_white_push(void);
 #define PN_SETUI_LAB 1300 ///< 打开刷新实验室 / Open refresh lab
 #define PN_SETUI_LAB_MODE 1301 ///< 1301..1303 四档、文字、错行 / Four levels, text, staggered text
-#define PN_SETUI_LAB_SWAP 1304 ///< 反转四档顺序 / Reverse coverage order
+#define PN_SETUI_LAB_GROUP 1308 ///< 切换实验 / Cycle experiments
+#define PN_SETUI_LAB_SWAP 1304 ///< 轮换四栏 / Rotate columns
 #define PN_SETUI_LAB_RUN 1305 ///< 重做标准对比 / Repeat controlled comparison
 #define PN_SETUI_LAB_PAGES 1307 ///< 连续翻页对照 / Continuous page comparison
 #define PN_SETUI_LAB_REF 1306 ///< 同图整刷参考 / Full refresh reference
@@ -374,3 +375,6 @@ void pn_settings_ui_set_font_catalog(pn_settings_ui_t *,pn_media_t *,const char 
 void pn_settings_ui_set_wallpaper_dir(pn_settings_ui_t *ui,pn_media_t *media,const char *directory);
 /// 可选注入独立首页横幅介质与目录，用于“正在阅读上方背景”选图列表（不持长期租约）。/ Optionally provide dedicated Home banner media and directory for the banner picker (no long-lived leases).
 void pn_settings_ui_set_banner_dir(pn_settings_ui_t *ui,pn_media_t *media,const char *directory);
+
+/// 刷新实验室不插入反馈帧 / Suppress feedback frames in the refresh lab
+bool pn_settings_ui_showing_lab(const pn_settings_ui_t *);

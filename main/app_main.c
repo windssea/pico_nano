@@ -347,6 +347,9 @@ static uint64_t reader_turn_steps; ///< 当前NEXT实际推进次数，用于区
 static const char *reader_turn_phase="prepare"; ///< 仅借静态诊断标签，不持有解析对象 / Borrow only a static diagnostic label, never a parser object
 static bool reader_prefetch_batch; ///< 空闲预排批次中的诊断归并 / Diagnostic aggregation during an idle prefetch batch
 static uint64_t reader_turn_started; ///< 原请求的单调计时 / Monotonic time of the original request
+static atomic_bool keep_candidates; ///< 同一阅读会话中的覆盖层 / Overlay in the same reading session
+static unsigned reading_generation; ///< 产品任务会话序号 / Product task session generation
+static atomic_uint turn_scope; ///< 仅白底正文翻页非零 / Nonzero only for white prose turns
 static atomic_bool reading_presentation; ///< 此次显示的用途，独立于输入页面状态 / Purpose of this presentation, independent of input view state
 static atomic_bool reading_background; ///< 当前阅读页是否启用静态阅读背景，供内容风险判断排除未变底纹 / Whether the active reading page uses a static paper background so unchanged artwork is excluded from content-risk cleans
 static atomic_bool sudoku_presentation; ///< 已知游戏帧只更新变化像素，退出另走整屏清理 / Known game frames update changed pixels; exit cleans the full screen separately
@@ -643,8 +646,19 @@ static void profile_task_stacks(const char *phase){
 }
 #endif
 #if defined(ESP_PLATFORM)
-/// 水波纹常驻内存：8张片内LUT与两方向行段表，产品任务首次选用时分配，显示任务只读。
-/// Resident ripple memory: eight internal LUTs and per-direction row runs, allocated by the product task on first use and only read by the display task.
+/// 临时借用 15/8/1 张表 / Borrow 15/8/1 LUTs per scan
+static void *ripple_allocate(size_t bytes){
+    return heap_caps_aligned_alloc(16,bytes,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+}
+static unsigned lab_session; ///< 仅显示任务使用，零表示无效 / Display owner only, zero invalidates
+static bool panel_deep_write; ///< 当前画面是否由深墨波形（GC16 或 48 相高清）写入，仅显示任务维护 / Whether the current panel frame came from a deep-ink write (GC16 or 48-phase crisp), owned by display task
+/// 逻辑区域转换至物理账本 / Map logical bounds onto the physical ledger
+static void note_region(int x,int y,int w,int h){
+    pn_orientation_t o=pn_ui_orientation();
+    if(o==PN_ORIENT_PORTRAIT)pn_device_ripple_note_area(hardware.framebuffer,hardware.hl.back_fb,y,684-x-w,h,w);
+    else if(o==PN_ORIENT_LANDSCAPE_R)pn_device_ripple_note_area(hardware.framebuffer,hardware.hl.back_fb,x,y,w,h);
+    else pn_device_ripple_note_area(hardware.framebuffer,hardware.hl.back_fb,1216-x-w,684-y-h,w,h);
+}
 static pn_device_ripple_memory_t ripple_memory;
 /// 行段表开机时一次分配，避免运行中切碎PSRAM大块（大图解码需要连续大块）；片内LUT只在扫描期间临时借用，传书等不再因片内不足失败。
 /// Row runs are allocated once at boot so they never fragment large PSRAM blocks later (big image decodes need them); internal LUTs are borrowed only during a scan so transfers no longer fail on internal shortages.
@@ -671,9 +685,22 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     content_area=(pn_feedback_box_t){0};settle_recoverable=false;
     int root_direction=atomic_exchange(&root_effect_direction,0);(void)root_direction;
 #ifdef CONFIG_PN_TEST_CONSOLE
-    bool lab=profile==PN_REFRESH_LAB_REVERSED || profile==PN_REFRESH_LAB_FORWARD;
+    bool lab=pn_lab_profile_valid(profile);
 #else
     const bool lab=false;
+#endif
+#ifdef ESP_PLATFORM
+    unsigned group=lab?(profile-PN_REFRESH_LAB_BASE)/20u:0;
+    unsigned rotation=lab?(profile-PN_REFRESH_LAB_BASE)/5u%4u:0;
+    unsigned session=1+group*4+rotation+4u*PN_LAB_GROUP_COUNT*pn_ui_orientation();
+    pn_lab_stage_t stage=lab?pn_lab_stage(profile):PN_LAB_BLANK;
+    bool writing=pn_lab_writes_seed(group);
+    bool lab_follow=lab && stage==PN_LAB_FIRST && pn_lab_uses_follow(group);
+    bool lab_gc=lab && (stage==PN_LAB_BLANK || stage==PN_LAB_REFERENCE || (stage==PN_LAB_SEED && !writing));
+    bool start=stage==PN_LAB_BLANK || (stage==PN_LAB_SEED && !writing);
+    bool valid_round=start || lab_session==session;
+    lab_session=0;
+    if(lab_gc)profile=PN_REFRESH_GC16;
 #endif
     bool reading_exit=profile==PN_REFRESH_EXIT_GC16;
     // 水波纹只在已知参考的正文翻页执行；其余情况按普通GL16显示，不让特效阻塞翻页。
@@ -691,12 +718,27 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     // 先转换到前缓冲，再与后缓冲（已显示参考）比较；未知参考时不比较。/ Convert into the front buffer first, then compare with the back buffer (shown reference); skip comparison without a known reference.
     pn_status_t converted=pn_device_frame_copy(frame,hardware.framebuffer,684u*1216u/2u);if(converted!=PN_OK)return converted;
 #if defined(CONFIG_PN_UI_FOLLOW) && CONFIG_PN_UI_FOLLOW
-    if(atomic_exchange(&list_unknown,false))panel_known=false;
+    if(atomic_exchange(&list_unknown,false)){
+        panel_known=false;
+#ifdef ESP_PLATFORM
+        panel_deep_write=false;
+#endif
+    }
 #endif
     uint64_t converted_at=now_ms();(void)converted_at;
     pn_device_box_t dirty={0};uint8_t dirty_rows[PN_DEVICE_ROW_MASK_BYTES];bool known=panel_known && pn_device_frame_dirty_mask(hardware.framebuffer,hardware.hl.back_fb,684u*1216u/2u,8,&dirty,dirty_rows,sizeof dirty_rows)==PN_OK;
     EpdRect changed={.x=dirty.x,.y=dirty.y,.width=dirty.width,.height=dirty.height};
     uint64_t dirty_at=now_ms();(void)dirty_at;
+#ifdef ESP_PLATFORM
+    if(lab && (!known || !valid_round || atomic_load(&deep_clean_pending) || (stage==PN_LAB_REFERENCE && changed.width))){
+        pn_device_ripple_scope(0);
+        return PN_IO;
+    }
+    unsigned purpose=atomic_load(&turn_scope);
+    if(lab)pn_device_ripple_scope(0x10000u+session);
+    else if(!known || fast_turn || reading_exit || !atomic_load(&keep_candidates) || root_direction || atomic_load(&shelf_flip))pn_device_ripple_scope(0);
+    else if(purpose)pn_device_ripple_scope(purpose+pn_settings_white_push());
+#endif
     if(profile==PN_REFRESH_GL16 && known && !changed.width && !atomic_load(&deep_clean_pending))return PN_OK;
     enum EpdDrawMode mode=(reading_exit || profile==PN_REFRESH_GC16)?MODE_GC16:MODE_GL16;
     // 风险或累计满额时在本次提交选择现有GC16，保持目标帧。/ Select existing GC16 within this submission for risk or accumulated limits, preserving the target frame.
@@ -739,7 +781,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     const EpdWaveform *ripple_wave=NULL;
     bool clean_wanted=ripple_clean || mode==MODE_GC16;
     // 用户设定的周期清屏覆盖所有像素，即使此前白推已将像素移出账本。/ An explicitly requested reading clean drives even pixels retired by earlier white pushes.
-    if(body_refresh && profile==PN_REFRESH_GC16)pn_device_ripple_ghost_forget();
+    if(!known || (body_refresh && profile==PN_REFRESH_GC16))pn_device_ripple_ghost_forget();
     // 正文直接/高清/水波纹普通页启用跨页残影账本静默白推（0→15纯白相，无黑闪）；
     // 平铺与水波纹都保留既有扫描顺序；明确请求的周期清屏驱动全部像素，内容触发的清理可按账本选择。
     // Direct/crisp/ripple ordinary reading turns enable per-pixel ghost-ledger white-push (0->15 pure white phases, no dark flash);
@@ -747,28 +789,41 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     bool flat_engine=!ripple_turn && body_refresh && known && !deep_clean && !reading_exit && (!fast_turn || mode==MODE_GC16);
     bool root_effect=root_direction && !body_refresh && !game_refresh && !maintenance_plan.regional && mode==MODE_GL16;
     if(root_effect)ripple_reverse=root_direction>0;
-    bool use_engine=(((ripple_turn || flat_engine) && body_refresh) || root_effect) && known && !deep_clean && !reading_exit;
-    bool white_push=use_engine && !root_effect && !clean_wanted && pn_device_ripple_ghost_selective();
+    bool use_engine=!lab_gc && (((ripple_turn || flat_engine) && body_refresh) || root_effect) && known && !deep_clean && !reading_exit;
+    bool lab_push=lab && (group<=PN_LAB_FULL || lab_follow);
+    bool white_push=(lab?lab_push:purpose!=0) && use_engine && !root_effect && !clean_wanted && pn_device_ripple_ghost_selective();
     int ripple_mode=clean_wanted?MODE_GC16:MODE_GL16;
     const EpdWaveform *crisp_wave=pn_device_wave_full_aligned()?pn_device_wave_full_aligned():&E0470_FULL_WAVEFORM;
     const EpdWaveform *engine_source=(flat_engine && !clean_wanted && crisp_turn)?crisp_wave:hardware.hl.waveform;
     unsigned motion=0;
     if(ripple_turn && body_refresh && !lab)motion=pn_settings_scan_enabled()==1?2:1;
-    if(use_engine && !ripple_memory.tables)ripple_memory.tables=heap_caps_aligned_alloc(16,(flat_engine?1u:motion>=2?PN_SWEEP_BANDS:PN_RIPPLE_BANDS)*1024u,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    bool rippling=use_engine && pn_device_ripple_begin_motion(motion,&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
+    bool tick_group=group==PN_LAB_TICK_OFF || group==PN_LAB_TICK_ON;
+    if(lab && !lab_gc){
+        bool use48=(stage==PN_LAB_SEED && (group==PN_LAB_WRITE48 || group==PN_LAB_FOLLOW_48)) || (stage!=PN_LAB_SEED && group==PN_LAB_ERASE48);
+        engine_source=tick_group?&E0470_WAVEFORM:use48?pn_device_wave_full_aligned():pn_device_wave_aligned();
+    }
+    unsigned requested=flat_engine?1:motion==2?PN_SWEEP_BANDS:PN_RIPPLE_BANDS;
+    bool allocated=use_engine && pn_device_ripple_allocate(&ripple_memory,&motion,&flat_engine,ripple_reverse,ripple_allocate);
+    if(use_engine && requested!=ripple_memory.table_capacity)
+        ESP_LOGW(TAG,"LUT requested=%u actual=%u largest=%u",requested,ripple_memory.table_capacity,(unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+    bool rippling=allocated && pn_device_ripple_begin_motion(motion,&ripple_memory,engine_source,ripple_mode,ripple_reverse,flat_engine,white_push,hardware.hl.difference_fb,&ripple_wave);
 #ifdef CONFIG_PN_TEST_CONSOLE
-    if(lab && rippling)
-        pn_device_ripple_lab_columns(pn_ui_orientation(),profile==PN_REFRESH_LAB_REVERSED);
+    if(lab && rippling)pn_device_ripple_lab_columns(pn_ui_orientation(),rotation,group==PN_LAB_FULL,group==PN_LAB_TICK_ON,lab_follow);
+    if(lab)ESP_LOGI(TAG,"lab group=%u rotation=%u stage=%u source=%s phases=%d skip=0",group,rotation,(unsigned)stage,lab_gc?"GC16":tick_group?"unaligned-37":"aligned",lab_gc?48:rippling?pn_device_ripple_ticks():0);
 #endif
     const bool body_push=body_refresh && !lab && rippling && white_push;
+    const bool body_follow=body_push && panel_deep_write;
     unsigned push=pn_settings_white_push();
-    if(body_push)pn_device_ripple_body_push(push);
-    bool lab_valid=!lab || (rippling && white_push && !clean_wanted);
+    if(body_push){
+        pn_device_ripple_body_push(push);
+        if(body_follow)pn_device_ripple_body_follow();
+    }
+    bool lab_valid=!lab || lab_gc || (rippling && !clean_wanted && (!lab_push || white_push));
     selective_clean=rippling && clean_wanted && pn_device_ripple_ghost_selective();
-    if(!rippling && ripple_memory.tables){heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;}
+    if(!rippling && ripple_memory.tables){heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;ripple_memory.table_capacity=0;}
     bool white_cleaned=false;
     // 非账本驱动的普通显示先比较目标帧与已显示参考，把将变化的像素记入账本。/ Non-engine draws record the pixels about to change by comparing target with the shown reference.
-    if(known && !rippling)pn_device_ripple_ghost_note(hardware.framebuffer,hardware.hl.back_fb);
+    if(known && !rippling && mode==MODE_GL16)note_region(changed.x,changed.y,changed.width,changed.height);
 #else
     (void)ripple_reverse;(void)ripple_turn;(void)crisp_turn;(void)fast_turn;bool white_cleaned=false;
 #endif
@@ -791,10 +846,42 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         // Ordinary turns use ledger white pushes; scheduled cleans use the full GC16 transitions.
         const EpdWaveform *saved=hardware.hl.waveform;hardware.hl.waveform=ripple_wave;
         // 补白改变差分索引，不能沿用改写前的跳相缓存。/ Pushes change transition indices, invalidating cached leading holds.
-        if(body_push)epd_set_leading_skip(false);
+        epd_set_leading_skip(false);
+        const bool want_follow=lab_follow || body_follow;
+#ifdef CONFIG_PN_TEST_CONSOLE
+        uint64_t gl_start=want_follow?now_ms():0;
+#endif
         result=epd_hl_update_screen_full(&hardware.hl,(enum EpdDrawMode)ripple_mode,25);
-        if(body_push)epd_set_leading_skip(true);
+        bool follow_ran=false;
+        if(want_follow){
+            // 同一上电窗口内重扫相同目标，首擦失败绝不追加；无深黑转白像素时跳过二次扫描。
+            // Repeat the identical target on powered rails only after a successful first pass; skip when no deep-black pixels erased to white.
+#ifdef CONFIG_PN_TEST_CONSOLE
+            uint64_t gl_end=now_ms();
+#endif
+            bool needed=result==EPD_DRAW_SUCCESS && lab_valid && pn_device_ripple_follow_needed();
+            if(needed){
+                if(pn_device_ripple_follow_begin()){
+                    follow_ran=true;
+                    hardware.hl.waveform=&E0470_FOLLOW_WAVEFORM;
+                    read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);
+                    result=epd_hl_update_screen_full(&hardware.hl,MODE_DU,25);
+                    read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
+                }else if(lab_follow)lab_valid=false;
+            }else if(lab_follow && result!=EPD_DRAW_SUCCESS)lab_valid=false;
+#ifdef CONFIG_PN_TEST_CONSOLE
+            if(lab_follow)ESP_LOGI(TAG,"lab group=%u gl37_ms=%llu follow_ms=%llu frames=%u status=%u",group,
+                     (unsigned long long)(gl_end-gl_start),(unsigned long long)(follow_ran?now_ms()-gl_end:0),
+                     follow_ran?8u:0u,(unsigned)result);
+            else ESP_LOGI(TAG,"body_follow gl_ms=%llu follow_ms=%llu ran=%d status=%u",
+                     (unsigned long long)(gl_end-gl_start),(unsigned long long)(follow_ran?now_ms()-gl_end:0),
+                     (int)follow_ran,(unsigned)result);
+#endif
+        }
+        (void)follow_ran;
+        epd_set_leading_skip(true);
         hardware.hl.waveform=saved;
+        // 同步驱动已等待两个供数任务，至此才可释放表。/ The synchronous driver has joined both producers before release.
         if(!pn_device_ripple_end() && result==EPD_DRAW_SUCCESS)result=EPD_DRAW_LOOKUP_NOT_IMPLEMENTED;
         mode=(enum EpdDrawMode)ripple_mode;
         reason=ripple_mode==MODE_GC16?(flat_engine?"direct-clean":"ripple-clean"):flat_engine?(crisp_turn?"crisp-48":"direct-wp"):root_effect?"root-ripple":"ripple";
@@ -806,14 +893,14 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
                 {"scan-wp875","scan-full","scan-adaptive"},
                 {"crisp-wp875","crisp-full","crisp-adaptive"}
             };
-            reason=names[crisp_turn?3:motion][push];
+            static const char *const follow_names[]={"direct-follow3w","ripple-follow3w","scan-follow3w","crisp-follow3w"};
+            reason=follow_ran?follow_names[crisp_turn?3:motion]:names[crisp_turn?3:motion][push];
         }else if(clean_wanted && motion==2)reason="scan-clean";
 #endif
-        heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;
+        heap_caps_free(ripple_memory.tables);ripple_memory.tables=NULL;ripple_memory.table_capacity=0;
     }
     else if(fast_turn && body_refresh && known && !deep_clean && mode==MODE_GL16){
-        // 极速翻页：20相DU快速扫描，翻页时间近乎减半；DU同色项全0不触及未变背景，变化像素已由上方ghost_note记入账本供下次选择性GC16清理。
-        // Fast turn: 20-phase DU fast scan (~2x faster); DU same-color entries are all-zero so untouched backgrounds stay still while changed pixels remain on the ghost ledger for selective GC16 cleaning.
+        // 极速使用八帧 FOLLOW，DU 仅为模式编号。/ Fast scan uses eight-frame FOLLOW with the DU mode ID.
         const int uw=pn_ui_width(),uh=pn_ui_height();
         const int footer_band=pn_ui_landscape()?uh-60:PN_READER_FOOTER_BAND_Y;
         bool footer=changed.width && changed.y+changed.height>footer_band;
@@ -823,11 +910,20 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
         result=epd_hl_update_area(&hardware.hl,MODE_DU,25,(EpdRect){0,0,uw,footer?uh:footer_band});
         read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
         hardware.hl.waveform=saved;
-        reason="fast-du";
+        reason="fast-follow-8";
     }
 #endif
     // 已知参考帧的周期GC16直接全屏转换；无需先另做一次白场清除。/ Periodic GC16 with a known reference directly updates every pixel without an extra white-field clear.
-    else if(mode==MODE_GC16){result=epd_hl_update_screen_full(&hardware.hl,MODE_GC16,25);management_full=!body_refresh;}
+    else if(mode==MODE_GC16){
+#ifdef ESP_PLATFORM
+        if(lab_gc)epd_set_leading_skip(false);
+#endif
+        result=epd_hl_update_screen_full(&hardware.hl,MODE_GC16,25);
+#ifdef ESP_PLATFORM
+        if(lab_gc)epd_set_leading_skip(true);
+#endif
+        management_full=!body_refresh;
+    }
 #if defined(ESP_PLATFORM)
     else if(flip && changed.width && pn_device_wave_menu()){
         // 只扫变化外接框，且框内颜色未变的像素（标题、底栏、留白）不驱动，避免整屏闪动；累计仍计入管理带维护。
@@ -871,9 +967,10 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     }
 #if defined(ESP_PLATFORM)
     // 不把整刷回退当成有效样本。/ Never report a fallback clean as a valid experiment.
-    if(lab && (result&EPD_DRAW_EMPTY_LINE_QUEUE))lab_valid=false;
+    if(lab && result!=EPD_DRAW_SUCCESS)lab_valid=false;
 #endif
-    if(result&EPD_DRAW_EMPTY_LINE_QUEUE){
+    bool rebuilt=(result&EPD_DRAW_EMPTY_LINE_QUEUE)!=0;
+    if(rebuilt){
         // 供数不足：退回安全时钟，白场重建参考帧，目标帧保留在framebuffer。/ Underrun: fall back to the safe clock and rebuild the reference frame from white; the target stays in the framebuffer.
         ESP_LOGW(TAG,"Line queue underrun, pclk back to %d MHz",PCLK_SAFE_MHZ);
         read_pico_epd_set_pclk(PCLK_SAFE_MHZ);read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
@@ -885,10 +982,14 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     hardware.hl.waveform=reading_waveform;
     panel_known=result==EPD_DRAW_SUCCESS;
 #if defined(ESP_PLATFORM)
-    // 水波纹自行记账；整屏GC16清空账本，其余显示无法逐像素记账，下一次清残影退回整页。
-    // Ripples keep their own ledger; a full-screen GC16 empties it, and any other draw cannot be recorded per pixel, so the next clean covers the whole page.
-    if(!panel_known)pn_device_ripple_ghost_forget();
-    else if(!rippling && mode==MODE_GC16)pn_device_ripple_ghost_clear();
+    if(!panel_known)panel_deep_write=false;
+    else if(mode==MODE_GC16)panel_deep_write=true;
+    else if(body_refresh)panel_deep_write=!lab && crisp_turn;
+    // 以最终物理结果为准，包含欠载后的重建。/ Include underrun recovery in the final physical outcome.
+    pn_device_ripple_finish(panel_known,mode==MODE_GC16 && (!rippling || rebuilt));
+    if(lab_follow && !lab_valid)pn_device_ripple_ghost_forget();
+    if(lab && panel_known && lab_valid && stage!=PN_LAB_REFERENCE)lab_session=session;
+    if(lab && (!lab_valid || stage==PN_LAB_REFERENCE))pn_device_ripple_scope(0);
 #endif
     if(panel_known){
         // 完整GC16清零维护计数与全部局部带，防止下次立即再触发。/ Full GC16 resets maintenance counters and all local bands so it does not retrigger at once.
@@ -903,7 +1004,10 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     ESP_LOGI(TAG,"Present mode=%u reason=%s body=%d prepare=%llu ms panel=%llu ms pool=%u/%u",(unsigned)mode,reason,body_refresh,(unsigned long long)(panel_at-prepared_at),(unsigned long long)(now_ms()-panel_at),(unsigned)pool.used,(unsigned)pool.limit);
     ESP_LOGI(TAG,"Display stages dirty=%llu convert=%llu maintenance=%llu power=%llu scan=%llu remember=%llu ms",(unsigned long long)(dirty_at-converted_at),(unsigned long long)(converted_at-prepared_at),(unsigned long long)(maintenance_at-dirty_at),(unsigned long long)(panel_at-maintenance_at),(unsigned long long)(scanned_at-panel_at),(unsigned long long)(now_ms()-scanned_at));
 #if defined(ESP_PLATFORM)
-    if(!lab_valid)return PN_IO;
+    if(!lab_valid){
+        ESP_LOGW(TAG,"Invalid lab scan group=%u stage=%u",group,(unsigned)stage);
+        return PN_IO;
+    }
 #endif
     return panel_known?PN_OK:PN_IO;
 }
@@ -912,6 +1016,9 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
 static pn_status_t feedback_panel(void *ctx,const pn_feedback_patch_t *patch){
     feedback_was_full=false;
     (void)ctx;if(!patch || atomic_load(&reading_presentation) || atomic_load(&deep_clean_pending))return PN_EMPTY;
+#ifdef ESP_PLATFORM
+    lab_session=0;
+#endif
     if(patch->settle){
         pn_feedback_box_t b=patch->box;
         if(patch->pressed || patch->frame.pixels || b.x!=0 || b.width!=pn_ui_width() || b.y<0 || b.y%64 || b.height<64 || b.height%64 || b.height>pn_ui_height()-b.y)return PN_INVALID;
@@ -925,6 +1032,10 @@ static pn_status_t feedback_panel(void *ctx,const pn_feedback_patch_t *patch){
         else result=epd_hl_update_area_full(&hardware.hl,MODE_GL16,25,(EpdRect){b.x,b.y,b.width,b.height});
         if(result&EPD_DRAW_EMPTY_LINE_QUEUE){read_pico_epd_set_pclk(PCLK_SAFE_MHZ);atomic_store(&overlap_disabled,true);epd_clear();result=epd_hl_update_screen_from_white(&hardware.hl,MODE_GC16,25);full=true;}
         panel_known=result==EPD_DRAW_SUCCESS;settle_recoverable=!panel_known;
+#ifdef ESP_PLATFORM
+        if(!panel_known)panel_deep_write=false;else if(full)panel_deep_write=true;
+        pn_device_ripple_finish(panel_known,full);
+#endif
         if(panel_known){if(full){pn_device_refresh_commit(&maintenance,false,true,true,(pn_device_refresh_plan_t){0});atomic_store(&full_clean_completed,true);}else pn_device_refresh_settle(&maintenance,(pn_device_box_t){b.x,b.y,b.width,b.height});}
         rails_deadline_ms=now_ms()+RAILS_IDLE_MS;pn_device_power_busy(PN_POWER_RAILS,true);if(!panel_known)rails_release();
         ESP_LOGI(TAG,"Feedback settle y=%d height=%d result=%u full=%d",b.y,b.height,(unsigned)result,(int)full);
@@ -936,7 +1047,7 @@ static pn_status_t feedback_panel(void *ctx,const pn_feedback_patch_t *patch){
     pn_status_t s=pn_device_frame_patch(&patch->frame,patch->box,hardware.framebuffer,684u*1216u/2u);if(s!=PN_OK)return s;
 #if defined(ESP_PLATFORM)
     // 按下反馈也记入残影账本，不让菜单维护因此退回整屏GC16。/ Press feedback is recorded in the ghost ledger too, so menu maintenance does not fall back to full GC16.
-    if(panel_known)pn_device_ripple_ghost_note(hardware.framebuffer,hardware.hl.back_fb);else pn_device_ripple_ghost_forget();
+    if(panel_known)note_region(patch->box.x,patch->box.y,patch->box.width,patch->box.height);else pn_device_ripple_ghost_forget();
 #endif
     enum EpdDrawError result;
     epd_poweron();
@@ -951,6 +1062,10 @@ static pn_status_t feedback_panel(void *ctx,const pn_feedback_patch_t *patch){
         hardware.hl.waveform=saved;read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
     }
     if(result&EPD_DRAW_EMPTY_LINE_QUEUE){read_pico_epd_set_pclk(PCLK_SAFE_MHZ);atomic_store(&overlap_disabled,true);}
+#ifdef ESP_PLATFORM
+    if(result!=EPD_DRAW_SUCCESS)panel_deep_write=false;else if(feedback_was_full)panel_deep_write=true;
+    pn_device_ripple_finish(result==EPD_DRAW_SUCCESS,!panel_known);
+#endif
     panel_known=result==EPD_DRAW_SUCCESS;rails_deadline_ms=now_ms()+RAILS_IDLE_MS;pn_device_power_busy(PN_POWER_RAILS,true);if(!panel_known)rails_release();
     return panel_known?PN_OK:PN_IO;
 }
@@ -972,13 +1087,15 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
     if(backup && !page_copy)page_copy=pn_alloc_tagged(&pool,PN_MEM_FRAME,342u*1216u);
     const pn_frame_t *shown=frame;uint8_t *focus_pixels=NULL;pn_frame_t focus_frame;
     const pn_focus_item_t *focus_item=focus_page()?pn_focus_current(&focus_nav):NULL;
-    if(focus_item && frame->width==uw && frame->height==uh && frame->stride>=us){
+    if(!pn_lab_profile_valid(profile) && focus_item && frame->width==uw && frame->height==uh && frame->stride>=us){
         focus_pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,342u*1216u);
         if(focus_pixels && pn_frame_bind(&focus_frame,focus_pixels,342u*1216u,uw,uh)){
             for(int y=0;y<uh;y++)memcpy(focus_pixels+(size_t)y*us,frame->pixels+(size_t)y*frame->stride,us);
             pn_focus_draw(&focus_frame,focus_item);shown=&focus_frame;
         }else{pn_free(focus_pixels);focus_pixels=NULL;}
     }
+    atomic_store(&keep_candidates,reader_active() && !locked && !settings_ui.impl && !shelf_mode &&
+        (!atomic_load(&reading_presentation) || atomic_load(&turn_scope)!=0));
     pn_status_t status=async_port.panel?pn_device_async_present(&async_port,shown,profile):present_panel(NULL,shown,profile);
     pn_free(focus_pixels);
     if(status==PN_OK)pn_feedback_idle_cover(&feedback_idle,content_area);
@@ -1004,10 +1121,18 @@ static pn_status_t jump_preview_scan(void *ctx){
     if(status!=PN_OK)return status;
     settle_recoverable=false;
     read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);epd_poweron();
+#ifdef ESP_PLATFORM
+    lab_session=0;
+    note_region(box.x,box.y,box.width,box.height);
+#endif
     enum EpdDrawError result=epd_hl_update_area(&hardware.hl,MODE_GL16,25,(EpdRect){box.x,box.y,box.width,box.height});
     if(result&EPD_DRAW_EMPTY_LINE_QUEUE){read_pico_epd_set_pclk(PCLK_SAFE_MHZ);atomic_store(&overlap_disabled,true);}
     panel_known=result==EPD_DRAW_SUCCESS;
     rails_deadline_ms=now_ms()+RAILS_IDLE_MS;pn_device_power_busy(PN_POWER_RAILS,true);
+#ifdef ESP_PLATFORM
+    if(!panel_known)panel_deep_write=false;
+    pn_device_ripple_finish(panel_known,false);
+#endif
     if(panel_known)pn_device_refresh_settle(&maintenance,(pn_device_box_t){box.x,box.y,box.width,box.height});
     else rails_release();
     return panel_known?PN_OK:PN_IO;
@@ -1052,16 +1177,28 @@ static pn_status_t list_scan_result(enum EpdDrawError result){
 static pn_status_t list_scan_native(void *ctx){
     list_scan_t *p=ctx;if(!list_vcom_valid || !hardware.framebuffer || !hardware.hl.back_fb)return PN_UNSUPPORTED;
 #if defined(ESP_PLATFORM)
-    pn_device_ripple_ghost_forget();
+    lab_session=0;pn_device_ripple_scope(0);
 #endif
     if(p->stage==PN_LIST_PHASE){
         pn_status_t s=pn_device_follow_difference(p->job,p->difference,684u*1216u,p->lines,p->columns);if(s!=PN_OK)return s;
         p->started=true;settle_recoverable=false;atomic_store(&list_unknown,true);panel_known=false;read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);epd_poweron();
-        return list_scan_result(epd_draw_base(epd_full_screen(),p->difference,epd_full_screen(),MODE_PACKING_1PPB_DIFFERENCE|MODE_DU,25,p->lines,p->columns,p->wave));
+#ifdef ESP_PLATFORM
+        panel_deep_write=false;
+        pn_device_ripple_note_follow(p->difference);
+#endif
+        pn_status_t scan=list_scan_result(epd_draw_base(epd_full_screen(),p->difference,epd_full_screen(),MODE_PACKING_1PPB_DIFFERENCE|MODE_DU,25,p->lines,p->columns,p->wave));
+#ifdef ESP_PLATFORM
+        if(scan!=PN_OK)pn_device_ripple_ghost_forget();
+#endif
+        return scan;
     }
     if(p->stage==PN_LIST_REFERENCE){
         pn_status_t s=list_region(p->frame,p->area,hardware.hl.back_fb);if(s!=PN_OK)return s;
-        memcpy(hardware.framebuffer,hardware.hl.back_fb,684u*1216u/2u);atomic_store(&list_unknown,false);panel_known=true;return PN_OK;
+        memcpy(hardware.framebuffer,hardware.hl.back_fb,684u*1216u/2u);atomic_store(&list_unknown,false);panel_known=true;
+#ifdef ESP_PLATFORM
+        panel_deep_write=false;
+#endif
+        return PN_OK;
     }
     if(!p->frame || !p->frame->pixels || p->frame->width!=pn_ui_width() || p->frame->height!=pn_ui_height())return PN_INVALID;
     settle_recoverable=false;
@@ -1069,15 +1206,25 @@ static pn_status_t list_scan_native(void *ctx){
     enum EpdDrawError result;
     if(p->stage==PN_LIST_NORMALIZE && !unknown){
         memcpy(hardware.framebuffer,hardware.hl.back_fb,684u*1216u/2u);pn_status_t s=list_region(p->frame,p->area,hardware.framebuffer);if(s!=PN_OK)return s;
+#ifdef ESP_PLATFORM
+        note_region(p->area.x,p->area.y,p->area.width,p->area.height);
+#endif
         const void *wave=hardware.hl.waveform;hardware.hl.waveform=&E0470_FOLLOW_WAVEFORM;read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);epd_poweron();p->started=true;
         result=epd_hl_update_area(&hardware.hl,MODE_DU,25,(EpdRect){p->area.x,p->area.y,p->area.width,p->area.height});hardware.hl.waveform=wave;
     }else{
         pn_status_t s=pn_device_frame_copy(p->frame,hardware.framebuffer,684u*1216u/2u);if(s!=PN_OK)return s;
         read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);epd_poweron();p->started=true;p->full=true;
+#ifdef ESP_PLATFORM
+        if(!unknown)pn_device_ripple_ghost_note(hardware.framebuffer,hardware.hl.back_fb);
+#endif
         if(unknown){epd_clear();result=epd_hl_update_screen_from_white(&hardware.hl,MODE_GC16,25);}
         else result=epd_hl_update_screen_full(&hardware.hl,MODE_GL16,25);
     }
     pn_status_t s=list_scan_result(result);panel_known=s==PN_OK;atomic_store(&list_unknown,s!=PN_OK);
+#ifdef ESP_PLATFORM
+    if(s!=PN_OK)panel_deep_write=false;else if(unknown)panel_deep_write=true;
+    pn_device_ripple_finish(s==PN_OK,unknown);
+#endif
     if(s==PN_OK){if(unknown){pn_device_refresh_commit(&maintenance,false,true,true,(pn_device_refresh_plan_t){0});atomic_store(&full_clean_completed,true);atomic_store(&deep_clean_pending,false);}else if(p->stage==PN_LIST_SETTLE)pn_device_refresh_settle(&maintenance,(pn_device_box_t){0,0,pn_ui_width(),pn_ui_height()});}
     return s;
 }
@@ -1173,6 +1320,11 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
 #endif
     if((action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && panel_known && page_copy && pn_frame_bind(&before,page_copy,342u*1216u,pn_ui_width(),pn_ui_height()))effect.before=&before;
     else effect.style=PN_TURN_NONE;
+    pn_style_t paper={0};
+    pn_status_t style_status=epub.impl?pn_epub_app_style_get(&epub,&paper):reader.impl?pn_reader_app_style_get(&reader,&paper):PN_EMPTY;
+    bool prose=(action==PN_APP_NEXT || action==PN_APP_PREVIOUS) && style_status==PN_OK &&
+        !(paper.comic&PN_COMIC_ON) && paper.background==PN_READING_BACKGROUND_NONE && !pn_style_has_bg_margins(&paper);
+    atomic_store(&turn_scope,prose?1024u*reading_generation+4u+4u*(pn_ui_orientation()+4u*(effect.style+8u*(unsigned)effect.reverse)):0u);
     atomic_store(&reading_background,active_has_reading_background());
     atomic_store(&reading_presentation,true);
     // 短批次摊薄让出开销；单次库调用仍可能超过软预算。/ Short batches amortize yield overhead; an individual library call can exceed the soft budget.
@@ -1181,6 +1333,7 @@ static pn_status_t active_step(pn_reader_action_t action,uint64_t now){
     do{reader_turn_steps++;status=epub.impl?pn_epub_app_step_yield(&epub,action,now,pn_turn_present,&effect):pn_reader_app_step(&reader,action,now,pn_turn_present,&effect);}
     while(epub.impl && action==PN_APP_NEXT && status==PN_BUSY && ++batch_steps<32u && now_ms()-batch_started<8u);
     pn_profile_end(&batch_timing,status);
+    atomic_store(&turn_scope,0);
     atomic_store(&reading_presentation,false);
     atomic_store(&reading_background,false);
     reader_turn_pending=epub.impl && action==PN_APP_NEXT && status==PN_BUSY;
@@ -1377,6 +1530,7 @@ static void show_lock(const char *hint){
     if(status!=PN_OK){ESP_LOGE(TAG,"Lock screen unavailable: %d",(int)status);message("已锁屏",hint);}
 }
 static bool stop_reader_impl(bool retain){
+    reading_generation++;
     reader_turn_pending=false;
     reading_stats_pause();reading_stats_flush();
     if(reader_active())bookmark_lock_capture();
@@ -4732,7 +4886,7 @@ static void feedback_restore(void){
     pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);(void)pn_feedback_present(&press_feedback,false,feedback_submit,NULL);pn_cancel_leave(&shield);(void)pn_feedback_discard(&press_feedback);
 }
 static void feedback_begin(int x,int y){
-    if(press_feedback.active || !panel_known)return;
+    if(press_feedback.active || !panel_known || pn_settings_ui_showing_lab(&settings_ui))return;
     pn_feedback_box_t box;int code;pn_status_t s=pn_feedback_region(focus_hit,NULL,x,y,&box,&code);
     if(s==PN_OK)s=pn_feedback_prepare(&press_feedback,&pool,box,atomic_load(&async_port.input.view),code,feedback_read,NULL);
     if(s==PN_OK && pn_feedback_present(&press_feedback,true,feedback_submit,NULL)!=PN_OK)feedback_restore();

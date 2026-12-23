@@ -33,6 +33,7 @@ static int lab_hit(int x,int y){
         int mode=(x-32)/tab;
         return mode==LAB_PAGES?PN_SETUI_LAB_PAGES:PN_SETUI_LAB_MODE+mode;
     }
+    if(x>=32 && x<260 && y>=H-148 && y<H-98)return PN_SETUI_LAB_GROUP;
     int pitch=lab_pitch();
     if(x<32 || x>=32+3*pitch || (x-32)%pitch>=pitch-16)return -1;
     int col=(x-32)/pitch;
@@ -83,8 +84,8 @@ static pn_status_t lab_pattern(su_t *u,int x,int y,int w,int h,int pattern,bool 
 }
 static pn_status_t draw_lab(su_t *u){
     static const char *const modes[]={"策略对照","文字擦除","错行阅读","连续翻页"};
-    static const char *const actions[]={"左右互换","开始对比","整刷参考"};
-    static const char *const notes[]={"自适应按旧图墨量选择补白比例","正在准备相同的底图","正在清除旧图","请拍照，再左右互换重测","整刷参考 · 请保持相同曝光拍照","本轮无效，请重新开始","正在翻页"};
+    static const char *const actions[]={"轮换四区","开始对比","整刷参考"};
+    static const char *const notes[]={"点左侧切换试验组","正在准备相同的底图","首擦拍照后点下一步","二次拍照后点整刷参考","整刷参考 · 请保持相同曝光拍照","本轮无效，请重新开始","正在翻页"};
     static const char *const labels[]={"文字","棋盘","灰阶"};
     pn_frame_t *f=&u->canvas;pn_font_t *font=&u->font;
     pn_status_t s=pn_w_header(font,f,"< 返回","刷新实验室",NULL);
@@ -96,19 +97,22 @@ static pn_status_t draw_lab(su_t *u){
     for(int i=0;i<4 && s==PN_OK;i++)
         s=pn_w_button(font,f,modes[i],32+i*tab,138,tab-16,60,(unsigned)i==u->lab_mode?PN_W_SELECTED:0);
     for(int i=0;i<3 && s==PN_OK;i++){
-        const char *label=actions[i];
+        const char *label=i==1 && u->lab_stage==LAB_ERASE?"下一步":actions[i];
         if(pages && i==1){
             if(u->lab_stage==LAB_RUNNING)label="翻页中";
             else if(u->lab_stage==LAB_PHOTO)label=u->lab_page<20?"继续翻页":"重新开始";
         }
         s=pn_w_button(font,f,label,32+i*pitch,H-92,pitch-16,68,i==1?PN_W_SELECTED:0);
     }
-    static const char *const levels[]={"A 关闭","B 87.5%","C 自适应","D 100%"};
+    static const char *const levels[]={"A 替+补","B 原+补","C 替","D 原"};
+    static const char *const follow[]={"A 原18W","B +2W","C +3W","D +4W"};
     for(int side=0;side<4 && s==PN_OK;side++){
         int x=8+side*(W/4),w=W/4-16;
-        int level=u->lab_reversed?3-side:side;
-        s=pn_font_size(font,26);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,u->lab_stage==LAB_REFERENCE?"GC16":levels[level],x,240,w,PN_ALIGN_CENTER,0,true);
+        unsigned level=(side+u->lab_rotation)%4;
+        bool immediate=pn_lab_uses_follow(u->lab_group);
+        const char *title=immediate?follow[level]:u->lab_group<=PN_LAB_FULL?levels[level]:"原灰";
+        s=pn_font_size(font,immediate?22:26);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,title,x,240,w,PN_ALIGN_CENTER,0,true);
         for(int row=0;s==PN_OK && row<rows;row++){
             int y=top+row*band;
             pn_w_round_stroke(f,x,y,w,band-8,10,1,9);
@@ -123,10 +127,15 @@ static pn_status_t draw_lab(su_t *u){
     if(pages && u->lab_stage==LAB_PREVIEW)note="翻至第 5、10、20 页时暂停拍照";
     if(pages && (u->lab_stage==LAB_RUNNING || u->lab_stage==LAB_PHOTO || u->lab_stage==LAB_REFERENCE)){
         const char *tip=u->lab_stage==LAB_REFERENCE?"整刷参考，本轮结束":u->lab_stage==LAB_RUNNING?"正在翻页":
-            u->lab_page==20?"请拍照，再左右互换":"请拍照，整刷将结束本轮";
+            u->lab_page==20?"拍照后轮换":"拍照后继续";
         snprintf(progress,sizeof progress,"第 %u / 20 页  %s",u->lab_page,tip);
         note=progress;
     }
-    if(s==PN_OK)s=pn_w_text_ex(font,f,note,24,H-116,W-48,PN_ALIGN_CENTER,0,false);
+    static const char *const groups[]={"2×2 87.5%","2×2 100%","当页2-4W(GC)","当页2-4W(写48)","未对齐37 FF关","未对齐37 FF开","写入37","写入48","擦除37","擦除48"};
+    _Static_assert(sizeof groups/sizeof groups[0]==PN_LAB_GROUP_COUNT,"lab group labels");
+    if(s==PN_OK)s=pn_font_size(font,20);
+    if(s==PN_OK)s=pn_w_button(font,f,groups[u->lab_group],32,H-148,228,50,0);
+    if(s==PN_OK)s=pn_w_text_ex(font,f,note,268,H-116,W-292,PN_ALIGN_CENTER,0,false);
+    if(u->lab_stage==LAB_PHOTO)pn_frame_rect(f,W-28,H-136,16,16,0);
     return s;
 }

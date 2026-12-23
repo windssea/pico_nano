@@ -1,5 +1,24 @@
 # PicoNano 后续开发指南
 
+## 内存统一治理（v2 定稿，待办）
+
+已完成源码审计与 Codex（`gpt-6.3-astra` / `xhigh`）交叉评审，详细定稿见本地忽略文件 `docs/local/memory-governance-v2.md`；待当前翻页残影真机实拍与阶段 2 收口后再按以下四阶段推进（严禁与翻页底层改动同时切换，并保留刷新阶段 1 已落地的 `device_ripple` `15→8→1 KiB` LUT 降档与显式容量校验）：
+
+- **Phase 1（证据与窄修复，不动主池、不切帧槽）**：
+  1. 统一四路开书（冷开、已准备、热命中、部分 EPUB 接管 `foreground_open`）封面交接、关闭遮罩并在成功进阅读时显式释放非活动封面（`315 KiB / 384 KiB` 类内竞争），失败/取消恢复可重绘态，热恢复显示失败保留原会话。
+  2. 用 64 位单调 `attach_gen` 同步保护作用域替代 `pn_hot_session.c` 与 `pn_first_paint.h` 的头插假设遍历（修复 `pn_alloc.c` 尾插下 EPUB 分步打开时 `pn_zip_job.inc::look_owner` 被误减 `pin` 的问题）；统一覆盖 5 处淘汰判定，跨轮活任务（`zip_job`/`xhtml_job`/`resume`/`comic_cache`）使用独立持有票据。
+  3. 前台 `PN_READ_NEXT` 改为带身份参数的共享包装，保留完整 `pin`、计时、取消与介质校验（严禁裸调 `impl`），仅对必要工作区放开 `speculative` 限制；TXT 回收前先保护即将命中的邻页。
+  4. 增加细分拒因统计与安全点延迟采样诊断（热路径禁查最大连续块，避免扫描重叠欠载）；补齐先败后通反例回归。
+- **Phase 2（场景交接与在线缓冲先行，不迁在线栈、不缩主池）**：
+  1. 先以纯 C 镜像状态与借用图对齐 `main/app_main.c` 与 `simulator/library_sdl.c`（保留设置页与对时/OTA/扫描共存，介质仲裁仍以 `pn_media.c` 票据与写屏障为准，保存失败不解绑/不越过禁止 park 条件）。
+  2. 修复 `main/device_online.c` 已知 `Content-Length` 接收缓冲在 `used == cap` 时先倍扩导致 `512 KiB` 占 `1 MiB + 1 B` 及 `max_bytes` 边界误报 `PN_LIMIT` 的问题，先释放旧 `detail_raw` 并按引用/代次共享原图，补齐 `max±1`/截断单测。
+  3. 为 `online`/`transfer`/`ota`/`pn_install_proof` 建立不双花的父子额度票据（按含外置字体 `pn_w_handoff_font_prepare()` ~463.9 KiB tiles 在内的合法基线核算，废弃 256 KiB 硬门禁；`pn_online` 维持 16 KiB 片内栈直至另立 Cache-disabled 安全评审）。
+- **Phase 3（独立开关小步资源试验）**：
+  1. 保持 `pn_alloc.h` 原有 `optional`/`allow` 契约与 `test_alloc`/`test_cache` 测试不变，新增显式前台准入接口与纯释放安全白名单（禁止在任意分配栈上触发会关流/停 decoder 的 `drop`），接入 `pn_font`/`pn_text_file`/`pn_comic_cache.inc`/`pn_epub_back.inc` 局部渐进 LRU。
+  2. 先做可释放动态 2 槽 `menu_cache` 上限与带租约代次/canary 的少量固定复用槽 A/B 试验（严格处理加载 overlap 分槽、热会话冻结帧、焦点禁污染原帧与锁屏 5 帧并发）；重算全仓 4 MiB 阈值（确保不隐式禁用热会话、漫画灰度与 EPUB 回翻）后再决定是否调主池。
+- **Phase 4（真机实测定额与全链路回归）**：
+  1. 按真机低水位与最大连续块数据定稿 SDK 预留、0/1/2/3 槽策略、管理字形裁剪与小 UI face 保温（反序释放 `management_scope` 与 `pn_font_asset`）以及片内 LUT 复用（保留 `device_identity` 动态 32/48 KiB 快路）；执行主机、可见 SDL、CI/板级构建、真机诊断与正式版分项验收。
+
 ## EPUB 兼容性真机复测
 
 - 2026-12-21 真机调试已定位并修复快开图片页 NEXT 等待身份核验的问题。《洄天》已跨过阅读顺序索引 63、66 并验证重开回翻，《网恋翻车指南》已从封面进入正文。后续分析大图页 `epub.bitmap.finish` 约 11 秒的耗时、后台核验期间 32768 B 内部堆分配失败和 TF fast-seek 回退。继续验证切换还原排版、不可修复章节目录跳章及实体键响应。串口注入和显示回执不代替面板观察。

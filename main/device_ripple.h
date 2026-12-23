@@ -4,13 +4,22 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "epd_waveform.h"
 #include "pn_ripple.h"
 #include "pn_orientation.h"
 /// 为本次平铺扫描选择四列实验策略。/ Apply four diagnostic policies to this armed flat scan.
-void pn_device_ripple_lab_columns(pn_orientation_t orientation,bool reversed);
+void pn_device_ripple_lab_columns(pn_orientation_t orientation,unsigned rotation,bool full,bool tick,bool follow);
+/// 本次首擦是否捕获到需当页轻补白的深墨像素。/ Whether this first erase captured deep-ink pixels needing same-turn follow push.
+bool pn_device_ripple_follow_needed(void);
+/// 首擦成功后切到同一事务的原厂 DU，结束时仍须调用 end。/ Switch to factory DU after successful erase, then end the same transaction.
+bool pn_device_ripple_follow_begin(void);
+/// 实验室旧入口，等价于 pn_device_ripple_follow_begin。/ Legacy lab alias for pn_device_ripple_follow_begin.
+bool pn_device_ripple_lab_follow_begin(void);
 /// 正文使用推荐、全白或自适应。/ Recommended, full or adaptive reading push.
 void pn_device_ripple_body_push(unsigned policy);
+/// 深墨页后的正文首翻：保留原厂首擦，同事务追加原厂 FOLLOW 轻补白（+3W）。/ First prose turn after deep-ink write: keep factory erase and append a light +3W factory FOLLOW pass.
+void pn_device_ripple_body_follow(void);
 
 /// 相邻等级起步间隔（相）。/ Start offset between adjacent levels, in phases.
 #define PN_DEVICE_RIPPLE_STEP 1
@@ -25,9 +34,10 @@ typedef void (*pn_ripple_lookup_fn)(const uint32_t *line,uint8_t *out,const uint
 /// Pack four differential pixels per byte using the driver's 256-entry 32-bit action table.
 void pn_device_pack_line(const uint32_t *line,uint8_t *out,const uint8_t *lut,uint32_t width);
 
-/// 调用方提供的常驻内存：8张1KiB片内LUT及两方向行段表。/ Caller-provided resident memory: eight 1 KiB internal LUTs and per-direction row runs.
+/// 调用方提供 15/8/1 张 1 KiB 片内表与两方向行段。/ Caller provides 15/8/1 internal 1 KiB LUTs and per-direction row runs.
 typedef struct {
-    uint32_t (*tables)[256]; ///< PN_RIPPLE_BANDS张填充LUT，须片内 / PN_RIPPLE_BANDS padded LUTs, internal memory
+    uint32_t (*tables)[256]; ///< 片内对齐表 / Aligned internal LUTs
+    unsigned table_capacity; ///< 可用表数 1/8/15 / Available tables, 1/8/15
     pn_ripple_row_t *rows[2]; ///< [0]下一页、[1]上一页，各684行 / [0] next, [1] previous, 684 rows each
     unsigned geometry[2]; ///< 缓存方向及形状 / Cached orientation and shape
     bool rows_ready[2]; ///< 行段表已生成 / Row runs generated
@@ -36,8 +46,7 @@ typedef struct {
 /// 扫描开始前冻结方向、差分缓冲与所选模式（MODE_GL16=5柔和、MODE_GC16=2清残影）的原相位表；返回专用波形。失败不改变任何驱动状态。
 /// Freeze direction, difference buffer and the phases of the chosen mode (MODE_GL16=5 gentle, MODE_GC16=2 cleaning) before scanning, returning the dedicated waveform; failure changes no driver state.
 bool pn_device_ripple_begin(pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,const uint8_t *difference,const EpdWaveform **waveform);
-/// 同上并可选：flat为真时不错峰（整屏同一相位，菜单维护用）；white_push为真（仅GL16且账本完整）时账上保持纯白的像素改走原GL16的0→15纯白相迁移，无黑闪地推掉浅灰残影。
-/// As above, optionally: flat removes the stagger (one phase across the screen, for menu maintenance); white_push (GL16 with a complete ledger only) sends ledger pixels staying pure white through the original GL16 0->15 all-white-phase transition, removing light-gray ghosts without a dark flash.
+/// 平铺只需一张表。白推还需显式指定正文或实验室策略。/ Flat needs one LUT. Pushes also require an explicit prose or lab policy.
 bool pn_device_ripple_begin_ex(pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,bool flat,bool white_push,const uint8_t *difference,const EpdWaveform **waveform);
 /// 0 普通，1 增强弧形，2 扫描。扫描需十五张表。/ Default, enhanced arc or scan. Scan requires fifteen tables.
 bool pn_device_ripple_begin_motion(unsigned motion,pn_device_ripple_memory_t *memory,const EpdWaveform *original,int mode,bool reverse,bool flat,bool white_push,const uint8_t *difference,const EpdWaveform **waveform);
@@ -51,11 +60,23 @@ bool pn_device_ripple_end(void);
 /// 专用波形总拍数，供日志/测试。/ Total ticks of the dedicated waveform for logs and tests.
 int pn_device_ripple_ticks(void);
 /// 残影账本：柔和波纹记下每个变过色的像素；下一次清残影波纹只驱动本次变化及账上像素，其余（从未变过的留白）保持不动。
-/// 非水波纹的局部显示无法逐像素记账，调用forget让下一次清理退回整页；整屏GC16之后调用clear清空账本。
+/// 失去参考时调用forget让下一次清理退回整页；整屏GC16之后调用clear清空账本。
 /// Ghost ledger: gentle ripples record every pixel that changed color; the next cleaning ripple drives only this turn's changes and ledger pixels, holding the rest (never-touched margins).
-/// Non-ripple partial draws cannot be recorded per pixel, so call forget to make the next clean a full page; call clear after a full-screen GC16.
+/// When the reference is lost call forget to make the next clean a full page; call clear after a full-screen GC16.
 void pn_device_ripple_ghost_forget(void);
 /// 整屏GC16已清除全部残影，清空账本。/ A full-screen GC16 removed every ghost; empty the ledger.
 void pn_device_ripple_ghost_clear(void);
 /// 下一次清残影是否只驱动账上像素（测试/日志）。/ Whether the next clean drives only ledger pixels (tests/logs).
 bool pn_device_ripple_ghost_selective(void);
+
+/// 分配片内表并同步实际几何 / Allocate internal tables and select matching geometry
+bool pn_device_ripple_allocate(pn_device_ripple_memory_t *,unsigned *,bool *,bool,void *(*)(size_t));
+/// 限定物理区域增量维护 / Track only this physical rectangle
+void pn_device_ripple_note_area(const uint8_t *,const uint8_t *,unsigned,unsigned,unsigned,unsigned);
+/// 绑定候选用途，零为丢弃 / Bind pending scope, zero discards
+void pn_device_ripple_scope(unsigned key);
+/// 根据最终扫描结果收口 / Commit the final physical outcome
+void pn_device_ripple_finish(bool success,bool clean);
+
+/// 列表跟随只记录实际驱动像素 / Track only driven list pixels
+void pn_device_ripple_note_follow(const uint8_t *difference);

@@ -391,7 +391,7 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
         if(effect!=PN_OK){s->shown_root=0;return effect;}
         printf("root_ripple from=%d to=%d\n",from,target);
     }
-    if(profile==PN_REFRESH_LAB_REVERSED || profile==PN_REFRESH_LAB_FORWARD)profile=PN_REFRESH_GL16;
+    if(pn_lab_profile_valid(profile))profile=pn_lab_stage(profile)==PN_LAB_FIRST || pn_lab_stage(profile)==PN_LAB_NEXT?PN_REFRESH_GL16:PN_REFRESH_GC16;
     if(game_exit_clean)profile=PN_REFRESH_EXIT_GC16;
     if(profile>=PN_REFRESH_RIPPLE && profile<=PN_REFRESH_RIPPLE_CLEAN_REVERSE){bool clean=profile>=PN_REFRESH_RIPPLE_CLEAN;pn_status_t shown=ripple_demo(s,frame,profile==PN_REFRESH_RIPPLE_REVERSE || profile==PN_REFRESH_RIPPLE_CLEAN_REVERSE,clean,false);if(shown!=PN_OK)return shown;profile=clean?PN_REFRESH_GC16:PN_REFRESH_GL16;}
     else if(profile==PN_REFRESH_CRISP || profile==PN_REFRESH_FAST_TURN)profile=PN_REFRESH_GL16;

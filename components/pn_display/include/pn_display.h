@@ -13,6 +13,24 @@
 #include "pn_frame.h"
 #define PN_DISPLAY_MAX_BUFFERS 3
 
+/// 临时实验参数，不持久化 / Transient experiment parameters, never persisted
+typedef enum {
+    PN_LAB_FACTOR,PN_LAB_FULL, ///< 双因子与全覆盖 / Factorial and full coverage
+    PN_LAB_FOLLOW_GC,PN_LAB_FOLLOW_48, ///< 当页轻补白，GC 底或 48 相写入 / Same-page push over GC or 48-phase writing
+    PN_LAB_TICK_OFF,PN_LAB_TICK_ON, ///< 原厂白拍 / Factory white tick
+    PN_LAB_WRITE37,PN_LAB_WRITE48, ///< 写入对照 / Writing control
+    PN_LAB_ERASE37,PN_LAB_ERASE48, ///< 擦除对照 / Erasure control
+    PN_LAB_GROUP_COUNT ///< 试验组数量 / Number of groups
+} pn_lab_group_t;
+/// 需要先铺白场再写底图的组 / Groups that write their seed after a white reset
+static inline bool pn_lab_writes_seed(unsigned group){
+    return group==PN_LAB_WRITE37 || group==PN_LAB_WRITE48 || group==PN_LAB_FOLLOW_48;
+}
+/// 首擦带当页补白的组 / Groups with an immediate follow-up on first erase
+static inline bool pn_lab_uses_follow(unsigned group){
+    return group==PN_LAB_FOLLOW_GC || group==PN_LAB_FOLLOW_48;
+}
+
 typedef enum {
     PN_REFRESH_GC16=0, ///< 清残影整刷 / Ghost-clearing full update
     PN_REFRESH_GL16, ///< 清晰页刷新 / Clear page update
@@ -23,10 +41,24 @@ typedef enum {
     PN_REFRESH_RIPPLE_CLEAN_REVERSE, ///< 定期清残影的上一页 / Previous page on a cleaning turn
     PN_REFRESH_EXIT_GC16, ///< 退出阅读/游戏时完整整屏GC16；控制层专用 / Full-screen original GC16 on reading/game exit; control-layer only
     PN_REFRESH_CRISP, ///< 高清无闪翻页：完整48相GL16平铺仅驱动变化像素+静默白推；只由翻页呈现产生 / Flash-free crisp turn: full 48-phase flat GL16 over changed pixels + white-push; produced only by turn presentation
-    PN_REFRESH_FAST_TURN, ///< 极速翻页：20相DU二值快速扫描；只由翻页呈现产生，周期清残影仍走GC16 / Fast binary turn: 20-phase DU fast scan; produced only by turn presentation, periodic cleans still use GC16
-    PN_REFRESH_LAB_REVERSED, ///< 四档倒序 / DCBA coverage
-    PN_REFRESH_LAB_FORWARD ///< 四档正序 / ABCD coverage
+    PN_REFRESH_FAST_TURN, ///< 极速翻页：8帧 FOLLOW 扫描；只由翻页呈现产生，周期清残影仍走GC16 / Fast turn: eight-frame FOLLOW; produced only by turn presentation, periodic cleans still use GC16
+    PN_REFRESH_LAB_BASE=48, ///< 诊断请求保留在单字节内 / Keep diagnostic requests within one byte
+    PN_REFRESH_LAB_END=PN_REFRESH_LAB_BASE+20*PN_LAB_GROUP_COUNT ///< 诊断请求上界（不含） / Exclusive diagnostic limit
 } pn_refresh_t;
+/// 顺序编码供同步呈现回调使用 / Ordered stages for synchronous presentation
+typedef enum {
+    PN_LAB_BLANK,PN_LAB_SEED, ///< 白场与底图 / White and pattern
+    PN_LAB_FIRST,PN_LAB_NEXT, ///< 首擦与后续 / First and subsequent erasures
+    PN_LAB_REFERENCE ///< 同图参考 / Identical reference
+} pn_lab_stage_t;
+/// 编码组别、栏位和阶段 / Encode group, rotation and stage
+static inline pn_refresh_t pn_lab_profile(unsigned group,unsigned rotation,pn_lab_stage_t stage){
+    return (pn_refresh_t)(PN_REFRESH_LAB_BASE+group*20u+rotation*5u+stage);
+}
+/// 判断临时诊断请求 / Identify transient diagnostic requests
+static inline bool pn_lab_profile_valid(pn_refresh_t p){return p>=PN_REFRESH_LAB_BASE && p<PN_REFRESH_LAB_END;}
+/// 提取实验阶段 / Decode experiment stage
+static inline pn_lab_stage_t pn_lab_stage(pn_refresh_t p){return (pn_lab_stage_t)((p-PN_REFRESH_LAB_BASE)%5u);}
 typedef enum {
     PN_BUFFER_FREE=0, ///< 空闲 / Free
     PN_BUFFER_DRAWING, ///< 绘制者独占 / Exclusive drawing

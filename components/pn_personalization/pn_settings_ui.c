@@ -97,7 +97,7 @@ typedef struct {pn_pool_t *pool;pn_media_t *state;char dir[PN_JOURNAL_PATH_MAX];
     int gesture_pick_slot; ///< 屏幕手势正在编辑的方位 0..8，-1表示无弹窗 / Active gesture slot modal (0..8) or -1
     unsigned lab_page; ///< 自底图起完成的翻页数 / Turns since seeding
     unsigned lab_mode,lab_stage; ///< 模式与试验阶段 / Pattern and experiment phase
-    bool lab_reversed; ///< 四档倒序 / Reverse column order
+    unsigned lab_rotation,lab_group; ///< 栏位轮换与实验组 / Column rotation and group
     int status_bar_return_screen; ///< 状态栏页返回目标（SCREEN_REFRESH 或 SCREEN_GLOBAL_STYLE）/ Return screen for Status Bar sub-page
     int global_preview_return_screen; ///< 全局全屏预览返回目标 / Return screen for global full-screen preview
     bool snapshot_dirty; ///< 外部快照更新后先完整重画 / Repaint completely after external snapshot changes
@@ -2218,8 +2218,15 @@ static pn_status_t show_profile(pn_settings_ui_t *ui,pn_settings_present_fn pres
 /// 失败后终止累计并显示无效提示。/ End the sequence on failure and mark it invalid.
 static pn_status_t lab_submit(pn_settings_ui_t *ui,pn_settings_present_fn present,void *ctx,bool seed){
     su_t *u=ui->impl;
-    pn_refresh_t profile=seed?PN_REFRESH_GC16:(u->lab_reversed?PN_REFRESH_LAB_REVERSED:PN_REFRESH_LAB_FORWARD);
-    pn_status_t result=show_profile(ui,present,ctx,profile);
+    pn_lab_stage_t step=seed?PN_LAB_SEED:u->lab_stage==LAB_REFERENCE?PN_LAB_REFERENCE:
+        u->lab_stage==LAB_ERASE || u->lab_page==1?PN_LAB_FIRST:PN_LAB_NEXT;
+    pn_refresh_t profile=pn_lab_profile(u->lab_group,u->lab_rotation,step);
+    pn_status_t result=PN_OK;
+    if(seed && pn_lab_writes_seed(u->lab_group)){
+        memset(u->canvas.pixels,0xff,u->canvas.stride*u->canvas.height);
+        result=present(ctx,&u->canvas,pn_lab_profile(u->lab_group,u->lab_rotation,PN_LAB_BLANK));
+    }
+    if(result==PN_OK)result=step==PN_LAB_REFERENCE?present(ctx,&u->canvas,profile):show_profile(ui,present,ctx,profile);
     if(result!=PN_OK){
         u->lab_stage=LAB_FAILED;
         (void)show_profile(ui,present,ctx,PN_REFRESH_GC16);
@@ -2734,6 +2741,10 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(command==PN_SETUI_BACK){u->screen=SCREEN_REFRESH;return show_profile(ui,present,ctx,PN_REFRESH_GC16);}
         if(command==PN_SETUI_LAB_RUN){
             if(u->lab_stage==LAB_RUNNING)return PN_OK;
+            if(u->lab_stage==LAB_ERASE){
+                u->lab_stage=LAB_PHOTO;
+                return lab_submit(ui,present,ctx,false);
+            }
             if(u->lab_mode==LAB_PAGES && u->lab_stage==LAB_PHOTO && u->lab_page<20){
                 u->lab_stage=LAB_RUNNING;
                 return PN_OK;
@@ -2744,13 +2755,15 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
             if(result!=PN_OK)return result;
             if(u->lab_mode==LAB_PAGES){u->lab_stage=LAB_RUNNING;return PN_OK;}
             u->lab_stage=LAB_ERASE;
-            result=lab_submit(ui,present,ctx,false);
-            if(result!=PN_OK)return result;
-            u->lab_stage=LAB_PHOTO;
             return lab_submit(ui,present,ctx,false);
         }
-        if(command==PN_SETUI_LAB_REF){u->lab_stage=LAB_REFERENCE;return show_profile(ui,present,ctx,PN_REFRESH_GC16);}
-        if(command==PN_SETUI_LAB_SWAP)u->lab_reversed=!u->lab_reversed;
+        if(command==PN_SETUI_LAB_REF){
+            if(u->lab_stage!=LAB_PHOTO && u->lab_stage!=LAB_ERASE && u->lab_stage!=LAB_RUNNING)return PN_EMPTY;
+            u->lab_stage=LAB_REFERENCE;
+            return lab_submit(ui,present,ctx,false);
+        }
+        if(command==PN_SETUI_LAB_SWAP)u->lab_rotation=(u->lab_rotation+1)%4;
+        else if(command==PN_SETUI_LAB_GROUP)u->lab_group=(u->lab_group+1)%PN_LAB_GROUP_COUNT;
         else if(command==PN_SETUI_LAB_PAGES)u->lab_mode=LAB_PAGES;
         else if(command>=PN_SETUI_LAB_MODE && command<PN_SETUI_LAB_MODE+3)u->lab_mode=(unsigned)(command-PN_SETUI_LAB_MODE);
         else return PN_EMPTY;
@@ -3470,7 +3483,7 @@ pn_status_t pn_settings_ui_present(pn_settings_ui_t *ui,pn_settings_present_fn p
     if(!ui || !ui->impl || !present)return PN_INVALID;
     su_t *u=ui->impl;
     // 外部重绘打断了受控扫描，禁止从旧停点续测。/ An external redraw breaks the controlled sequence. Do not resume it.
-    if(PN_LAB_AVAILABLE && u->screen==SCREEN_LAB && (u->lab_stage==LAB_RUNNING || u->lab_stage==LAB_PHOTO)){
+    if(PN_LAB_AVAILABLE && u->screen==SCREEN_LAB && (u->lab_stage==LAB_RUNNING || u->lab_stage==LAB_ERASE || u->lab_stage==LAB_PHOTO)){
         u->lab_stage=LAB_FAILED;
         return show_profile(ui,present,ctx,PN_REFRESH_GC16);
     }
@@ -4151,4 +4164,8 @@ void pn_settings_ui_set_font_catalog(pn_settings_ui_t *ui,pn_media_t *media,cons
     if(!ui || !ui->impl)return;
     su_t *u=ui->impl;pn_style_font_picker_t *p=&u->style_font_picker;
     p->pool=u->pool;p->images=media;p->directory=directory;p->state=u->state;p->root=u->dir;
+}
+
+bool pn_settings_ui_showing_lab(const pn_settings_ui_t *ui){
+    return PN_LAB_AVAILABLE && ui && ui->impl && ((const su_t *)ui->impl)->screen==SCREEN_LAB;
 }
