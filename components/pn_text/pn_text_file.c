@@ -44,6 +44,22 @@ static void cache_drop(void *ctx){
     if(cache)for(unsigned i=0;i<cache->count;i++)pn_free(cache->slots[i].data);
     pn_free(cache);file->read_cache=NULL;
 }
+static size_t cache_trim(void *ctx,size_t target){
+    pn_text_file_t *file=ctx;read_cache_t *cache=file->read_cache;
+    if(!cache || pn_cache_owner_protected(file->cache_owner.pool,&file->cache_owner))return 0;
+    if(!target)return cache->charged-pn_alloc_size(cache);
+    size_t before=cache->charged;
+    while(before-cache->charged<target){
+        read_slot_t *old=NULL;
+        for(unsigned i=0;i<cache->count;i++){
+            read_slot_t *s=&cache->slots[i];
+            if(s->data && (!old || s->age<old->age))old=s;
+        }
+        if(!old)break;
+        cache->charged-=pn_alloc_size(old->data);pn_free(old->data);*old=(read_slot_t){0};
+    }
+    return before-cache->charged;
+}
 static void cache_touch(pn_pool_t *pool,read_slot_t *slot){
     if(pool->source_cache_clock==UINT64_MAX){
         for(pn_cache_owner_t *owner=pool->caches;owner;owner=owner->next)if(owner->kind==PN_CACHE_SOURCE && owner->bytes==cache_bytes){
@@ -241,7 +257,8 @@ pn_status_t pn_text_file_cache_bind(const pn_text_source_t *source,pn_pool_t *po
     if(source->size!=file->size)return PN_INVALID;
     if(file->cache_owner.pool)return file->cache_owner.pool==pool?PN_OK:PN_BUSY;
     free(file->block);file->block=NULL;file->block_length=0;
-    pn_cache_attach(pool,&file->cache_owner,PN_CACHE_SOURCE,file,cache_bytes,cache_drop);return PN_OK;
+    pn_cache_attach(pool,&file->cache_owner,PN_CACHE_SOURCE,file,cache_bytes,cache_drop);
+    file->cache_owner.trim=cache_trim;file->cache_owner.policy=PN_CACHE_EVICT_PURE;return PN_OK;
 }
 pn_status_t pn_text_file_cache_font(const pn_text_source_t *source,pn_pool_t *pool){
     pn_status_t status=pn_text_file_cache_bind(source,pool);

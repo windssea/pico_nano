@@ -198,8 +198,16 @@ static void bitmap_touch(engine_t *e,bmp_t **slot){
 static void bitmap_remove(engine_t *e,bmp_t **slot){
     bmp_t *b=*slot;if(!b)return;
     bitmap_unlink(e,b);
-    e->bmp_bytes-=(size_t)b->width*b->rows;
+    e->bmp_bytes-=pn_alloc_size(b);
     e->cache_bytes-=pn_alloc_size(b);pn_free(b);*slot=NULL;
+}
+static size_t glyph_trim(void *ctx,size_t target){
+    engine_t *e=ctx;
+    if(pn_cache_owner_protected(e->pool,&e->cache))return 0;
+    if(!target)return e->bmp_bytes;
+    size_t before=e->bmp_bytes;
+    while(e->oldest && before-e->bmp_bytes<target)bitmap_remove(e,&e->bmp[e->oldest-1]);
+    return before-e->bmp_bytes;
 }
 static void bitmap_room(engine_t *e,size_t bytes){
     pn_pool_t *p=e->pool;
@@ -207,14 +215,14 @@ static void bitmap_room(engine_t *e,size_t bytes){
     size_t cap=p->cache_caps[PN_CACHE_GLYPH];
     // 只在字形分类内留出轮廓加载空间，不改变总池或前台保留量。
     // Leave outline scratch within the glyph cap without changing the pool or foreground reserve.
-    size_t need=bytes+sizeof(bmp_t)+pn_alloc_overhead()+(cap>=256u*1024u?64u*1024u:0);
+    size_t need=bytes+(cap>=256u*1024u?64u*1024u:0);
     if(need>cap || (p->speculative && cap<256u*1024u))return;
     pn_cache_snapshot(p);
     size_t used=p->cache_stats[PN_CACHE_GLYPH].bytes;
     // 低余量时只用当前字形占用和剩余可选空间，避免挤掉邻页或前台工作区。
     // Under pressure, restrict growth to current glyphs plus room above the foreground reserve.
-    if(p->used>p->limit || p->limit-p->used<p->cache_reserve)return;
-    size_t spare=p->limit-p->used-p->cache_reserve;
+    if(pn_pool_available(p)<p->cache_reserve)return;
+    size_t spare=pn_pool_available(p)-p->cache_reserve;
     if(used<cap && spare<cap-used)cap=used+spare;
     if(cap<need)return;
     for(unsigned n=0;n<32 && (used>cap-need || e->bmp_bytes+bytes>e->bmp_budget);n++){
@@ -293,6 +301,7 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     if(status==PN_OK)status=pn_font_size(&temporary,pixels);
     if(status!=PN_OK){pn_font_close(&temporary);return status;}
     pn_cache_attach(pool,&e->cache,PN_CACHE_GLYPH,e,glyph_bytes,glyph_drop);
+    e->cache.trim=glyph_trim;e->cache.policy=PN_CACHE_EVICT_PURE;
     *font=temporary;return PN_OK;
 }
 pn_status_t pn_font_open(pn_font_t *font,pn_pool_t *pool,const pn_text_source_t *source,int pixels){
@@ -369,7 +378,7 @@ static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
         // Pixel resume may leave metrics cold; prefetch may optionally create the original table within the glyph cap, without reclaiming foreground resources on failure.
         bool warming=e->warming;pn_cache_class_t kind=e->pool->speculative_kind;e->warming=true;
         if(e->pool->speculative)e->pool->speculative_kind=PN_CACHE_GLYPH;
-        unsigned want_adv=e->pool->limit>=4u*1024u*1024u?ADV_SLOTS_LARGE:ADV_SLOTS;
+        unsigned want_adv=pn_pool_ui_room(e->pool)?ADV_SLOTS_LARGE:ADV_SLOTS;
         if(!cache_allowed(e,sizeof(adv_t)*want_adv))want_adv=ADV_SLOTS;
         if(cache_allowed(e,sizeof(adv_t)*want_adv)){e->adv=glyph_alloc(e,sizeof(adv_t)*want_adv);if(e->adv){memset(e->adv,0,sizeof(adv_t)*want_adv);e->adv_slots=want_adv;}}
         e->pool->speculative_kind=kind;e->warming=warming;
@@ -441,7 +450,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(!font || !font->impl || (!warm && (!frame || !frame->pixels)) || (mode!=PN_FONT_GRAY && mode!=PN_FONT_BINARY))return PN_INVALID;
     engine_t *e=font->impl;int offset=(int)(x_64%64);
     if(!e->bmp){
-        unsigned want_bmp=e->pool->limit>=4u*1024u*1024u?BMP_SLOTS_LARGE:BMP_SLOTS;
+        unsigned want_bmp=pn_pool_ui_room(e->pool)?BMP_SLOTS_LARGE:BMP_SLOTS;
         if(!cache_allowed(e,sizeof(bmp_t *)*want_bmp))want_bmp=BMP_SLOTS;
         if(cache_allowed(e,sizeof(bmp_t *)*want_bmp)){e->bmp=glyph_alloc(e,sizeof(bmp_t *)*want_bmp);if(e->bmp){memset(e->bmp,0,sizeof(bmp_t *)*want_bmp);e->bmp_slots=want_bmp;}}
     }
@@ -470,7 +479,7 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(!b->width || !b->rows){
         // 空白字形也记住，免得再加载一遍。/ Remember blank glyphs too so they are not loaded again.
         bmp_t *blank=slot && cache_allowed(e,sizeof *blank)?glyph_alloc(e,sizeof *blank):NULL;
-        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};bitmap_remove(e,slot);*slot=blank;bitmap_touch(e,slot);}
+        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};bitmap_remove(e,slot);*slot=blank;e->bmp_bytes+=pn_alloc_size(blank);bitmap_touch(e,slot);}
         return PN_OK;
     }
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || b->num_grays!=256 || b->width>512 || b->rows>512 || !b->buffer)return PN_LIMIT;
@@ -483,15 +492,16 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     size_t bytes=(size_t)b->width*b->rows;
     bmp_t *entry=NULL;
     if(slot && bytes<=BMP_ENTRY_MAX){
-        bitmap_room(e,bytes);
-        size_t freed=*slot?(size_t)(*slot)->width*(*slot)->rows:0;
-        if(e->bmp_bytes-freed+bytes<=e->bmp_budget && cache_allowed(e,sizeof *entry+bytes))entry=glyph_alloc(e,sizeof *entry+bytes);
+        size_t charge=bytes+sizeof *entry+pn_alloc_overhead();
+        bitmap_room(e,charge);
+        size_t freed=pn_alloc_size(*slot);
+        if(e->bmp_bytes-freed+charge<=e->bmp_budget && cache_allowed(e,sizeof *entry+bytes))entry=glyph_alloc(e,sizeof *entry+bytes);
     }
     if(entry){
         *entry=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.left=glyph->bitmap_left,.top=glyph->bitmap_top,.width=b->width,.rows=b->rows,.age=bitmap_stamp(e)};
         for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;memcpy(entry->data+(size_t)y*b->width,b->buffer+row*(size_t)pitch,b->width);}
         bitmap_remove(e,slot);
-        *slot=entry;e->bmp_bytes+=bytes;bitmap_touch(e,slot);
+        *slot=entry;e->bmp_bytes+=pn_alloc_size(entry);bitmap_touch(e,slot);
         if(!warm)composite(frame,left,top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
     }else{
         if(warm)return PN_EMPTY;

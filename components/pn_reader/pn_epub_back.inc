@@ -25,6 +25,18 @@ static void back_drop(void *ctx){
     app_t *a=ctx;
     while(a->back){back_page_t *b=a->back;a->back=b->next;pn_free(b);}
 }
+static size_t back_trim(void *ctx,size_t target){
+    app_t *a=ctx;
+    if(pn_cache_owner_protected(a->pool,&a->back_owner))return 0;
+    if(!target)return back_bytes(a);
+    size_t freed=0;
+    while(a->back && freed<target){
+        back_page_t **link=&a->back;
+        while((*link)->next)link=&(*link)->next;
+        freed+=pn_alloc_size(*link);pn_free(*link);*link=NULL;
+    }
+    return freed;
+}
 static bool back_eligible(app_t *a,const pn_frame_t *f){
     return a->bitmap.enabled && bitmap_allowed(a) && !a->style.background && !a->style.background_name[0] &&
         !a->highlight_count && !a->highlight_preview && !a->sheet_paint && !a->bookmark_navigation && !a->has_bookmark_origin &&
@@ -79,9 +91,8 @@ static void back_remember(app_t *a,pn_frame_t *frame,const pn_epub_reader_receip
     }
     size_t need=sizeof(back_page_t)+back_pack(frame->pixels,NULL);
     while(a->back && (count>=BACK_PAGES || back_bytes(a)+need+pn_alloc_overhead()>BACK_LIMIT)){
-        back_page_t **link=&a->back;
-        while((*link)->next)link=&(*link)->next;
-        pn_free(*link);*link=NULL;count--;
+        if(!back_trim(a,1))return;
+        count--;
     }
     back_page_t *b=pn_cache_alloc(a->pool,PN_CACHE_GRAY,PN_MEM_FRAME,need);
     if(!b)return;

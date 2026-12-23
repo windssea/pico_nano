@@ -155,6 +155,7 @@ int main(int argc, char **argv) {
     }
     pn_pool_t pool;
     if (pn_pool_init(&pool,budget,NULL,NULL,NULL)!=0) return 1;
+    pn_pool_product_budget(&pool);
     if(library){
 #ifdef PN_SIM_SDL
         pn_sim_ble_set_script(ble_script);

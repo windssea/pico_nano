@@ -11,6 +11,7 @@ typedef struct {
     uint32_t w,h,crc,check; ///< 缩图大小、内容和头校验 / Scaled dimensions, body and header checks
 } gray_header_t;
 typedef struct {
+    gray_cache_t *group; ///< 活动任务和页龄所属组 / Active jobs and recency group
     pn_cache_owner_t owner; ///< 内存回收接口 / Reclamation hook
     gray_header_t head; ///< 持久头 / Serialized header
     uint8_t *pixels; ///< 未调色亮度 / Untoned luminance
@@ -42,6 +43,31 @@ static size_t gray_bytes(void *ctx){
 }
 static void gray_drop(void *ctx){
     gray_page_t *p=ctx;pn_free(p->pixels);p->pixels=NULL;p->size=0;p->ready=p->dirty=p->opaque=false;
+}
+static gray_page_t *gray_victim(gray_cache_t *g,bool filled){
+    gray_page_t *old=NULL;
+    for(unsigned i=0;i<GRAY_SLOTS;i++){
+        gray_page_t *v=&g->page[i];
+        if(v==g->writing || v==g->loading || v==g->capture ||
+           pn_cache_owner_protected(v->owner.pool,&v->owner))continue;
+        if(!v->pixels){if(!filled)return v;continue;}
+        if(!old || v->age<old->age)old=v;
+    }
+    return old;
+}
+static size_t gray_trim(void *ctx,size_t target){
+    gray_page_t *v=ctx;
+    if(gray_victim(v->group,true)!=v)return 0;
+    size_t n=gray_bytes(v);
+    if(target)gray_drop(v);
+    return n;
+}
+static void gray_register(gray_cache_t *g,pn_pool_t *pool){
+    for(unsigned i=0;i<GRAY_SLOTS;i++){
+        gray_page_t *v=&g->page[i];v->group=g;
+        pn_cache_attach(pool,&v->owner,PN_CACHE_GRAY,v,gray_bytes,gray_drop);
+        v->owner.trim=gray_trim;v->owner.policy=PN_CACHE_EVICT_PURE;
+    }
 }
 static bool gray_medium(app_t *a){
     if(a->lost || pn_media_validate(a->media,&a->book_lease)!=PN_OK)return false;
@@ -214,19 +240,16 @@ static gray_page_t *gray_begin(app_t *a,const char *path,const pn_frame_t *view,
     if(!g){
         g=pn_alloc_optional(a->pool,PN_MEM_IMAGE,sizeof *g);if(!g)return NULL;
         memset(g,0,sizeof *g);a->gray=g;
-        for(unsigned i=0;i<GRAY_SLOTS;i++)pn_cache_attach(a->pool,&g->page[i].owner,PN_CACHE_GRAY,&g->page[i],gray_bytes,gray_drop);
+        gray_register(g,a->pool);
     }
     uint32_t index;
     if(pn_zip_find(&a->zip,path,&index)!=PN_OK)return NULL;
-    for(unsigned i=0;i<GRAY_SLOTS;i++){
-        gray_page_t *v=&g->page[i];
-        if(!pn_cache_owner_protected(a->pool,&v->owner) && (!p || !v->pixels || v->age<p->age))p=v;
-    }
+    p=gray_victim(g,false);
     if(!p)return NULL;
     gray_drop(p);
     // 预留解码和布局空间，不为缓存驱逐前台工作集。/ Preserve decoder and layout headroom without reclaiming for a cache.
     size_t bytes=(size_t)w*h;
-    if(a->pool->limit-a->pool->used<bytes+768*1024u)return NULL;
+    if(pn_pool_available(a->pool)<bytes+768*1024u)return NULL;
     p->pixels=pn_cache_alloc(a->pool,PN_CACHE_GRAY,PN_MEM_IMAGE,bytes);if(!p->pixels)return NULL;
     p->size=bytes;p->head=(gray_header_t){.magic={'P','N','G','R','A','Y','0','1'},.key=key,.w=w,.h=h};
     // 编号图片按连续槽放置；槽冲突仍须匹配完整键。/ Numbered images occupy sequential slots, collisions still require an exact key.
@@ -304,12 +327,8 @@ static bool gray_extra_step(app_t *a,pn_frame_t view){
         unsigned w=view.width,h=info.height*w/info.width;
         if(h>(unsigned)view.height){h=view.height;w=info.width*h/info.height;}
         // 复用最旧页槽的空间，避免按四张图估算三槽预算。/ Credit the replaceable oldest slot when checking capacity for three pages.
-        gray_page_t *old=NULL;
-        for(unsigned i=0;i<GRAY_SLOTS;i++){
-            gray_page_t *v=&g->page[i];
-            if(!pn_cache_owner_protected(a->pool,&v->owner) && (!old || !v->pixels || v->age<old->age))old=v;
-        }
-        if(!old || !w || !h || a->pool->limit-a->pool->used+old->size<(size_t)w*h*3/2+640u*1024u)goto stop;
+        gray_page_t *old=gray_victim(g,false);
+        if(!old || !w || !h || pn_pool_available(a->pool)+old->size<(size_t)w*h*3/2+640u*1024u)goto stop;
         gray_page_t *p=gray_begin(a,g->hint,&view,w,h,true);
         if(!p || p->ready)goto stop;
         if(g->loading)return true;

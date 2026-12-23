@@ -26,7 +26,7 @@ int pn_pool_init(pn_pool_t *pool, size_t limit, pn_malloc_fn alloc, pn_free_fn r
     /// 4至6MiB间平滑增加可回收份额；总池和前台余量不变。/ Grow the reclaimable share smoothly between 4 and 6 MiB, retaining the pool and foreground reserve.
     size_t growth=limit>4u*1024u*1024u?limit-4u*1024u*1024u:0;
     if(growth>2u*1024u*1024u)growth=2u*1024u*1024u;
-    *pool = (pn_pool_t){ .limit=limit, .malloc_fn=alloc ? alloc : libc_alloc,
+    *pool = (pn_pool_t){ .limit=limit, .foreground_disabled=!PN_FOREGROUND_EVICTION, .malloc_fn=alloc ? alloc : libc_alloc,
         .free_fn=release ? release : libc_free, .ctx=ctx,
         // 6MiB产品池在字形/邻页缓存满时仍要容下一整页预渲染位图（约406KiB），否则真机预渲染被拒、翻页每次重光栅约0.35s。
         // A 6 MiB product pool must still fit a whole prerendered page (about 406 KiB) when glyph/neighbor caches are full; otherwise hardware denied every prerender and re-rastered each turn (about 0.35 s).
@@ -35,10 +35,32 @@ int pn_pool_init(pn_pool_t *pool, size_t limit, pn_malloc_fn alloc, pn_free_fn r
     return 0;
 }
 
+#define KIB 1024u
+void pn_pool_product_budget(pn_pool_t *p){
+    if(!p || p->used || p->reserved || p->caches)return;
+    // 非灰额度从 2 MiB 起线性增长，灰度至少容纳一页后逐渐追平原曲线。
+    // Grow non-gray capacity from 2 MiB. Ramp gray to a page, then meet the original curve.
+    size_t span=p->limit>2048*KIB?p->limit-2048*KIB:0;
+    if(span>4096*KIB)span=4096*KIB;
+    size_t shared=1024*KIB+span/4;
+    size_t gray=span<1024*KIB?span:1024*KIB;
+    if(span>2560*KIB)gray=span-1536*KIB;
+    p->cache_caps[PN_CACHE_GRAY]=gray;
+    p->cache_limit=shared+(gray>512*KIB?gray-512*KIB:0);
+    p->cache_caps[PN_CACHE_MENU]=span<416*KIB*PN_MENU_CACHE_SLOTS?span:416*KIB*PN_MENU_CACHE_SLOTS;
+}
+bool pn_pool_ui_room(const pn_pool_t *p){
+    // 保留管理工作集和一张绘制帧，再检查当下净余量。/ Preserve management workspace and a draw frame, then check current headroom.
+    size_t frame=415872u+pn_alloc_overhead();
+    return p && p->limit>=2048*KIB+frame && pn_pool_available(p)>=p->cache_reserve &&
+           pn_pool_available(p)-p->cache_reserve>=frame+256*KIB;
+}
+static size_t reclaim(pn_pool_t *,size_t,bool);
 void *pn_alloc(pn_pool_t *pool, size_t bytes) {
     return pn_alloc_tagged(pool,PN_MEM_OTHER,bytes);
 }
 typedef enum { ALLOWED, INVALID, INJECTED, CLASS_CAP, SHARED, POOL, BACKING } admission_t;
+static size_t gray_reserve(const pn_pool_t *);
 static admission_t admission(pn_pool_t *,pn_cache_class_t,size_t);
 static void *reject(pn_pool_t *p,pn_memory_tag_t tag,size_t bytes,admission_t reason){
     if(!p)return NULL;
@@ -68,12 +90,12 @@ static void *allocate(pn_pool_t *pool,pn_memory_tag_t tag,size_t bytes,bool opti
     if(reason!=ALLOWED){pool->memory[tag].failures++;return reject(pool,tag,bytes,reason);}
     if(!optional && !pool->speculative && (total>pn_pool_available(pool) || pn_pool_available(pool)-total<pool->cache_reserve)){
         size_t target=total>SIZE_MAX-pool->cache_reserve?SIZE_MAX:total+pool->cache_reserve;
-        pn_cache_reclaim(pool,target);
+        reclaim(pool,target,false);
     }
     if (total > pn_pool_available(pool)) {pool->memory[tag].failures++;return reject(pool,tag,bytes,POOL);}
     pn_alloc_header_t *header=pool->malloc_fn(pool->ctx,total);
     // 底层碎片失败只回收并重试一次，注入故障不会进入此路。/ Reclaim and retry backing-heap failures once; injected faults never reach this path.
-    if(!header && !optional && !pool->speculative){pn_cache_reclaim(pool,SIZE_MAX);header=pool->malloc_fn(pool->ctx,total);}
+    if(!header && !optional && !pool->speculative){reclaim(pool,SIZE_MAX,false);header=pool->malloc_fn(pool->ctx,total);}
     if (!header) {pool->memory[tag].failures++;return reject(pool,tag,bytes,BACKING);}
     header->record.pool=pool;
     header->record.bytes=total;
@@ -119,19 +141,19 @@ bool pn_cache_owner_protected(const pn_pool_t *p,const pn_cache_owner_t *o){
     return o && (o->pins || (p && o->pool==p && p->protect_depth && o->attach_gen<=p->protect_until_gen));
 }
 void pn_cache_attach(pn_pool_t *p,pn_cache_owner_t *o,pn_cache_class_t kind,void *ctx,pn_cache_bytes_fn bytes,pn_cache_drop_fn drop){
-    if(!p || p->next_attach_gen==UINT64_MAX || !o || o->pool || (unsigned)kind>=PN_CACHE_COUNT || !bytes || !drop)return;
+    if(!p || p->reclaiming || p->next_attach_gen==UINT64_MAX || !o || o->pool || (unsigned)kind>=PN_CACHE_COUNT || !bytes || !drop)return;
     *o=(pn_cache_owner_t){.pool=p,.ctx=ctx,.bytes=bytes,.drop=drop,.kind=kind};
     o->attach_gen=++p->next_attach_gen;
     pn_cache_owner_t **at=&p->caches;while(*at)at=&(*at)->next;*at=o;
 }
 void pn_cache_detach(pn_cache_owner_t *o){
-    if(!o || !o->pool)return;
+    if(!o || !o->pool || o->pool->trimming)return;
     pn_cache_owner_t **at=&o->pool->caches;while(*at && *at!=o)at=&(*at)->next;
     if(*at)*at=o->next;
     *o=(pn_cache_owner_t){0};
 }
-void pn_cache_pin(pn_cache_owner_t *o){if(o && o->pool)o->pins++;}
-void pn_cache_unpin(pn_cache_owner_t *o){if(o && o->pool && o->pins)o->pins--;}
+void pn_cache_pin(pn_cache_owner_t *o){if(o && o->pool && !o->pool->trimming)o->pins++;}
+void pn_cache_unpin(pn_cache_owner_t *o){if(o && o->pool && !o->pool->trimming && o->pins)o->pins--;}
 void pn_cache_snapshot(pn_pool_t *p){
     if(!p)return;
     for(unsigned k=0;k<PN_CACHE_COUNT;k++)p->cache_stats[k].bytes=0;
@@ -143,8 +165,8 @@ static admission_t admission(pn_pool_t *p,pn_cache_class_t kind,size_t bytes){
     pn_cache_snapshot(p);size_t total=bytes+sizeof(pn_alloc_header_t),sum=0;
     for(unsigned k=0;k<PN_CACHE_COUNT;k++)sum+=p->cache_stats[k].bytes;
     // 增量只供灰度缓存，其他类别沿用原总额。/ Reserve extra capacity exclusively for grayscale cache entries.
-    if(kind!=PN_CACHE_GRAY && p->cache_caps[PN_CACHE_GRAY]){
-        size_t reserve=p->cache_caps[PN_CACHE_GRAY]-512u*1024u;
+    if(kind!=PN_CACHE_GRAY && p->cache_caps[PN_CACHE_GRAY]>512u*1024u){
+        size_t reserve=gray_reserve(p);
         if(p->cache_stats[PN_CACHE_GRAY].bytes<reserve)sum+=reserve-p->cache_stats[PN_CACHE_GRAY].bytes;
     }
     size_t extra=p->speculative && p->used>p->speculative_begin?p->used-p->speculative_begin:0;
@@ -179,23 +201,92 @@ size_t pn_cache_reclaimable(pn_pool_t *p,unsigned kinds){
     for(pn_cache_owner_t *o=p->caches;o;o=o->next)if(!pn_cache_owner_protected(p,o) && (unsigned)o->kind<PN_CACHE_COUNT && (kinds&(1u<<o->kind)))sum+=o->bytes(o->ctx);
     return sum;
 }
-size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){
+static const pn_cache_class_t order[]={PN_CACHE_GRAY,PN_CACHE_MENU,PN_CACHE_SOURCE,PN_CACHE_BITMAP,
+    PN_CACHE_NEIGHBOR,PN_CACHE_GLYPH,PN_CACHE_COVER,PN_CACHE_CHAPTER};
+
+static void record_reclaim(pn_pool_t *p,pn_cache_class_t k,size_t old){
+    if(old>p->used){p->cache_stats[k].evictions++;p->cache_stats[k].reclaimed+=old-p->used;}
+}
+static size_t excess(size_t used,size_t cap,size_t need){
+    return need>cap || used>SIZE_MAX-need?SIZE_MAX:used+need>cap?used+need-cap:0;
+}
+static size_t gray_reserve(const pn_pool_t *p){
+    size_t cap=p->cache_caps[PN_CACHE_GRAY];
+    return cap>512*KIB?cap-512*KIB:0;
+}
+bool pn_cache_ensure_foreground(pn_pool_t *p,pn_cache_class_t kind,size_t bytes){
+    if(!p || p->reclaiming || p->speculative || !bytes || (unsigned)kind>=PN_CACHE_COUNT ||
+       bytes>SIZE_MAX-pn_alloc_overhead() || p->attempts==SIZE_MAX || p->fail_at==p->attempts+1)return false;
+    size_t total=bytes+pn_alloc_overhead(),cap=p->cache_caps[kind];
+    size_t reserve=kind==PN_CACHE_GRAY?0:gray_reserve(p);
+    if(total>cap || reserve>p->cache_limit || total>p->cache_limit-reserve ||
+       p->reserved>p->limit || p->cache_reserve>p->limit-p->reserved ||
+       total>p->limit-p->reserved-p->cache_reserve)return false;
+    bool ok=false;
+    p->trimming=p->reclaiming=true;
+    for(;;){
+        pn_cache_snapshot(p);
+        size_t sum=0,gray=p->cache_stats[PN_CACHE_GRAY].bytes;
+        for(unsigned k=0;k<PN_CACHE_COUNT;k++)sum+=p->cache_stats[k].bytes;
+        if(gray<reserve)sum+=reserve-gray;
+        size_t local=excess(p->cache_stats[kind].bytes,cap,total);
+        size_t shared=excess(sum,p->cache_limit,total);
+        size_t free_bytes=pn_pool_available(p),need=total+p->cache_reserve;
+        size_t deficit=need>free_bytes?need-free_bytes:0;
+        if(!local && !shared && !deficit){ok=true;break;}
+        if(p->foreground_disabled)break;
+        // 先解本类瓶颈，再看共享额和净余量。每轮重找候选。/ Resolve class pressure first, then shared and net space. Rescan each time.
+        pn_cache_owner_t *victim=NULL;
+        for(unsigned i=0;i<PN_CACHE_COUNT && !victim;i++){
+            pn_cache_class_t k=order[i];
+            if((local && k!=kind) || (shared && k==PN_CACHE_GRAY && gray<=reserve))continue;
+            for(pn_cache_owner_t *o=p->caches;o;o=o->next){
+                if(o->kind==k && o->policy==PN_CACHE_EVICT_PURE && o->trim &&
+                   !pn_cache_owner_protected(p,o) && o->trim(o->ctx,0)){victim=o;break;}
+            }
+        }
+        if(!victim)break;
+        size_t amount=local?local:shared?shared:deficit,old=p->used;
+        pn_cache_class_t k=victim->kind;
+        if(k==PN_CACHE_GRAY && shared && amount>gray-reserve)amount=gray-reserve;
+        victim->trim(victim->ctx,amount);
+        record_reclaim(p,k,old);
+        if(pn_pool_available(p)<=free_bytes)break;
+    }
+    p->trimming=p->reclaiming=false;
+    return ok;
+}
+static size_t reclaim(pn_pool_t *p,size_t headroom,bool control){
     if(!p || p->reclaiming || p->speculative)return 0;
     size_t before=p->used;p->reclaiming=true;pn_cache_snapshot(p);
-    // 菜单整页帧最先让位：阅读时它不再需要，丢掉后仍可重绘。/ Menu frames yield first: they are not needed while reading and can be repainted.
-    static const pn_cache_class_t order[]={PN_CACHE_GRAY,PN_CACHE_MENU,PN_CACHE_SOURCE,PN_CACHE_BITMAP,PN_CACHE_NEIGHBOR,PN_CACHE_GLYPH,PN_CACHE_COVER,PN_CACHE_CHAPTER};
-    for(unsigned rank=0;rank<PN_CACHE_COUNT;rank++)for(pn_cache_owner_t *o=p->caches;o;o=o->next){
-        pn_cache_class_t kind=order[rank];
-        if(headroom<=pn_pool_available(p))goto done;
-        if(o->kind!=kind || pn_cache_owner_protected(p,o) || !o->bytes(o->ctx))continue;
-        size_t old=p->used;o->drop(o->ctx);
-        if(p->used<old){p->cache_stats[kind].evictions++;p->cache_stats[kind].reclaimed+=old-p->used;}
+    // 有限压力先逐项裁剪，仍不足再回收表。控制层取消可能摘除后继。/ Trim first, drop tables only if needed. Controller cancellation can unlink successors.
+    for(unsigned pass=headroom==SIZE_MAX || !PN_CACHE_PARTIAL_RECLAIM?1:0;pass<2;pass++){
+        for(unsigned rank=0;rank<PN_CACHE_COUNT;rank++){
+            pn_cache_class_t kind=order[rank];
+            uint64_t last=0;
+            while(headroom>pn_pool_available(p)){
+                pn_cache_owner_t *o=p->caches;
+                while(o && (o->attach_gen<=last || o->kind!=kind || pn_cache_owner_protected(p,o) ||
+                    (!control && o->policy==PN_CACHE_CONTROL_ONLY) || !o->bytes(o->ctx)))o=o->next;
+                if(!o)break;
+                last=o->attach_gen;
+                size_t old=p->used;
+                if(!pass && o->policy==PN_CACHE_EVICT_PURE && o->trim){
+                    p->trimming=true;
+                    o->trim(o->ctx,headroom-pn_pool_available(p));
+                    p->trimming=false;
+                    // 逐页释放后最旧页可能在链表前方。/ The next oldest page may precede this node.
+                    if(kind==PN_CACHE_GRAY && old>p->used)last=0;
+                }else if(pass)o->drop(o->ctx);
+                record_reclaim(p,kind,old);
+            }
+        }
     }
-done:
     p->reclaiming=false;pn_cache_snapshot(p);return before-p->used;
 }
+size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){return reclaim(p,headroom,true);}
 void pn_cache_speculate(pn_pool_t *p,bool enter){
-    if(!p)return;
+    if(!p || p->trimming)return;
     if(enter){if(!p->speculative){p->speculative_begin=p->used;p->speculative_kind=PN_CACHE_NEIGHBOR;}p->speculative++;}
     else if(p->speculative)p->speculative--;
 }
@@ -211,6 +302,6 @@ bool pn_pool_grant(pn_pool_t *p,size_t bytes,pn_quota_t *q){
     p->reserved=bytes;p->grant=q;return true;
 }
 bool pn_pool_return(pn_pool_t *p,pn_quota_t *q){
-    if(!p || !q || p->grant!=q || q->parent!=p || q->serial!=p->grant_serial || q->bytes!=p->reserved)return false;
+    if(!p || p->reclaiming || !q || p->grant!=q || q->parent!=p || q->serial!=p->grant_serial || q->bytes!=p->reserved)return false;
     p->grant=NULL;p->reserved=0;*q=(pn_quota_t){0};return true;
 }

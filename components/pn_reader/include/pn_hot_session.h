@@ -5,7 +5,7 @@
 #include "pn_epub_app.h"
 #define PN_HOT_SESSION_MS 120000u ///< 两分钟无命中后释放 / Release after two minutes without a hit
 #define PN_HOT_HEADROOM (2u*1024u*1024u) ///< 给管理页保留的池余量 / Pool headroom reserved for management
-#define PN_HOT_PREPARE_HEADROOM (4u*1024u*1024u) ///< 开始可选冷准备前的实际空闲量 / Actual free space required before optional cold preparation
+#define PN_HOT_PREPARE_HEADROOM (3u*1024u*1024u) ///< 开始可选冷准备前的实际空闲量 / Actual free space required before optional cold preparation
 typedef struct {
     pn_reader_app_t txt;pn_epub_app_t epub; ///< 唯一保留对象，原wrapper清空 / Sole retained object; original wrapper is cleared
     char path[PN_CATALOG_PATH_MAX]; ///< 选择路径，不能作为内容身份 / Selection path, never a content identity

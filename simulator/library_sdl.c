@@ -72,6 +72,7 @@ typedef struct {
     pn_sdl_async_t async; ///< SDL主线程端口 / SDL main-thread port
     const char *cover_argument,*wallpaper_store_argument; ///< 启动参数 / Startup arguments
     pn_pool_t *pool;
+    pn_frame_bank_t draw_bank; ///< 同步绘制租约 / Synchronous draw leases
     const char *directory,*font_path,*fallback_path,*state_dir;
     char font_dir_real[1024],wallpaper_dir_real[1024]; ///< 目录的绝对路径：字体引用和壁纸源路径要求绝对路径 / Absolute directories: font references and wallpaper sources require absolute paths
     char font_real[1024]; ///< font_path的绝对路径，书名回退字体要求绝对路径 / Absolute form of font_path; the title fallback font requires absolute paths
@@ -365,9 +366,16 @@ static pn_status_t ripple_demo(library_t *s,const pn_frame_t *next,bool reverse,
     unsigned motion=!root && pn_settings_scan_enabled()==1?1:0;
     unsigned bands=motion?PN_SWEEP_BANDS:PN_RIPPLE_BANDS;
     if((motion?pn_sweep_rows(reverse,rows[d],PN_RIPPLE_ROWS):pn_ripple_rows(reverse,rows[d],PN_RIPPLE_ROWS))!=PN_OK)return PN_OK;
-    size_t bytes=342u*1216u;uint8_t *pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,root?2*bytes:bytes);if(!pixels)return PN_OK;
-    pn_frame_t old,step;pn_status_t status=pn_frame_bind(&old,root?pixels+bytes:s->page_px,342u*1216u,next->width,next->height) && pn_frame_bind(&step,pixels,342u*1216u,next->width,next->height)?PN_OK:PN_INVALID;
+    pn_frame_lease_t draw={0},previous={0};pn_frame_t old,step;
+    size_t stride=(size_t)next->width/2;
+    if(!pn_frame_acquire(&s->draw_bank,s->pool,stride,&draw))return PN_OK;
+    if(root && !pn_frame_acquire(&s->draw_bank,s->pool,stride,&previous)){
+        (void)pn_frame_release(&draw);return PN_OK;
+    }
+    bool ready=root?pn_frame_write(&previous,&old):pn_frame_bind(&old,s->page_px,PN_LEASE_BYTES,next->width,next->height);
+    pn_status_t status=ready && pn_frame_write(&draw,&step)?PN_OK:PN_INVALID;
     if(root && status==PN_OK)for(int y=0;y<1216;y++)for(int x=0;x<684;x++)pn_frame_pixel(&old,x,y,(uint8_t)((s->argb[(size_t)y*684+x]&255u)/17u));
+    if(root && !pn_frame_seal(&previous))status=PN_INVALID;
     for(unsigned front=0;front<bands && status==PN_OK;front++){
         for(int r=0;r<684;r++){const pn_ripple_row_t *row=&rows[d][r];unsigned segment=0;
             for(int c=0;c<1216;c++){
@@ -379,7 +387,9 @@ static pn_status_t ripple_demo(library_t *s,const pn_frame_t *next,bool reverse,
                 pn_frame_pixel(&step,x,y,band<front?to:band==front?(clean?(uint8_t)(to/3u):(uint8_t)((to+from)/2u)):from);}}
         status=present_raw(s,&step);SDL_Delay(root?30:motion==1?24:46);
     }
-    pn_free(pixels);return status;
+    if(previous.bank && !pn_frame_release(&previous))status=PN_INVALID;
+    if(!pn_frame_release(&draw))status=PN_INVALID;
+    return status;
 }
 static bool management_active(const library_t *s){
     return s->fonts.active || s->toc.active || s->jumpui.active || s->styles.active || s->bookmarks.mode!=PN_BUI_CLOSED || s->dict_ui.mode!=PN_DUI_CLOSED || s->footnote_ui.active || s->lp_menu.active || s->actions_mode || s->stats_open || s->excerpts_ui.mode!=PN_EXUI_CLOSED || s->files_open || s->settings.impl || s->font_manage.impl || s->wallpaper.impl || s->hub || s->search_open || s->index || s->toolbar;
@@ -402,18 +412,14 @@ static pn_status_t present_impl(void *ctx,const pn_frame_t *frame,pn_refresh_t p
     pn_status_t stopped=pn_font_manage_motion_abort(&s->font_manage);if(stopped!=PN_OK)return stopped;stopped=pn_toc_ui_motion_abort(&s->toc);if(stopped!=PN_OK)return stopped;
     if(!reading(s)){pn_free(s->page_px);s->page_px=NULL;}
     // 备份只供阅读工具栏关闭时恢复；书架/设置不需要，避免挤占封面解码预算。/ Only reading needs the backup for toolbar restoration; shelf/settings copies waste the cover decode budget.
-    const pn_frame_t *shown=frame;uint8_t *focus_pixels=NULL;pn_frame_t focus_frame;
+    const pn_frame_t *shown=frame;pn_frame_lease_t focus_lease={0};pn_frame_t focus_frame;
     const pn_focus_item_t *focus_item=management_active(s)?pn_focus_current(&s->management_focus):NULL;
     int uw=pn_ui_width(),uh=pn_ui_height();size_t us=pn_ui_stride();
     if(focus_item && frame->width==uw && frame->height==uh && frame->stride>=us){
-        focus_pixels=pn_alloc_tagged(s->pool,PN_MEM_FRAME,342u*1216u);
-        if(focus_pixels && pn_frame_bind(&focus_frame,focus_pixels,342u*1216u,uw,uh)){
-            for(int y=0;y<uh;y++)memcpy(focus_pixels+(size_t)y*us,frame->pixels+(size_t)y*frame->stride,us);
-            pn_focus_draw(&focus_frame,focus_item);shown=&focus_frame;
-        }else{pn_free(focus_pixels);focus_pixels=NULL;}
+        if(pn_focus_compose(&s->draw_bank,s->pool,frame,focus_item,&focus_lease,&focus_frame))shown=&focus_frame;
     }
     pn_status_t status=present_raw(s,shown);s->shown_root=status==PN_OK?target:0;
-    pn_free(focus_pixels);
+    if(focus_lease.bank && !pn_frame_release(&focus_lease))status=PN_INVALID;
     if(status==PN_OK){s->feedback_known=true;(void)pn_feedback_discard(&s->feedback);pn_feedback_idle_cover(&s->feedback_idle,(profile==PN_REFRESH_GC16 || profile==PN_REFRESH_EXIT_GC16)?(pn_feedback_box_t){0,0,uw,uh}:s->content_area);
         if(game_exit_clean){s->game_exit_clean_pending=false;printf("game_exit_clean destination=entertainment presentations=1 status=0\n");}}
     else if(status!=PN_CANCELLED && status!=PN_BUSY){s->feedback_known=false;(void)pn_feedback_discard(&s->feedback);}
@@ -518,7 +524,7 @@ static pn_status_t retire_font(library_t *s,bool tiles){
 }
 static void system_font_ready(library_t *s){
     pn_w_handoff_font_close();
-    if(!s->ui_scope.active && s->pool->limit>=4u*1024u*1024u)(void)pn_w_font_scope_begin(&s->ui_scope,s->pool,NULL);
+    if(!s->ui_scope.active && pn_pool_ui_room(s->pool))(void)pn_w_font_scope_begin(&s->ui_scope,s->pool,NULL);
     if(!s->font_dir || pn_font_system_available())return;
     pn_font_close(&s->font);char path[PN_FONT_REFERENCE_PATH_MAX];int n=snprintf(path,sizeof path,"%s/HarmonyOS_Sans_SC_Regular.ttf",s->font_dir);
     // 与设备同源：字体管理所选系统字体优先，失败回到默认。/ Same as the device: the font-management choice wins, falling back to the default on failure.
@@ -849,7 +855,7 @@ static pn_status_t open_settings_at(library_t *s,int initial_screen,uint8_t init
         snap.global_from_home=s->settings_style_home;
     }else snap.global_from_home=s->home && initial_screen==PN_SETUI_GLOBAL_STYLE;
     if(initial_screen){snap.has_initial_screen=true;snap.initial_screen=initial_screen;snap.initial_tab=initial_tab;}
-    pn_status_t status=pn_settings_ui_open_fast(&s->settings,s->pool,&s->state_media,s->state_dir,s->pool->limit>=4u*1024u*1024u?&s->font:NULL,&snap,NULL,present,s);
+    pn_status_t status=pn_settings_ui_open_fast(&s->settings,s->pool,&s->state_media,s->state_dir,pn_pool_ui_room(s->pool)?&s->font:NULL,&snap,NULL,present,s);
     if(status==PN_OK){
         pn_settings_time_t clock={0};time_t utc=time(NULL);if(utc>=1704067200 && (uint64_t)utc<=4102444799u)(void)pn_settings_time_format(&clock,(uint32_t)utc);snprintf(clock.message,sizeof clock.message,"模拟器显示本机时间，联网校时需在阅读器验证。");pn_settings_ui_set_time(&s->settings,&clock);
         pn_settings_update_t update={0};snprintf(update.message,sizeof update.message,"PC 模拟器只展示同源升级界面，不连接 Gitee 或写入设备 Flash。设备 OTA 需完成签名配置与真机回滚验收。");pn_settings_ui_set_update(&s->settings,&update);
@@ -1211,6 +1217,7 @@ static pn_status_t finish_open(library_t *s,const pn_catalog_item_t *book,uint64
     return status;
 }
 static pn_status_t open_item_impl(library_t *s,const pn_catalog_item_t *book,uint64_t now){
+    (void)pn_frame_drain(&s->draw_bank);
     pn_cover_work_abort(&s->cover_work);
     if(book->format!=PN_BOOK_TXT && !pn_book_is_archive(book->format)){pn_sdl_async_title(&s->async,PN_BRAND_NAME " - 此格式尚未接入");return PN_EMPTY;}
     pn_status_t status;
@@ -1361,6 +1368,7 @@ static pn_status_t toolbar_close(library_t *s,bool refresh){
     printf("toolbar close refresh=%d status=%d\n",(int)refresh,(int)status);return status;
 }
 static pn_status_t return_to_shelf(library_t *s,uint64_t now){
+    (void)pn_frame_drain(&s->draw_bank);
     stats_flush(s);
     bookmark_lock_capture(s);
     // 与设备一致，退出首帧合并已验证RAM预览；后台日志提交不授予额外来源信任。/ Match the device by merging a verified RAM preview for the exit frame; deferred journal commits grant no extra source trust.
@@ -1758,6 +1766,7 @@ static pn_status_t wallpaper_open_ex(library_t *s,bool tabbed){
 static pn_status_t wallpaper_open(library_t *s){return wallpaper_open_ex(s,false);}
 /// PC电源边界：保存关闭正文后，用共用锁屏记录/绘制预览；不模拟硬件睡眠或功耗。/ PC power boundary: save/close the reader and preview shared lock records/rendering; no hardware sleep or power simulation.
 static pn_status_t lock_preview(library_t *s,uint64_t now){
+    (void)pn_frame_drain(&s->draw_bank);
     s->folder_picker=false;
     if(s->scoundrel.active){pn_status_t saved=pn_scoundrel_pause(&s->scoundrel,now);if(saved!=PN_OK){(void)scoundrel_draw(s,false);return saved;}}
     if(s->tsumego.active){pn_status_t saved=pn_tsumego_pause(&s->tsumego,now);if(saved!=PN_OK){(void)tsumego_draw(s,false);return saved;}}
@@ -1866,7 +1875,7 @@ static int library_worker(void *ctx){
     pn_media_init(&s->media);status=pn_media_attach(&s->media,1);if(status!=PN_OK)goto cleanup;
     // 与设备使用同一系统字库加载器，模拟器只替换目录port。/ Use the same system-font loader as the device with only the directory port replaced.
     if(s->font_dir){char path[PN_FONT_REFERENCE_PATH_MAX];int n=snprintf(path,sizeof path,"%s/HarmonyOS_Sans_SC_Regular.ttf",s->font_dir);if(n>0 && (size_t)n<sizeof path)(void)pn_font_system_open(pool,&s->media,path);}
-    if(pool->limit>=4u*1024u*1024u){status=pn_w_font_scope_begin(&s->ui_scope,pool,NULL);if(status!=PN_OK)goto cleanup;}
+    if(pn_pool_ui_room(pool)){status=pn_w_font_scope_begin(&s->ui_scope,pool,NULL);if(status!=PN_OK)goto cleanup;}
     pn_text_source_t source=pn_font_builtin_source();status=pn_font_open(&s->font,pool,&source,24);if(status!=PN_OK)goto cleanup;
     if(cover_cache){char cache[PN_CATALOG_PATH_MAX];int n=snprintf(cache,sizeof cache,"%s/library",cover_cache);if(n>0 && (size_t)n<sizeof cache)(void)pn_catalog_index_init(&s->catalog_index,pool,&s->media,s->directory,cache);}
     pn_media_init(&s->state_media);status=pn_media_attach(&s->state_media,1);if(status!=PN_OK)goto cleanup;
@@ -3176,6 +3185,8 @@ cleanup:;
 
 int pn_sim_library_window(pn_pool_t *pool,const char *directory,const char *font_path,const char *fallback_path,const char *state_dir,const char *cover_cache,const char *wallpaper_dir,const char *wallpaper_store,const char *font_dir){
     library_t *s=pn_alloc_tagged(pool,PN_MEM_UI,sizeof *s);if(!s)return 1;memset(s,0,sizeof *s);
+    const char *slots=getenv("PN_SIM_FRAME_SLOTS");
+    s->draw_bank.count=slots && slots[0]>='0' && slots[0]<='2' && !slots[1]?(unsigned)(slots[0]-'0'):PN_FRAME_SLOTS;
     s->pool=pool;s->directory=directory;s->font_path=font_path;s->fallback_path=fallback_path;s->state_dir=state_dir;s->cover_argument=cover_cache;s->wallpaper_dir=wallpaper_dir;s->wallpaper_store_argument=wallpaper_store;s->font_dir=font_dir;
     const char *follow=getenv("PN_SIM_FOLLOW"),*trace=getenv("PN_SIM_FOLLOW_TRACE"),*fail=getenv("PN_SIM_FOLLOW_FAIL_ONCE");s->follow_enabled=follow && *follow=='1';s->follow_trace=trace && *trace=='1';s->follow_fail=fail && *fail=='1';
     if(!pn_sdl_async_init(&s->async,present_raw_main,s)){pn_sdl_async_close(&s->async);pn_free(s);return 1;}
@@ -3183,6 +3194,9 @@ int pn_sim_library_window(pn_pool_t *pool,const char *directory,const char *font
     s->window=s->async.window;s->renderer=s->async.renderer;s->texture=s->async.texture;
     int result=pn_sdl_async_run(&s->async,library_worker,s);
     printf("async mailbox coalesced=%llu dropped=%llu\n",(unsigned long long)s->async.input.coalesced,(unsigned long long)s->async.input.dropped);
+    if(!pn_frame_drain(&s->draw_bank))s->scene_errors++;
+    if(timing_on())printf("frame_trial slots=%u requests=%zu success=%zu reused=%zu corrupt=%zu peak=%zu neighbor_hits=%zu\n",
+        s->draw_bank.count,s->draw_bank.requests,s->draw_bank.success,s->draw_bank.reused,s->draw_bank.corrupt,pool->peak,pool->cache_stats[PN_CACHE_NEIGHBOR].hits);
     unsigned errors=s->scene_errors;
     pn_sdl_async_close(&s->async);pn_free(s);
     if(timing_on() || errors)printf("scene_cleanup used=%zu live=%zu errors=%u\n",pool->used,pool->live,errors);

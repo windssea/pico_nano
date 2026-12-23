@@ -125,7 +125,7 @@ static void motion_dispose(pn_toc_ui_t *u){
 }
 static toc_motion_t *new_motion(pn_toc_ui_t *u,pn_pool_t *pool,pn_list_present_fn port,void *ctx){
     if(pn_ui_landscape())return NULL;
-    if(pool->limit<4u*1024u*1024u || u->total<=PN_TOC_UI_ROWS || u->total>(size_t)(INT_MAX-1216)/ROW_PITCH)return NULL;
+    if(!pn_pool_ui_room(pool) || u->total<=PN_TOC_UI_ROWS || u->total>(size_t)(INT_MAX-1216)/ROW_PITCH)return NULL;
     (void)pn_epub_app_trim_bitmap(u->reader);size_t need=415872u+TOC_CACHE_ROWS*sizeof(toc_row_t)+620u*PN_TOC_UI_ROWS*ROW_PITCH+512u*1024u+sizeof(toc_motion_t)+4096u;if(pool->used>pool->limit || need>pool->limit-pool->used)return NULL;
     toc_motion_t *f=pn_alloc_optional(pool,PN_MEM_UI,sizeof *f);if(!f)return NULL;memset(f,0,sizeof *f);f->ui=u;f->pool=pool;f->port=port;f->port_ctx=ctx;u->motion_ctx=f;pn_cache_attach(pool,&f->owner,PN_CACHE_BITMAP,f,row_bytes,row_drop);
     f->pixels=pn_alloc_optional(pool,PN_MEM_UI,415872);f->rows=pn_cache_alloc(pool,PN_CACHE_BITMAP,PN_MEM_UI,TOC_CACHE_ROWS*sizeof *f->rows);pn_text_source_t builtin=pn_font_builtin_source();pn_cache_speculate(pool,true);pn_status_t s=f->pixels && f->rows?pn_font_open(&f->font,pool,&builtin,36):PN_EMPTY;pn_cache_speculate(pool,false);

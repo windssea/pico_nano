@@ -9,6 +9,7 @@
 #pragma once
 #include <stddef.h>
 #include "pn_widgets.h"
+#include "pn_frame_lease.h"
 #define PN_FOCUS_MAX 48 ///< 一页最多可聚焦的区域数 / Most focusable areas on one page
 typedef struct {int code,x,y,width,height;} pn_focus_item_t; ///< 命中码及其外接矩形 / A hit code and its bounding box
 typedef struct {
@@ -28,3 +29,5 @@ int pn_focus_move(pn_focus_t *focus,int delta);
 const pn_focus_item_t *pn_focus_current(const pn_focus_t *focus);
 /// 在frame上画焦点环（圆角粗框，外扩4px）。/ Draw the focus ring on frame (a thick rounded outline, 4 px outside the area).
 void pn_focus_draw(pn_frame_t *frame,const pn_focus_item_t *item);
+/// 合成只读副本，显示回执后归还借据。/ Compose a sealed copy. Release the ticket after display receipt.
+bool pn_focus_compose(pn_frame_bank_t *,pn_pool_t *,const pn_frame_t *,const pn_focus_item_t *,pn_frame_lease_t *,pn_frame_t *);

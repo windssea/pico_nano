@@ -1399,7 +1399,9 @@ static pn_status_t tap_read(void *ctx,uint64_t offset,uint8_t *out,size_t cap,si
 /// prepared只借用本会话已校验的稳定文件源；不移动活动文件或重读完整摘要。/ prepared borrows only this session's verified stable source, without moving live files or rehashing complete content.
 static pn_status_t configure_fallback(app_t *,const char *,const pn_text_source_t *prepared);
 static pn_status_t open_start(app_t **result,pn_pool_t *pool,pn_media_t *media,const char *book,int pixels,uint64_t now,pn_text_source_t *source){
-    app_t *a=pn_alloc_tagged(pool,PN_MEM_LAYOUT,sizeof *a);if(!a)return PN_NO_MEMORY;*result=a;*a=(app_t){.pool=pool,.recent_basis=PN_RECENT_UNKNOWN_PROGRESS,.style=pn_style_default(pixels),.style_inherited=true,.status_bar_inherited=true,.book_status_bar=pn_status_bar_prefs_default(),.last_now=now,.force_full=true};pn_cache_attach(pool,&a->back_owner,PN_CACHE_GRAY,a,back_bytes,back_drop);pn_page_bitmap_init(&a->bitmap,pool);pn_epub_image_cache_init(&a->image_cache,pool);a->media=media?media:&a->local;strcpy(a->book_path,book);
+    app_t *a=pn_alloc_tagged(pool,PN_MEM_LAYOUT,sizeof *a);if(!a)return PN_NO_MEMORY;*result=a;*a=(app_t){.pool=pool,.recent_basis=PN_RECENT_UNKNOWN_PROGRESS,.style=pn_style_default(pixels),.style_inherited=true,.status_bar_inherited=true,.book_status_bar=pn_status_bar_prefs_default(),.last_now=now,.force_full=true};pn_cache_attach(pool,&a->back_owner,PN_CACHE_GRAY,a,back_bytes,back_drop);
+    a->back_owner.trim=back_trim;a->back_owner.policy=PN_CACHE_EVICT_PURE;
+    pn_page_bitmap_init(&a->bitmap,pool);pn_epub_image_cache_init(&a->image_cache,pool);a->media=media?media:&a->local;strcpy(a->book_path,book);
     pn_status_t status=PN_OK;if(!media){pn_media_init(a->media);status=pn_media_attach(a->media,1);}
     if(status==PN_OK)status=pn_media_acquire(a->media,PN_MEDIA_READ,&a->book_lease);
     if(status==PN_OK)status=pn_text_file_open(&a->book_file,a->media,&a->book_lease,book,source);

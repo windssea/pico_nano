@@ -12,7 +12,8 @@ with tempfile.TemporaryDirectory() as tmp:
     books = root / "books"
     books.mkdir()
     (books / "roundtrip.txt").write_text("".join(f"{i} 书架与正文往返，核对已确认位置。\n" for i in range(1600)), encoding="utf-8")
-    script = "library," + "enter,next,previous,back,enter,next,back," * 10 + "close-window"
+    trial = "PN_SIM_FRAME_SLOTS" in os.environ
+    script = ("library,settings,key-confirm,key-confirm,key-left,back," if trial else "library,") + "enter,next,previous,back,enter,next,back," * 10 + "close-window"
     assert len(script) <= 500
     env = dict(os.environ, SDL_VIDEODRIVER=os.getenv("SDL_VIDEODRIVER", "dummy"),
                PN_SIM_LIBRARY_SCRIPT=script, PN_SIM_CLOCK="12:00", PN_SIM_TIMING="1",
@@ -20,6 +21,22 @@ with tempfile.TemporaryDirectory() as tmp:
     run = subprocess.run([sys.argv[1], "--library", str(books), "--state-dir", str(root / "state")],
                          env=env, capture_output=True, text=True, timeout=180)
     log = run.stdout
+    if trial:
+        metrics = next(line for line in log.splitlines() if line.startswith("frame_trial"))
+        values = dict(re.findall(r"(\w+)=(\d+)", metrics))
+        assert values["slots"] == env["PN_SIM_FRAME_SLOTS"] and values["corrupt"] == "0", metrics
+        assert values["requests"] == values["success"] and int(values["requests"]) >= 3, metrics
+        # 每次准备翻页只查一次邻页。/ Each turn preparation checks its neighbor once.
+        turns = re.findall(r"cache phase=txt\.(next|previous) kind=0 .*? hits=(\d+)", run.stderr)
+        hits = {"next": 0, "previous": 0}
+        total = 0
+        for direction, cumulative in turns:
+            delta = int(cumulative) - total
+            assert delta in (0, 1)
+            hits[direction] += delta
+            total += delta
+        assert len(turns) == 30 and total == int(values["neighbor_hits"]), metrics
+        print(metrics, "next_hits=%d previous_hits=%d" % (hits["next"], hits["previous"]), flush=True)
     assert run.returncode == 0 and "scene_cleanup used=0 live=0 errors=0" in log, (log[-1000:], run.stderr[-500:])
     points = re.findall(r"scene_return used=(\d+) live=\d+ errors=0", log)
     warm = list(map(int, points))

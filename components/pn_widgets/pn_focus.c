@@ -68,3 +68,17 @@ void pn_focus_draw(pn_frame_t *frame,const pn_focus_item_t *item){
     if(y1>frame->height-1)y1=frame->height-1;
     if(x1>x0+4 && y1>y0+4)pn_w_round_stroke(frame,x0,y0,x1-x0,y1-y0,15,3.0f,PN_UI_INK);
 }
+
+bool pn_focus_compose(pn_frame_bank_t *bank,pn_pool_t *pool,const pn_frame_t *src,
+                      const pn_focus_item_t *item,pn_frame_lease_t *lease,pn_frame_t *dst){
+    if(!src || !src->pixels || !dst || dst==src || !item ||
+       !((src->width==684 && src->height==1216) || (src->width==1216 && src->height==684)))return false;
+    size_t row=(size_t)src->width/2;
+    if(src->stride<row || !pn_frame_acquire(bank,pool,row,lease))return false;
+    if(pn_frame_write(lease,dst)){
+        for(int y=0;y<src->height;y++)memcpy(dst->pixels+y*row,src->pixels+y*src->stride,row);
+        pn_focus_draw(dst,item);
+        if(pn_frame_seal(lease))return true;
+    }
+    (void)pn_frame_release(lease);return false;
+}

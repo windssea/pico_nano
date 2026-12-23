@@ -36,7 +36,7 @@ static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media
     if(h->tried && h->activity==activity && h->attempt_epoch==media->epoch && h->attempt_policy==policy)return PN_EMPTY;
     h->tried=true;h->activity=activity;h->attempt_epoch=media->epoch;h->attempt_policy=policy;
     if(h->txt.impl || h->epub.impl || h->opening.impl)return PN_BUSY;
-    if(pool->limit<4u*1024u*1024u || pool->used>pool->limit || pool->limit-pool->used<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
+    if(pn_pool_available(pool)<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     struct stat directory;if(state && (stat(state,&directory) || !S_ISDIR(directory.st_mode)))return PN_EMPTY;
     pn_cache_scope_t held=pn_cache_scope_enter(pool);
@@ -47,7 +47,7 @@ static pn_status_t prepare(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *media
     if(s==PN_OK && memcmp(id.sha256,item->expected.sha256,32))s=PN_STALE_JOB;
     if(s==PN_OK)s=sources?(h->epub.impl?pn_epub_app_prepare_unshown_sources(&h->epub):pn_reader_app_prepare_unshown_sources(&h->txt)):(h->epub.impl?pn_epub_app_prepare_unshown(&h->epub):pn_reader_app_prepare_unshown(&h->txt));
     if(s==PN_OK)s=pn_cancel_checkpoint();
-    if(s==PN_OK && (pool->used>pool->limit || pool->limit-pool->used<PN_HOT_HEADROOM))s=PN_EMPTY;
+    if(s==PN_OK && (pn_pool_available(pool)<PN_HOT_HEADROOM))s=PN_EMPTY;
     if(s!=PN_OK){pn_status_t discarded=pn_hot_session_drop(h);if(s==PN_EMPTY && discarded!=PN_OK)s=discarded;}
     pn_cache_scope_leave(pool,held);
     if(s!=PN_OK)return s;
@@ -63,7 +63,7 @@ pn_status_t pn_hot_session_prepare_step(pn_hot_session_t *h,pn_pool_t *pool,pn_m
     if(h->tried && h->activity==activity && h->attempt_epoch==media->epoch && h->attempt_policy==policy)return PN_EMPTY;
     if(h->txt.impl || h->epub.impl || h->opening.impl)return PN_BUSY;
     h->tried=true;h->activity=activity;h->attempt_epoch=media->epoch;h->attempt_policy=policy;
-    if(pool->limit<4u*1024u*1024u || pool->used>pool->limit || pool->limit-pool->used<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
+    if(pn_pool_available(pool)<PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
     pn_status_t s=pn_cancel_checkpoint();if(s!=PN_OK)return s;
     struct stat directory;if(state && (stat(state,&directory) || !S_ISDIR(directory.st_mode)))return PN_EMPTY;
     pn_cache_scope_t held=pn_cache_scope_enter(pool);
@@ -92,7 +92,7 @@ pn_status_t pn_hot_session_source_step(pn_hot_session_t *h,uint64_t now){
         if(s==PN_OK && memcmp(actual.sha256,h->book.sha256,32))s=PN_STALE_JOB;
         if(s==PN_OK){h->book=actual;h->prepared=true;h->layout_pending=true;h->preparations++;}
     }
-    bool room=pool->used<=pool->limit && pool->limit-pool->used>=PN_HOT_HEADROOM;
+    bool room=pn_pool_available(pool)>=PN_HOT_HEADROOM;
     if(!room || (s!=PN_OK && s!=PN_BUSY && !(s==PN_CANCELLED && pn_epub_app_open_job_pending(&h->opening)))){
         pn_status_t dropped=pn_hot_session_drop(h);if(s==PN_OK || s==PN_BUSY)s=dropped==PN_OK?PN_EMPTY:dropped;
     }
@@ -108,7 +108,7 @@ pn_status_t pn_hot_session_layout(pn_hot_session_t *h,uint64_t now){
     s=h->epub.impl?pn_epub_app_prepare_unshown(&h->epub):pn_reader_app_prepare_unshown(&h->txt);
     if(s==PN_OK)s=pn_cancel_checkpoint();
     pn_cache_scope_leave(pool,held);
-    bool room=pool->used<=pool->limit && pool->limit-pool->used>=PN_HOT_HEADROOM;
+    bool room=pn_pool_available(pool)>=PN_HOT_HEADROOM;
     if(!room || (s!=PN_OK && s!=PN_CANCELLED)){pn_status_t dropped=pn_hot_session_drop(h);if(s==PN_OK)s=dropped==PN_OK?PN_EMPTY:dropped;return s;}
     if(s==PN_OK)h->layout_pending=false;
     return s;
@@ -155,7 +155,7 @@ pn_status_t pn_hot_session_park(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *
     if(!h || !pool || !media || !path || !*path || !policy || !txt || !epub || (!!txt->impl==!!epub->impl))return PN_INVALID;
     if(h->txt.impl || h->epub.impl || h->opening.impl)return PN_BUSY;
     if(strlen(path)>=sizeof h->path)return PN_LIMIT;
-    if(pool->limit<4u*1024u*1024u || pool->used>pool->limit || pool->limit-pool->used<PN_HOT_HEADROOM)return PN_EMPTY;
+    if(pool->limit<=PN_HOT_PREPARE_HEADROOM || pn_pool_available(pool)<PN_HOT_HEADROOM)return PN_EMPTY;
     pn_status_t s=epub->impl?pn_epub_app_retained_source(epub,media,path):pn_reader_app_retained_source(txt,media,path);if(s!=PN_OK)return s;
     pn_book_id_t id;s=epub->impl?pn_epub_app_identity(epub,&id):pn_reader_app_identity(txt,&id);if(s!=PN_OK)return s;
     s=epub->impl?pn_epub_app_suspend(epub,now):pn_reader_app_suspend(txt,now);if(s!=PN_OK)return s;

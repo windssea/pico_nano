@@ -13,7 +13,7 @@ void pn_page_bitmap_invalidate(pn_page_bitmap_t *b){
     b->cursor=b->total=0;b->missing=0;b->working=b->ready=false;
 }
 static void drop(void *ctx){pn_page_bitmap_t *b=ctx;pn_page_bitmap_invalidate(b);pn_free(b->frame.pixels);b->frame=(pn_frame_t){0};}
-void pn_page_bitmap_init(pn_page_bitmap_t *b,pn_pool_t *pool){if(b && pool && !b->owner.pool){b->enabled=true;pn_cache_attach(pool,&b->owner,PN_CACHE_BITMAP,b,bytes,drop);}}
+void pn_page_bitmap_init(pn_page_bitmap_t *b,pn_pool_t *pool){if(b && pool && !b->owner.pool){b->enabled=true;pn_cache_attach(pool,&b->owner,PN_CACHE_BITMAP,b,bytes,drop);b->owner.policy=PN_CACHE_CONTROL_ONLY;}}
 void pn_page_bitmap_enable(pn_page_bitmap_t *b,bool enabled){if(b){b->enabled=enabled;if(!enabled)drop(b);}}
 pn_status_t pn_page_bitmap_begin(pn_page_bitmap_t *b,size_t total){
     if(!b || !b->owner.pool || total>4096)return PN_INVALID;

@@ -158,6 +158,7 @@ add_library(pn_core STATIC ${ui_font_c} ${reading_font_c} ${harmony_font_c} ${ar
     ${PN_ROOT}/components/pn_core/pn_crc32.c
     ${PN_ROOT}/components/pn_core/pn_orientation.c
     ${PN_ROOT}/components/pn_ui/pn_frame.c
+    ${PN_ROOT}/components/pn_ui/pn_frame_lease.c
     ${PN_ROOT}/components/pn_ui/pn_tap.c
     ${PN_ROOT}/components/pn_ui/pn_key.c
     ${PN_ROOT}/components/pn_ui/pn_test_console.c

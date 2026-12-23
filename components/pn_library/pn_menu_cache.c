@@ -18,10 +18,28 @@ static void drop(void *ctx){
         pn_free(cache->entries[i].pixels);cache->entries[i]=(pn_menu_cache_entry_t){0};
     }
 }
+static size_t trim(void *ctx,size_t target){
+    pn_menu_cache_t *c=ctx;
+    if(pn_cache_owner_protected(c->pool,&c->owner))return 0;
+    if(!target)return bytes_of(c);
+    size_t freed=0;
+    while(freed<target){
+        pn_menu_cache_entry_t *old=NULL;
+        for(unsigned i=0;i<PN_MENU_CACHE_SLOTS;i++){
+            pn_menu_cache_entry_t *e=&c->entries[i];
+            if(e->pixels && (!old || e->valid<old->valid || (e->valid==old->valid && e->age<old->age)))old=e;
+        }
+        if(!old)break;
+        freed+=pn_alloc_size(old->pixels);pn_free(old->pixels);*old=(pn_menu_cache_entry_t){0};
+    }
+    return freed;
+}
 pn_status_t pn_menu_cache_init(pn_menu_cache_t *cache,pn_pool_t *pool){
-    if(!cache || !pool || cache->owner.pool)return PN_INVALID;
+    if(!cache || !pool)return PN_INVALID;
+    for(pn_cache_owner_t *o=pool->caches;o;o=o->next)if(o==&cache->owner)return PN_INVALID;
     *cache=(pn_menu_cache_t){.pool=pool};
     pn_cache_attach(pool,&cache->owner,PN_CACHE_MENU,cache,bytes_of,drop);
+    cache->owner.trim=trim;cache->owner.policy=PN_CACHE_EVICT_PURE;
     return PN_OK;
 }
 void pn_menu_cache_close(pn_menu_cache_t *cache){
@@ -31,7 +49,7 @@ void pn_menu_cache_close(pn_menu_cache_t *cache){
 uint8_t *pn_menu_cache_begin(pn_menu_cache_t *cache,uint64_t key,uint64_t aux,bool *hit,bool *same_aux){
     if(hit)*hit=false;
     if(same_aux)*same_aux=false;
-    if(!cache || !cache->owner.pool || !key)return NULL;
+    if(!cache || !cache->owner.pool || cache->owner.pins || !key)return NULL;
     for(unsigned i=0;i<PN_MENU_CACHE_SLOTS;i++){
         if(cache->entries[i].valid && cache->entries[i].key==key){
             cache->last=i;cache->entries[i].age=++cache->clock;
@@ -82,7 +100,7 @@ void pn_menu_cache_invalidate(pn_menu_cache_t *cache){
     for(unsigned i=0;i<PN_MENU_CACHE_SLOTS;i++){cache->entries[i].valid=false;cache->entries[i].key=0;}
 }
 void pn_menu_cache_drop(pn_menu_cache_t *cache){
-    if(!cache || cache->owner.pins)return;
+    if(!cache || pn_cache_owner_protected(cache->pool,&cache->owner))return;
     drop(cache);
 }
 size_t pn_menu_cache_bytes(const pn_menu_cache_t *cache){return cache?bytes_of((void *)cache):0;}

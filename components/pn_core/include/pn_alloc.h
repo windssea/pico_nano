@@ -13,6 +13,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifndef PN_MENU_CACHE_SLOTS
+#define PN_MENU_CACHE_SLOTS 2 ///< 动态菜单上限，3 可恢复旧布局 / Dynamic menu cap, 3 restores the legacy layout
+#endif
+#ifndef PN_CACHE_PARTIAL_RECLAIM
+#define PN_CACHE_PARTIAL_RECLAIM 1 ///< 有限压力先裁剪再整块释放 / Trim before whole drops under finite pressure
+#endif
+#ifndef PN_FOREGROUND_EVICTION
+#define PN_FOREGROUND_EVICTION 1 ///< 仅显式准入时裁剪 / Trim only on explicit admission
+#endif
 typedef struct pn_pool pn_pool_t;
 typedef enum {
     PN_CACHE_NEIGHBOR, ///< 未显示邻页 / Undisplayed neighbor pages
@@ -28,12 +37,21 @@ typedef enum {
 typedef struct pn_cache_owner pn_cache_owner_t;
 typedef size_t (*pn_cache_bytes_fn)(void *ctx); ///< 纯查询回调 / Pure query callback
 typedef void (*pn_cache_drop_fn)(void *ctx); ///< 无分配释放回调 / Allocation-free release callback
+/// 目标为零时只查可局部释放量。/ A zero target queries trimmable bytes without mutation.
+typedef size_t (*pn_cache_trim_fn)(void *ctx,size_t target);
+typedef enum {
+    PN_CACHE_NORMAL, ///< 普通无副作用的整块释放 / Ordinary side-effect-free whole drop
+    PN_CACHE_EVICT_PURE, ///< 已审计的按量释放 / Audited partial release
+    PN_CACHE_CONTROL_ONLY ///< 可能取消任务，仅控制层 / May cancel a job, controller only
+} pn_cache_policy_t;
 struct pn_cache_owner {
     pn_pool_t *pool; ///< 注册池，必须先注销再释放owner / Registered pool; detach before freeing owner
     pn_cache_owner_t *next; ///< 无堆分配注册链 / Allocation-free registration chain
     void *ctx; ///< 寿命稳定的owner / Lifetime-stable owner
     pn_cache_bytes_fn bytes; ///< 仅查询可回收计费字节 / Query reclaimable charged bytes only
-    pn_cache_drop_fn drop; ///< 仅释放缓存，禁止分配/IO/注销 / Free caches only; no allocation, IO or detachment
+    pn_cache_drop_fn drop; ///< 任务取消须标为仅控制层 / Mark job cancellation as controller-only
+    pn_cache_trim_fn trim; ///< 纯数据局部释放 / Partial data-only release
+    pn_cache_policy_t policy; ///< 仲裁边界 / Reclaim boundary
     pn_cache_class_t kind; ///< 回收顺序 / Reclamation order
     uint64_t attach_gen; ///< 本次注册代次 / Generation of this attachment
     unsigned pins; ///< 借用期间禁止回收 / Prevent reclamation during borrowing
@@ -115,9 +133,17 @@ struct pn_pool {
     unsigned speculative; ///< 预排范围不回收或重试 / Speculative scopes never reclaim or retry
     pn_cache_class_t speculative_kind; ///< 最外层可选分配类别 / Outermost optional allocation class
     size_t speculative_begin; ///< 最外层预排开始用量 / Usage at outer speculative entry
+    bool trimming; ///< 纯回调禁止改链 / Freeze registration during pure callbacks
+    bool foreground_disabled; ///< 独立关闭前台驱逐 / Independently disable foreground eviction
     bool reclaiming; ///< 回收递归保护 / Reclamation recursion guard
 };
 
+/// 主池初始化后、首个消费者前选择产品工作集。/ Select the product working set before first use.
+void pn_pool_product_budget(pn_pool_t *);
+/// 一帧和轻量管理字体仍有空间。/ Room for a frame and a light management face.
+bool pn_pool_ui_room(const pn_pool_t *);
+/// 仅在前台控制边界为单块载荷腾空间，不分配。/ Make room for one payload at a foreground control boundary without allocating.
+bool pn_cache_ensure_foreground(pn_pool_t *,pn_cache_class_t,size_t);
 /// 初始化无活动分配的池；成对提供回调或都为空使用libc。
 /// Initialize a pool without live allocations; provide both callbacks or neither for libc.
 int pn_pool_init(pn_pool_t *pool, size_t limit, pn_malloc_fn alloc, pn_free_fn release, void *ctx);
@@ -161,8 +187,8 @@ void pn_cache_observe(pn_pool_t *,pn_cache_class_t,bool hit);
 void pn_cache_snapshot(pn_pool_t *);
 /// 前台安全边界先回收文件块、像素帧，再回收邻页、字形、封面与章节。/ At a safe foreground boundary reclaim file blocks and pixel frames, then neighbors, glyphs, covers and chapters.
 size_t pn_cache_reclaim(pn_pool_t *,size_t headroom);
-/// 指定类别（位掩码1<<kind）中未借用、可按需回收的缓存字节；前台分配不足时会自动回收这些字节。
-/// Unpinned cache bytes of the given kinds (mask 1<<kind) that foreground allocation reclaims on demand.
+/// 指定类别（位掩码1<<kind）中未借用、可按需回收的缓存字节；含仅控制层可回收部分。
+/// Unpinned cache bytes of the given kinds (mask 1<<kind) including controller-only drops.
 size_t pn_cache_reclaimable(pn_pool_t *,unsigned kinds);
 /// 预排所有临时分配受共享预算约束；必须成对退出。/ All speculative temporary allocations share the budget; entry/exit must be paired.
 void pn_cache_speculate(pn_pool_t *,bool enter);

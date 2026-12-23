@@ -12,6 +12,19 @@
 #include <string.h>
 static bool token_equal(pn_job_token_t a,pn_job_token_t b){return a.session==b.session && a.generation==b.generation;}
 static bool copy_page(pn_reader_t *r,pn_text_page_t *to,const pn_text_page_t *from){
+    // 翻页命中已先保护。在缺口内只退让即将被覆盖的旧邻页，不从分配器取消预读。
+    // Hits are already pinned. Under pressure release only the outgoing slot before replacing it.
+    pn_pool_t *p=r->neighbor_pool;
+    size_t available=pn_pool_available(p);
+    if(to->glyphs && from->count && !p->speculative && !p->reclaiming && !pn_cache_owner_protected(p,&r->cache) &&
+       p->attempts!=SIZE_MAX && p->fail_at!=p->attempts+1 && from->count<=(SIZE_MAX-pn_alloc_overhead())/sizeof *to->glyphs &&
+       (available<p->cache_reserve || available-p->cache_reserve<from->count*sizeof *to->glyphs+pn_alloc_overhead())){
+        size_t bytes=pn_alloc_size(to->glyphs);
+        pn_free(to->glyphs);*to=(pn_text_page_t){0};
+        if(to==&r->ahead)r->ahead_warm=0;
+        p->cache_stats[PN_CACHE_NEIGHBOR].evictions++;
+        p->cache_stats[PN_CACHE_NEIGHBOR].reclaimed+=bytes;
+    }
     pn_page_glyph_t *nodes=from->count?pn_cache_alloc(r->neighbor_pool,PN_CACHE_NEIGHBOR,PN_MEM_LAYOUT,from->count*sizeof *nodes):NULL;
     if(from->count && !nodes)return false;
     if(from->count)memcpy(nodes,from->glyphs,from->count*sizeof *nodes);
@@ -46,7 +59,7 @@ pn_status_t pn_reader_warm_next(pn_reader_t *r,pn_reader_warm_fn warm,void *ctx,
     }
     pn_cache_unpin(&r->cache);return s;
 }
-void pn_reader_neighbors(pn_reader_t *r,pn_pool_t *pool){if(!r)return;if(r->neighbor_pool==pool){neighbor_drop(r);r->neighbor_token=r->token;return;}pn_cache_detach(&r->cache);neighbor_drop(r);r->neighbor_pool=pool;r->neighbor_token=r->token;if(pool)pn_cache_attach(pool,&r->cache,PN_CACHE_NEIGHBOR,r,neighbor_bytes,neighbor_drop);}
+void pn_reader_neighbors(pn_reader_t *r,pn_pool_t *pool){if(!r)return;if(r->neighbor_pool==pool){neighbor_drop(r);r->neighbor_token=r->token;return;}pn_cache_detach(&r->cache);neighbor_drop(r);r->neighbor_pool=pool;r->neighbor_token=r->token;if(pool)pn_cache_attach(pool,&r->cache,PN_CACHE_NEIGHBOR,r,neighbor_bytes,neighbor_drop);r->cache.policy=PN_CACHE_CONTROL_ONLY;}
 static pn_status_t pn_reader_prefetch_impl(pn_reader_t *r){
     const pn_reader_anchor_t *base=r?neighbor_base(r):NULL;
     if(!r || !r->neighbor_pool || !base || base->end>=r->decoder.source.size)return PN_EMPTY;
@@ -217,7 +230,7 @@ pn_status_t pn_reader_prepare(pn_reader_t *r,pn_read_intent_t intent,uint64_t of
     bool borrowing=r && ((intent==PN_READ_NEXT && r->ahead.valid) || (intent==PN_READ_PREVIOUS && r->behind.valid));
     if(borrowing)pn_cache_pin(&r->cache);
     pn_pool_t *pool=r?r->neighbor_pool:NULL;
-    if(pool && !borrowing && (pool->used>pool->limit || pool->limit-pool->used<pool->cache_reserve))
+    if(pool && !borrowing && pn_pool_available(pool)<pool->cache_reserve)
         pn_cache_reclaim(pool,pool->cache_reserve);
     pn_status_t status=pn_reader_prepare_impl(r,intent,offset,receipt);if(borrowing)pn_cache_unpin(&r->cache);pn_profile_end(&span,status);return status;
 }
