@@ -25,18 +25,23 @@ static uint8_t deepen_edges;
 static uint8_t text_ink;static bool text_bold;
 #define BOLD_SHIFT 64
 void pn_w_set_fallback(pn_font_t *font){fallback_font=font;}
+static unsigned font_depth;
+bool pn_w_font_scope_top(const pn_w_font_scope_t *scope){
+    return scope && (scope->active?scope->depth==font_depth:!font_depth);
+}
 pn_status_t pn_w_font_scope_begin(pn_w_font_scope_t *scope,pn_pool_t *pool,pn_font_t *external){
     if(!scope || !pool || scope->active || scope->resident.impl || (external && !external->impl))return PN_INVALID;
     pn_status_t s=PN_OK;
     if(!system_font){pn_text_source_t source=pn_font_fallback_source();s=pn_font_open(&scope->resident,pool,&source,24);}
     if(s!=PN_OK)return s;
-    scope->previous_system=system_font;scope->previous_external=fallback_font;scope->active=true;
+    scope->depth=++font_depth;scope->previous_system=system_font;scope->previous_external=fallback_font;scope->active=true;
     if(scope->resident.impl)system_font=&scope->resident;
     if(external)fallback_font=external;
     return PN_OK;
 }
 void pn_w_font_scope_end(pn_w_font_scope_t *scope){
-    if(!scope || !scope->active)return;
+    if(!scope || !scope->active || !pn_w_font_scope_top(scope))return;
+    font_depth--;
     system_font=scope->previous_system;fallback_font=scope->previous_external;
     pn_font_close(&scope->resident);memset(scope,0,sizeof *scope);
 }

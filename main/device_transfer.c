@@ -26,6 +26,7 @@
 #include <time.h>
 #endif
 typedef struct {
+ size_t budget; ///< 文件线程净额度 / File worker grant
  pn_media_t *media;
  char root[PN_UPLOAD_FILES_ROOT_MAX];
  pn_device_wifi_config_t config;
@@ -124,7 +125,7 @@ static void run(transfer_t *s){
  pn_transfer_memory_stage("starting");
  pn_upload_files_options_t options;
  pn_status_t cause=pn_device_upload_storage_options(&s->storage,s->media,s->root,&options);
- if(cause==PN_OK && !stopping(s)){stage(s,1);cause=pn_transfer_worker_open(&s->worker,s->media,&options,6u*1024u*1024u,NULL,NULL,NULL);}
+ if(cause==PN_OK && !stopping(s)){stage(s,1);cause=pn_transfer_worker_open(&s->worker,s->media,&options,s->budget,NULL,NULL,NULL);}
  pn_transfer_memory_stage("worker-open");
  if(cause==PN_OK && !stopping(s)){stage(s,2);int error=0;cause=pn_device_wifi_open_detailed(&s->wifi,&s->config,&error);lock(s);s->state.network.error=error;unlock(s);}
  if(cause==PN_OK)stage(s,3);
@@ -184,7 +185,7 @@ static void run(transfer_t *s){
  // 此后不再访问上下文，调用方在released后join/释放。/ No further context access; caller joins/releases after released.
 }
 #ifdef ESP_PLATFORM
-static void entry(void *ctx){run(ctx);vTaskDelete(NULL);}
+static void entry(void *ctx){run(ctx);for(;;)vTaskSuspend(NULL);}
 #else
 static void *entry(void *ctx){run(ctx);return NULL;}
 #endif
@@ -192,7 +193,9 @@ pn_status_t pn_device_transfer_open(pn_device_transfer_t *out,pn_media_t *media,
  if(!out || !media || !root || !config || strlen(root)>=PN_UPLOAD_FILES_ROOT_MAX)return PN_INVALID;
  if(out->impl || pn_media_active(media))return PN_BUSY;
  if(!media->available)return PN_STALE_MEDIA;
- transfer_t *s=allocate(sizeof *s);if(!s)return PN_NO_MEMORY;memset(s,0,sizeof *s);s->media=media;s->config=*config;strcpy(s->root,root);s->state.phase=PN_DTRANSFER_STARTING;s->state.network.mode=config->mode;s->network_last=PN_EMPTY;s->sink=(pn_device_network_sink_t){s,sink_submit,sink_status};s->install_sink=(pn_device_transfer_install_sink_t){s,install_note};
+ size_t fixed=sizeof(transfer_t)+PN_HTTP_CONTEXT_BYTES+PN_WIFI_CONTEXT_BYTES;
+ if(out->budget<=fixed)return PN_NO_MEMORY;
+ transfer_t *s=allocate(sizeof *s);if(!s)return PN_NO_MEMORY;memset(s,0,sizeof *s);s->budget=out->budget-fixed;s->media=media;s->config=*config;strcpy(s->root,root);s->state.phase=PN_DTRANSFER_STARTING;s->state.network.mode=config->mode;s->network_last=PN_EMPTY;s->sink=(pn_device_network_sink_t){s,sink_submit,sink_status};s->install_sink=(pn_device_transfer_install_sink_t){s,install_note};
 #ifdef ESP_PLATFORM
  s->mutex=xSemaphoreCreateMutex();if(!s->mutex){release(s);return PN_NO_MEMORY;}
  // 监督任务只做状态轮询与接口启停，6 KiB片内栈足以覆盖phy_init且为Wi-Fi静态DMA缓冲留足片内连续堆。
@@ -211,8 +214,11 @@ pn_status_t pn_device_transfer_close(pn_device_transfer_t *out){
  if(!out)return PN_INVALID;
  if(!out->impl)return PN_OK;
  transfer_t *s=out->impl;lock(s);bool ready=s->state.released;unlock(s);if(!ready)return PN_BUSY;
-#ifndef ESP_PLATFORM
- pthread_join(s->task,NULL);
+#ifdef ESP_PLATFORM
+ if(eTaskGetState(s->task)!=eSuspended)return PN_BUSY;
+ vTaskDelete(s->task);
+#else
+ if(pthread_join(s->task,NULL))return PN_BUSY;
 #endif
  destroy(s);volatile uint8_t *bytes=(volatile uint8_t *)s;for(size_t i=0;i<sizeof *s;i++)bytes[i]=0;release(s);out->impl=NULL;return PN_OK;
 }

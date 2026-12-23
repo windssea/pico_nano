@@ -5,7 +5,21 @@ static void loop_delay(unsigned);
 #define main boot_fixture_main
 #define vTaskDelay boot_fixture_delay
 #define read_pico_sd_get_info boot_fixture_sd_info
+#define pn_device_online_poll boot_online_poll
+#define pn_device_online_close boot_online_close
 #include "test_device_boot.c"
+#undef pn_device_online_poll
+#undef pn_device_online_close
+static unsigned online_step;
+pn_status_t pn_device_online_poll(pn_device_online_t *session,pn_device_online_poll_t *out){
+    assert(session->impl && session->budget);
+    *out=(pn_device_online_poll_t){.stopping=true,.exited=online_step++>0};return PN_OK;
+}
+pn_status_t pn_device_online_close(pn_device_online_t *session){
+    assert(session->impl && session->budget);
+    if(online_step<3)return PN_BUSY;
+    session->impl=NULL;return PN_OK;
+}
 #undef read_pico_sd_get_info
 #undef vTaskDelay
 #undef main
@@ -14,6 +28,33 @@ esp_err_t read_pico_sd_get_info(read_pico_sd_info_t *info){*info=(read_pico_sd_i
 #include "../../main/app_main.c"
 #include "pn_identity.h"
 
+static pn_status_t usb_ok(void *ctx){(void)ctx;return PN_OK;}
+static bool usb_connected(void *ctx){(void)ctx;return true;}
+static pn_status_t usb_stop_once(void *ctx,uint64_t now){
+    (void)now;unsigned *tries=ctx;return (*tries)++?PN_OK:PN_IO;
+}
+/// 在线端口延迟 join，USB 使用真实介质票据与故障注入。/ Delay the online join and exercise real USB leases with injected port faults.
+static void exclusive_cycles(void){
+    assert(stop_reader() && system_font_release());
+    for(unsigned i=0;i<20;i++){
+        assert(grant_install(&online_assets.budget));
+        online_assets.impl=&online_step;online_step=0;online_poll_at=0;
+        size_t held=pool.reserved;
+        tick_online(1000);assert(observe_scene() && scene.kind==PN_SCENE_ONLINE && scene.stopping);
+        tick_online(1200);assert(online_assets.impl && pool.reserved==held && observe_scene() && scene.tf_exclusive);
+        tick_online(1400);assert(!online_assets.impl && !pool.reserved && observe_scene() && scene.hub && scene.released);
+        unsigned tries=0;
+        pn_device_usb_port_t port={.ctx=&tries,.unmount=usb_ok,.start=usb_ok,.stop=usb_stop_once,.remount=usb_ok,.connected=usb_connected};
+        assert(system_font_release());uint64_t epoch=sd_media.epoch;
+        assert(pn_device_usb_open(&usb,&sd_media,port)==PN_OK && observe_scene() && scene.starting);
+        assert(pn_device_usb_poll(&usb,1)==PN_BUSY && pn_device_usb_poll(&usb,2)==PN_OK);
+        usb_return=true;pn_device_usb_request_stop(&usb);tick_usb(3);
+        assert(observe_scene() && scene.retry && scene.tf_exclusive && usb.open && sd_media.usb_pending);
+        pn_device_usb_request_stop(&usb);tick_usb(4);
+        assert(observe_scene() && scene.released && !usb.open && sd_media.epoch>epoch && scene.hub);
+        assert(system_font_release());
+    }
+}
 static void seed_covers(void){
     covers_inactive=false;
     if(!shelf_covers)shelf_covers=pn_cache_alloc(&pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *shelf_covers);
@@ -64,14 +105,14 @@ static void loop_delay(unsigned n){
         // Earlier idle scheduling may already have started a job; reset this scenario and load the cache as the product precompute entry does.
         identity_job_stop();identity_cache_ready();assert(pn_identity_cache_job_begin(&identity_job,&pool,&sd_media,book_path)==PN_OK);
         seed_covers();
-        if(!strcmp(scenario,"partial") || !strcmp(scenario,"prepared")){
+        if(!strcmp(scenario,"partial") || !strcmp(scenario,"prepared") || !strcmp(scenario,"cycles")){
             identity_job_stop();pn_menu_cache_drop(&menu_cache);
             pn_catalog_item_t item={.format=PN_BOOK_EPUB,.identified=true};strcpy(item.path,book_path);
             pn_media_lease_t lease;assert(!pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease));
             assert(!pn_identity_file(&sd_media,&lease,book_path,PN_TEXT_FILE_MAX_BYTES,&item.expected));
             assert(!pn_media_release(&sd_media,&lease));
             assert(pn_hot_session_prepare_step(&hot_session,&pool,&sd_media,&item,NULL,NULL,32,1,now_ms(),123)==PN_BUSY);
-            if(!strcmp(scenario,"prepared")){
+            if(!strcmp(scenario,"prepared") || !strcmp(scenario,"cycles")){
                 while(pn_hot_session_source_pending(&hot_session)){
                     pn_status_t step=pn_hot_session_source_step(&hot_session,now_ms());assert(step==PN_OK || step==PN_BUSY);
                 }
@@ -107,6 +148,27 @@ static void loop_delay(unsigned n){
             start_reader();assert(epub.impl==parked && !hot_session.epub.impl && !shelf_covers && covers_inactive);
             phase=3;longjmp(end,1);
         }
+        if(!strcmp(scenario,"cycles")){
+            size_t low=SIZE_MAX,high=0;pn_epub_progress_t before,after;
+            assert(pn_epub_app_progress(&epub,&before)==PN_OK);
+            for(unsigned i=0;i<20;i++){
+                void *parked=epub.impl;assert(observe_scene() && scene.first_confirmed);
+                assert(leave_reader() && hot_session.epub.impl==parked);
+                assert(observe_scene() && scene.hot && !scene.reader);seed_covers();
+                if(i%5==0){
+                    panel_fault=true;start_reader();panel_fault=false;
+                    assert(!reader_active() && hot_session.epub.impl==parked && observe_scene() && scene.hot);
+                }
+                start_reader();assert(epub.impl==parked && !hot_session.epub.impl && !shelf_covers);
+                assert(pn_epub_app_progress(&epub,&after)==PN_OK && !memcmp(&before.location,&after.location,sizeof before.location));
+                if(pool.used<low)low=pool.used;
+                if(pool.used>high)high=pool.used;
+            }
+            assert(high-low<384u*1024u && !scene_errors);
+            exclusive_cycles();
+            printf("product warm cycles=20 low=%zu high=%zu\n",low,high);
+            phase=3;longjmp(end,1);
+        }
         if(!strcmp(scenario,"partial")){phase=3;longjmp(end,1);}
         if(!strcmp(scenario,"rapid")){
             pn_epub_progress_t at;assert(pn_epub_app_progress(&epub,&at)==PN_OK);
@@ -139,7 +201,7 @@ int main(int argc,char **argv){
     if(!strcmp(scenario,"font"))pn_profile_port(idle_clock,idle_observe,NULL);
     if(!setjmp(end))device_task(NULL);
     if(!strcmp(scenario,"font")){assert(idle_warms && idle_checks && max_warms_between_checks<=1);pn_profile_port(NULL,NULL,NULL);printf("idle fairness warms=%u checks=%u max_warms_between=%u\n",idle_warms,idle_checks,max_warms_between_checks);}
-    assert(phase==3);printf("product_loop scenario=%s rounds=%u opening_clear=1 wake_restored=1\n",scenario,rounds);
+    assert(phase==3 && !scene_errors);printf("product_loop scenario=%s rounds=%u opening_clear=1 wake_restored=1\n",scenario,rounds);
     // longjmp结束模拟任务；清理不能再借用该任务栈上的取消scope。/ longjmp ended the simulated task; cleanup must not borrow its stack cancellation scope.
     pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);
     assert(stop_reader());system_font_release();pn_catalog_index_close(&catalog_index);

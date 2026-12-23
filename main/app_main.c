@@ -36,6 +36,8 @@
 #include "pn_bootstrap.h"
 #include "pn_semantic_file.h"
 #include "pn_hot_session.h"
+#include "pn_scene.h"
+#include <limits.h>
 #include "pn_opening_view.h"
 #include "pn_identity_cache.h"
 #include "pn_resume.h"
@@ -144,6 +146,7 @@ static pn_hot_session_t hot_session PN_EXT_BSS; ///< 已保存热会话，所有
 static pn_font_t management_font; ///< owner间歇借用的界面字库及可回收字形 / UI face with reclaimable glyphs borrowed between owner operations
 static pn_settings_ui_t settings_ui PN_EXT_BSS; ///< 设置借用同一界面引擎，源交接前先归还 / Settings borrow the same UI engine and return it before source handoff
 static pn_w_font_scope_t management_scope; ///< 常驻中文补字作用域，无TF租约 / Resident CJK scope without a TF lease
+static unsigned face_borrows; ///< 同步借用数 / Synchronous borrows
 static bool shelf_draw_valid; ///< 最近普通书架回执及字库来源仍有效 / Latest ordinary shelf receipt and font source remain valid
 /// 移交字体对象而非重开；字号与缓存随对象回收。/ Transfer the font object instead of reopening; size and caches return with it.
 static pn_status_t management_font_begin(pn_font_t *font,int pixels){
@@ -151,10 +154,11 @@ static pn_status_t management_font_begin(pn_font_t *font,int pixels){
     if(s!=PN_OK)return s;
     if(management_font.impl){*font=management_font;management_font=(pn_font_t){0};s=pn_font_size(font,pixels);}
     else{pn_text_source_t source=pn_font_builtin_source();s=pn_font_open(font,&pool,&source,pixels);}
-    if(s==PN_OK)font->interface_text=true;
+    if(s==PN_OK){font->interface_text=true;face_borrows++;}
+    else pn_font_close(font);
     return s;
 }
-static void management_font_end(pn_font_t *font){if(pool.limit<4u*1024u*1024u || management_font.impl)pn_font_close(font);else{management_font=*font;*font=(pn_font_t){0};}}
+static void management_font_end(pn_font_t *font){if(font->impl && face_borrows)face_borrows--;if(pool.limit<4u*1024u*1024u || management_font.impl)pn_font_close(font);else{management_font=*font;*font=(pn_font_t){0};}}
 
 /// 系统源关闭或换代前释放界面消费者，避免缓存借用旧TF句柄。/ Release UI consumers before system-source close/replacement to avoid stale TF handles.
 static pn_menu_cache_t menu_cache PN_EXT_BSS; ///< 首页/书库整页帧，返回时复用 / Whole home/library frames reused on return
@@ -164,7 +168,12 @@ static pn_cover_work_t cover_work; ///< 封面解析/解码/写入由产品owner
 static struct {uint64_t epoch;bool stable;} system_font_failure; ///< 仅当前挂载的稳定失败，资源交接清除 / Stable failure for this mount only, cleared on resource handoff
 static pn_status_t opening_abort(void);
 static void identity_job_stop(void);
-static void system_font_release(void){menu_font_epoch++;pn_menu_cache_invalidate(&menu_cache);identity_job_stop();system_font_failure.epoch=0;system_font_failure.stable=false;pn_cover_work_abort(&cover_work);(void)opening_abort();(void)pn_hot_session_drop(&hot_session);management_fonts_close();(void)pn_font_system_close();}
+static bool system_font_release(void);
+static pn_quota_t wireless_grant; ///< 仅主任务持有 / Product task only
+static pn_scene_t scene; ///< 稳定提交快照 / Stable observation
+static bool scene_released,probe_scan,online_stopping,online_starting;
+static unsigned scene_errors;
+
 
 static pn_media_t sd_media;
 static pn_device_sd_t sd_recovery; ///< TF挂载请求的异步完成状态 / Asynchronous completion state of the TF mount request
@@ -1542,7 +1551,7 @@ static bool stop_reader_impl(bool retain){
 #endif
     // 所有前台交接不为旧册新做可丢缓存；必要保存仍由release_retained强制完成。/ No foreground handoff builds disposable caches for the old book; release_retained still forces mandatory saving.
     if(pn_hot_session_drop_for_switch(&hot_session)!=PN_OK)return false;
-    if(!reader_active()){pn_toc_ui_close(&toc);pn_bookmark_ui_cancel(&bookmarks);pn_dict_ui_close(&dict_ui);pn_footnote_ui_close(&footnote_ui);lp_menu.active=false;pn_style_ui_close(&styles);pn_jump_ui_close(&jump_ui);pn_font_ui_close(&fonts);return true;}
+    if(!reader_active()){toolbar_open=false;pn_toc_ui_close(&toc);pn_bookmark_ui_cancel(&bookmarks);pn_dict_ui_close(&dict_ui);pn_footnote_ui_close(&footnote_ui);lp_menu.active=false;pn_style_ui_close(&styles);pn_jump_ui_close(&jump_ui);pn_font_ui_close(&fonts);return true;}
 #if PN_DEVICE_TEST_CONSOLE
     if(fresh_active)retain=false;
 #endif
@@ -1564,8 +1573,32 @@ static bool stop_reader_impl(bool retain){
         snprintf(last_read_book.path,sizeof last_read_book.path,"%s",selected_path);const char *name=strrchr(selected_path,'/');name=name?name+1:selected_path;
         size_t length=strlen(name);if(length<sizeof last_read_book.name)memcpy(last_read_book.name,name,length+1); // 超长名保留完整路径/身份，不切断UTF8。/ Keep full path/identity for overlong names without splitting UTF-8.
         struct stat info;if(stat(selected_path,&info)==0 && info.st_size>=0)last_read_book.size=(uint64_t)info.st_size;last_read_known=true;}
-    reader_suspended=false;pn_toc_ui_close(&toc);
+    reader_suspended=false;toolbar_open=false;pn_toc_ui_close(&toc);
     pn_bookmark_ui_cancel(&bookmarks);pn_dict_ui_close(&dict_ui);pn_footnote_ui_close(&footnote_ui);lp_menu.active=false;pn_style_ui_close(&styles);pn_jump_ui_close(&jump_ui);pn_font_ui_close(&fonts);return true;
+}
+static bool reader_overlay(void){
+    return toolbar_open || footnote_ui.active || lp_menu.active || toc.active || fonts.active || styles.active ||
+           jump_ui.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED;
+}
+static pn_scene_t scene_borrows(void){
+    return (pn_scene_t){.reader=reader_active(),.opening=opening || foreground_open.impl,
+        .hot=hot_session.media || hot_session.txt.impl || hot_session.epub.impl || hot_session.opening.impl,
+        .settings=settings_ui.impl!=NULL,.overlay=reader_overlay() || font_manage.impl || wallpaper_ui.impl,
+        .face=management_font.impl!=NULL,.scope=management_scope.active,
+        .borrowed=face_borrows || !pn_w_font_scope_top(&management_scope),
+        .cover=shelf_covers && !covers_inactive,.preview=opening_view.preview!=NULL};
+}
+static bool system_font_release(void){
+    if(reader_active() || face_borrows || font_manage.impl || wallpaper_ui.impl || reader_overlay())return false;
+    identity_job_stop();pn_cover_work_abort(&cover_work);
+    if(opening_abort()!=PN_OK || pn_hot_session_drop_for_switch(&hot_session)!=PN_OK)return false;
+    if(!pn_w_font_scope_top(&management_scope))return false;
+    pn_settings_ui_close(&settings_ui);
+    management_fonts_close();
+    pn_scene_t b=scene_borrows();
+    if(!pn_scene_font_idle(&b))return false;
+    system_font_failure.epoch=0;system_font_failure.stable=false;
+    return pn_font_system_close()==PN_OK;
 }
 static bool stop_reader(void){return stop_reader_impl(false);}
 static bool leave_reader(void){reader_exit_requested_us=pn_profile_time();bool saved=stop_reader_impl(true);if(!saved)reader_exit_requested_us=0;return saved;}
@@ -1968,7 +2001,10 @@ static void system_font_ready(void){
         if(opening && system_font_failure.stable && system_font_failure.epoch==sd_media.epoch)return;
         // 仍被借用的旧外置源先归还；不可变内置源可以等新源成功后再关闭，失败保留其字形。
         // Retire consumers of an old external source first; immutable resident consumers close only after a new source succeeds, preserving glyphs on failure.
-        bool retired=opening && pn_font_system_retained();if(retired)management_fonts_close();
+        bool retired=opening && pn_font_system_retained();
+        if(opening && (face_borrows || !pn_w_font_scope_top(&management_scope) ||
+           (retired && (reader_active() || hot_session.media || foreground_open.impl))))return;
+        if(retired)management_fonts_close();
         // 字体管理里选的系统字体优先；未选、已删除或打不开时回到默认系统字体，再不行用内置应急字库。
         // The system font chosen in font management wins; unset, deleted or unopenable choices fall back to the default system font, then the resident emergency face.
         static char chosen[PN_FONT_REFERENCE_PATH_MAX] PN_EXT_BSS;const char *path=PN_SD_MOUNT "/" PN_SD_SYSTEM_FONT;
@@ -2810,6 +2846,7 @@ static bool tick_prepare_book(uint64_t now){
         if(s!=PN_BUSY)ESP_LOGI(TAG,"Idle book prepare status=%d ready=%u",(int)s,(unsigned)hot_session.prepared);
         return true;
     }
+    if(scene_errors)return false;
     if(pn_hot_session_layout_pending(&hot_session)){
         pn_device_power_busy(PN_POWER_PRODUCT,true);pn_status_t s=pn_hot_session_layout(&hot_session,now);(void)s;ESP_LOGI(TAG,"Idle book layout status=%d",(int)s);return true;
     }
@@ -3098,7 +3135,14 @@ static void update_command(int command){
             pn_settings_update_t busy={.running=true};snprintf(busy.message,sizeof busy.message,"正在下载、写入并完整校验固件。期间屏幕保持此画面，请保持供电；取消需等待任务退出。");
             pn_settings_ui_set_update(&settings_ui,&busy);status=pn_settings_ui_present(&settings_ui,present,NULL);
         }
-        if(status==PN_OK)status=command==PN_SETUI_UPDATE_INSTALL?pn_device_ota_install(&ota,&config,battery_percent()>=30):pn_device_ota_open(&ota,&config);
+        if(status==PN_OK && command==PN_SETUI_UPDATE_INSTALL)status=pn_device_ota_install(&ota,&config,battery_percent()>=30);
+        else if(status==PN_OK){
+            if(!pn_scene_grant(&pool,&wireless_grant,0,256u*1024u,256u*1024u))status=PN_NO_MEMORY;
+            else{
+                ota.budget=wireless_grant.bytes;status=pn_device_ota_open(&ota,&config);
+                if(status!=PN_OK){(void)pn_pool_return(&pool,&wireless_grant);ota.budget=0;}
+            }
+        }
     }else if(status==PN_OK)status=PN_EMPTY;
     pn_network_wipe(&credentials);volatile uint8_t *bytes=(volatile uint8_t *)&config;for(size_t i=0;i<sizeof config;i++)bytes[i]=0;
     snprintf(ota_notice,sizeof ota_notice,"%s",status==PN_OK?"正在连接家庭 WiFi…":status==PN_BUSY?"请充电至至少 30%，并等待其他操作完成。":"更新未开始，请检查已保存的 WiFi 和设备时间。");ota_poll_at=0;update_ota_ui(true);
@@ -3118,7 +3162,8 @@ static void tick_ota(uint64_t now){
         else if(state.phase==PN_DEVICE_OTA_STOPPING)snprintf(ota_notice,sizeof ota_notice,"正在停止网络与升级任务…");
     }
     if(state.phase==PN_DEVICE_OTA_ERROR && state.radio_released){
-        pn_status_t error=state.error;(void)pn_device_ota_close(&ota);
+        pn_status_t error=state.error;if(pn_device_ota_close(&ota)!=PN_OK || !pn_pool_return(&pool,&wireless_grant))return;
+        ota.budget=0;
         snprintf(ota_notice,sizeof ota_notice,"%s",ota_commit_failed?"升级收尾失败，请重启核对版本，必要时使用 USB 恢复。":error==PN_EMPTY?"当前发行版暂无可用的 OTA 更新。":error==PN_UNSUPPORTED?"此设备需要先通过 USB 安装兼容版本。":error==PN_CANCELLED?"已取消升级，原版本继续使用。":error==PN_CORRUPT?"固件校验失败，原版本继续使用。":"网络或安装失败，原版本继续使用，可稍后重试。");ota_commit_failed=false;update_ota_ui(true);
         if(ota_lock_pending){ota_lock_pending=false;if(prepare_lock())lock_and_sleep("");}
     }else if(changed || (!before.radio_released && state.radio_released))update_ota_ui(true);
@@ -3139,7 +3184,7 @@ static void begin_wifi_probe(bool scan){
         pn_network_credentials_t c={0};pn_device_wifi_config_t config={.mode=scan?PN_WIFI_SCAN:PN_WIFI_STA};status=scan?PN_OK:pn_settings_ui_wifi_candidate(&settings_ui,&c);
         if(status==PN_OK){memcpy(config.ssid,c.ssid,sizeof config.ssid);memcpy(config.password,c.password,sizeof config.password);status=pn_device_wifi_probe_open(&wifi_probe,&config);}
         pn_network_wipe(&c);volatile uint8_t *bytes=(volatile uint8_t *)&config;for(size_t i=0;i<sizeof config;i++)bytes[i]=0;
-        if(status==PN_OK){probe_poll_at=0;return;}
+        if(status==PN_OK){probe_scan=scan;probe_poll_at=0;return;}
     }
     if(scan)(void)pn_settings_ui_scan_result(&settings_ui,status,NULL,present,NULL);
     else (void)pn_settings_ui_wifi_result(&settings_ui,status,present,NULL);
@@ -3203,7 +3248,7 @@ static void begin_wallpaper_ex(bool tabbed){
     // Match font management: release SD read leases from system font and background previews before opening wallpaper UI so cross-dir image moves succeed without invalidating the UI font.
     resource_previews_close();
     pn_w_handoff_font_prepare(&pool);
-    system_font_release();
+    if(!system_font_release()){pn_w_handoff_font_close();return;}
     pn_wallpaper_mask_close(&lock_mask);reading_menu=false;pn_wallpaper_store_t store;
     bool store_ok=mount_wallpaper() && pn_wallpaper_store_init(&store,&wallpaper_media,"/wallpaper/lock.a","/wallpaper/lock.b")==PN_OK;
     pn_status_t status=pn_wallpaper_ui_open_tabbed(&wallpaper_ui,&pool,&sd_media,PN_SD_MOUNT "/" PN_SD_WALLPAPERS,store_ok?&store:NULL,tabbed,present,NULL,PN_SD_MOUNT "/" PN_SD_WALLPAPER_CACHE);
@@ -3216,7 +3261,7 @@ static void begin_fonts_ex(bool tabbed){
     if(transfer.impl || font_manage.impl || wallpaper_ui.impl)return;
     if(!stop_reader())return;
     pn_w_handoff_font_prepare(&pool);
-    system_font_release();
+    if(!system_font_release()){pn_w_handoff_font_close();return;}
     pn_wallpaper_mask_close(&lock_mask);
     reading_menu=false;
     if(!data_ready)data_ready=mount_data();
@@ -3325,6 +3370,17 @@ static void end_wallpaper(void){
     if(settings_parent){settings_parent=0;begin_settings();return;}
     if(*selected_path)start_reader();else show_shelf("",false);
 }
+// 预留一帧和 UI 字形；tiles 等已在 used，不能重复扣减。/ Keep a frame and UI glyphs, tiles are already charged.
+static bool grant_install(size_t *budget){
+    if(pool.grant || !pn_install_proof_idle() || !pn_scene_grant(&pool,&wireless_grant,896u*1024u,
+        PN_INSTALL_PROOF_BYTES+1024u*1024u,PN_INSTALL_PROOF_BYTES+4096u*1024u))return false;
+    *budget=wireless_grant.bytes-PN_INSTALL_PROOF_BYTES;
+    return true;
+}
+static void wipe_session_password(pn_device_wifi_config_t *config){
+    volatile uint8_t *secret=(volatile uint8_t *)config->password;
+    for(size_t i=0;i<sizeof config->password;i++)secret[i]=0;
+}
 static void begin_transfer(bool station){
     resource_previews_close();
     if(time_sync.impl || ota.impl || wifi_probe.impl || online_assets.impl){message("无线操作尚未结束","请先结束在线下载、对时或固件更新");return;}
@@ -3341,13 +3397,15 @@ static void begin_transfer(bool station){
         if(loaded!=PN_OK || !c.ssid[0]){pn_network_wipe(&c);message("没有已保存的网络","可在热点传书网页中保存");return;}
         config.mode=PN_WIFI_STA;strcpy(config.ssid,c.ssid);strcpy(config.password,c.password);pn_network_wipe(&c);}
     pn_w_handoff_font_prepare(&pool);
-    system_font_release();
+    if(!system_font_release()){pn_w_handoff_font_close();wipe_session_password(&config);return;}
     // 传输工作池与无线缓冲都从PSRAM分配；先归还产品池里可重建的封面/字形/页面缓存，避免大字体校验时“内存不足”。
     // The transfer pool and radio buffers both come from PSRAM; return rebuildable cover/glyph/page caches first so large font validation does not run out of memory.
-    pn_free(page_copy);page_copy=NULL;(void)pn_cache_reclaim(&pool,SIZE_MAX);
-    pn_status_t status=pn_device_transfer_open(&transfer,&sd_media,PN_SD_MOUNT,&config);
-    {volatile uint8_t *secret=(volatile uint8_t *)config.password;for(size_t i=0;i<sizeof config.password;i++)secret[i]=0;}
-    if(status!=PN_OK){message("传输未开启","保留阅读位置，请重试");return;}
+    covers_inactive=true;pn_free(page_copy);page_copy=NULL;(void)pn_cache_reclaim(&pool,SIZE_MAX);
+    bool granted=grant_install(&transfer.budget);
+    pn_status_t status=granted?pn_device_transfer_open(&transfer,&sd_media,PN_SD_MOUNT,&config):PN_NO_MEMORY;
+    if(granted && status!=PN_OK && !pn_install_proof_return(&pool,&wireless_grant))scene_errors++;
+    wipe_session_password(&config);
+    if(status!=PN_OK){system_font_ready();message("传输未开启","保留阅读位置，请重试");return;}
     if(!data_ready)data_ready=mount_data();
     (void)pn_device_transfer_network_result(&transfer,PN_EMPTY,saved_network);
     reading_menu=false;transfer_return=false;transfer_lock=false;transfer_busy_until=0;memset(&transfer_view,0,sizeof transfer_view);transfer_view.phase=PN_TVIEW_STARTING;
@@ -3377,6 +3435,8 @@ static void tick_transfer(uint64_t now){
         // Take this session's confirmed install identities before releasing the transfer context; a cache write failure is logged and never rolls back the install.
         identity_cache_transfer_installs();
         if(pn_device_transfer_close(&transfer)==PN_OK){
+            if(!pn_install_proof_return(&pool,&wireless_grant))return;
+            transfer.budget=0;scene_released=true;
             transfer_busy_until=0;
             // 关闭完成后前台返回；抬手等普通事件不能取消这次唯一重绘，紧急导航仍可取消。/ Return in the foreground after shutdown; ordinary release events cannot cancel the only redraw, while urgent navigation can.
             pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
@@ -3416,12 +3476,14 @@ static void begin_online(void){
     pn_device_wifi_config_t config={.mode=PN_WIFI_STA};
     strcpy(config.ssid,c.ssid);strcpy(config.password,c.password);pn_network_wipe(&c);
     pn_w_handoff_font_prepare(&pool);
-    system_font_release();
-    pn_free(page_copy);page_copy=NULL;(void)pn_cache_reclaim(&pool,SIZE_MAX);
-    pn_status_t status=pn_device_online_open(&online_assets,&sd_media,&config,PN_SD_MOUNT);
-    {volatile uint8_t *secret=(volatile uint8_t *)config.password;for(size_t i=0;i<sizeof config.password;i++)secret[i]=0;}
+    if(!system_font_release()){pn_w_handoff_font_close();wipe_session_password(&config);return;}
+    covers_inactive=true;pn_free(page_copy);page_copy=NULL;(void)pn_cache_reclaim(&pool,SIZE_MAX);
+    bool granted=grant_install(&online_assets.budget);
+    pn_status_t status=granted?pn_device_online_open(&online_assets,&sd_media,&config,PN_SD_MOUNT):PN_NO_MEMORY;
+    if(granted && status!=PN_OK && !pn_install_proof_return(&pool,&wireless_grant))scene_errors++;
+    wipe_session_password(&config);
     if(status!=PN_OK){system_font_ready();message("在线下载未开启","请检查网络后稍后重试");return;}
-    online_lock_pending=false;online_poll_at=0;status_page=true;shelf_mode=false;hub_mode=false;
+    online_stopping=false;online_starting=true;online_lock_pending=false;online_poll_at=0;status_page=true;shelf_mode=false;hub_mode=false;
     paint_online(true);
 }
 static void tick_online(uint64_t now){
@@ -3429,6 +3491,7 @@ static void tick_online(uint64_t now){
     online_poll_at=now+120u;
     pn_device_online_poll_t p={0};
     if(pn_device_online_poll(&online_assets,&p)!=PN_OK)return;
+    online_stopping=p.stopping;online_starting=!p.stopping && p.screen==PN_ONLINE_SCREEN_CONNECTING;
     if(p.time_synced && p.synced_utc){
         clock_base_sec=p.synced_utc;clock_base_ms=now;clock_known=true;
         clock_tick(now);
@@ -3436,6 +3499,8 @@ static void tick_online(uint64_t now){
     if(p.exited){
         if(pn_device_online_close(&online_assets)==PN_OK){
             publish_installs();
+            if(!pn_install_proof_return(&pool,&wireless_grant))return;
+            online_assets.budget=0;scene_released=true;
             // 关闭完成后前台返回；抬手等普通事件不能取消这次唯一重绘，避免停留在“正在关闭网络”。
             // Return in foreground after shutdown; ordinary touch releases must not cancel the exit redraw and leave "Closing network" stuck.
             pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
@@ -3598,7 +3663,7 @@ static void resume_reader_impl(void){
         pn_status_t card=pn_device_card_presence();
         if(card==PN_STALE_MEDIA || !sd_media.available){
             if(sd_media.available){
-                system_font_release();
+                if(!system_font_release())return;
                 (void)pn_media_detach(&sd_media);
             }
             locked=false;show_hub();
@@ -3648,7 +3713,8 @@ static void resume_reader_impl(void){
             ESP_LOGI(TAG,"Reader wake feedback status=%d elapsed_ms=%llu",(int)feedback,(unsigned long long)(now_ms()-resume_at));
             bool had_loading=loading_shown;
             if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);
-            reader_suspended=false;(void)stop_reader();loading_shown=had_loading;system_font_release();
+            if(!stop_reader() || !system_font_release())return;
+            reader_suspended=false;loading_shown=had_loading;
             if(sd_media.available)(void)pn_media_detach(&sd_media);
         }
     }
@@ -4145,7 +4211,7 @@ static void file_manager_apply(int selection){
             file_manager->deleting=true;(void)file_manager_paint();
             resource_previews_close();
             pn_status_t st=stop_reader()?PN_OK:PN_BUSY;pn_media_lease_t lease={0};
-            if(st==PN_OK){system_font_release();st=pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease);}
+            if(st==PN_OK){st=system_font_release()?pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease):PN_BUSY;}
             char old_p[PN_FM_PATH_MAX]={0},new_p[PN_FM_PATH_MAX]={0};
             if(st==PN_OK){st=pn_file_manager_move(file_manager,&sd_media,&lease,file_manager->selected.name,target,old_p,sizeof old_p,new_p,sizeof new_p);(void)pn_media_release(&sd_media,&lease);}
             file_manager->deleting=false;
@@ -4174,7 +4240,7 @@ static void file_manager_apply(int selection){
         if(folder){
             resource_previews_close();
             pn_status_t st=stop_reader()?PN_OK:PN_BUSY;pn_media_lease_t lease={0};
-            if(st==PN_OK){system_font_release();st=pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease);}
+            if(st==PN_OK){st=system_font_release()?pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease):PN_BUSY;}
             bool rename_file=file_manager->renaming;
             char old_path[PN_FM_PATH_MAX],new_path[PN_FM_PATH_MAX];
             if(st==PN_OK){st=rename_file?pn_file_manager_rename(file_manager,&sd_media,&lease,folder,old_path,new_path):
@@ -4207,7 +4273,7 @@ static void file_manager_apply(int selection){
             file_manager->deleting=true;(void)file_manager_paint();
             resource_previews_close();
             pn_status_t st=stop_reader()?PN_OK:PN_BUSY;pn_media_lease_t lease={0};
-            if(st==PN_OK){system_font_release();st=pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease);}
+            if(st==PN_OK){st=system_font_release()?pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease):PN_BUSY;}
             char del_path[PN_FM_PATH_MAX]={0};
             bool del_dir=file_manager->delete_current_dir;
             unsigned cat=file_manager->category;
@@ -4265,7 +4331,7 @@ static void begin_usb(void){
     pn_wallpaper_mask_close(&lock_mask);pn_wallpaper_ui_close(&wallpaper_ui);pn_font_manage_close(&font_manage);pn_settings_ui_close(&settings_ui);file_manager_close();
     pn_catalog_index_close(&catalog_index);covers_inactive=true;cover_drop(NULL);
     pn_w_handoff_font_prepare(&pool);
-    system_font_release();
+    if(!system_font_release()){pn_w_handoff_font_close();return;}
     pn_status_t s=pn_device_usb_open(&usb,&sd_media,pn_device_usb_board_port());
     if(s!=PN_OK){message("USB 未开启","存储卡不可用或仍被占用，请重试");return;}
     usb_return=usb_lock=usb_home=false;hub_mode=shelf_mode=index_mode=search_mode=reading_menu=false;status_page=true;sd_recovery.pending=false;
@@ -4278,7 +4344,8 @@ static void tick_usb(uint64_t now){
     if(before!=usb.phase)ESP_LOGI(TAG,"USB phase=%d error=%d released=%d",(int)usb.phase,(int)usb.error,(int)usb.released);
     usb_view=(pn_usb_view_t){.starting=usb.phase==PN_USB_STARTING,.connected=usb.phase==PN_USB_READY && usb.port.connected(usb.port.ctx),.stopping=usb.phase==PN_USB_STOPPING || usb.phase==PN_USB_RESTORING,.failed=usb.phase==PN_USB_FAILED,.released=usb.released};
     if(usb.released && usb_return){
-        pn_status_t error=usb.error;(void)pn_device_usb_close(&usb);
+        pn_status_t error=usb.error;if(pn_device_usb_close(&usb)!=PN_OK)return;
+        scene_released=true;
         favorites_valid=false;recent_loaded=false;last_read_known=false;selected_identified=false;pn_catalog_index_invalidate(&catalog_index);
         pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
         if(error!=PN_OK)message("USB 已停止，卡未恢复","保留阅读记录，插卡后重试");
@@ -5006,7 +5073,7 @@ static void apply_selection_inner(int selection){
             actions.deleting=true;actions.notice=NULL;(void)draw_shelf(PN_REFRESH_GL16);
             resource_previews_close();
             pn_status_t status=stop_reader()?PN_OK:PN_BUSY;pn_media_lease_t lease={0};
-            if(status==PN_OK){system_font_release();status=pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease);}
+            if(status==PN_OK){status=system_font_release()?pn_media_acquire(&sd_media,PN_MEDIA_WRITE,&lease):PN_BUSY;}
             if(status==PN_OK){
                 if(remove(actions.item.path)!=0){ESP_LOGW(TAG,"Delete book failed errno=%d path=%s",errno,actions.item.path);status=PN_IO;}
                 else{pn_catalog_index_invalidate(&catalog_index);recent_loaded=false;if(last_read_known && !strcmp(last_read_book.path,actions.item.path))last_read_known=false;}
@@ -5311,6 +5378,36 @@ static void execute_reader_action(pn_reader_action_t action,int x,int y,bool is_
     if(action!=PN_APP_TAP){pn_status_t status=active_step(action,now);report_reader_result(status);}
 }
 static void ble_wake_product_cb(void *ctx){pn_device_async_wake((pn_device_async_t *)ctx);}
+// 最外层调度边界只读管理快照，不跨核读取已交出的介质。/ Observe owner state only, never inspect handed-off media.
+static bool observe_scene(void){
+    pn_scene_t b=scene_borrows();
+    b.quota=pool.reserved;b.hub=hub_mode;b.probe=wifi_probe.impl!=NULL;b.index_gate=index_gate;
+    b.first_confirmed=epub.impl?pn_epub_app_visible(&epub,&b.suspended):pn_reader_app_visible(&reader,&b.suspended);
+    b.locked=locked;b.paused=atomic_load(&async_port.paused);
+    b.lock_origin=lock_from_body?PN_SCENE_READER:lock_return==LOCK_RETURN_SETTINGS?PN_SCENE_MANAGEMENT:
+        locked?(scene.locked?scene.lock_origin:scene.kind):PN_SCENE_SHELL;
+    if(locked && lock_return==LOCK_RETURN_TRANSFER)b.hub=true;
+    bool game=scoundrel.active || tsumego.active || klotski.active || xiangqi.active || nonogram.active || minesweeper.active || sokoban.active || sudoku.active;
+    b.kind=usb.open?PN_SCENE_USB_MSC:transfer.impl?PN_SCENE_TRANSFER:online_assets.impl?PN_SCENE_ONLINE:
+        game?PN_SCENE_GAME:b.reader || b.opening?PN_SCENE_READER:
+        b.settings || b.overlay || files_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED?PN_SCENE_MANAGEMENT:PN_SCENE_SHELL;
+    b.released=scene_released || (usb.open && usb.released) || (transfer.impl && transfer_view.released);
+    b.tf_exclusive=(usb.open || transfer.impl || online_assets.impl) && !b.released;
+    b.radio=transfer.impl && !transfer_view.released?PN_RF_TRANSFER:online_assets.impl?PN_RF_ONLINE:
+        time_sync.impl?PN_RF_TIME:b.probe?(probe_scan?PN_RF_SCAN:PN_RF_PROBE):PN_RF_IDLE;
+    b.starting=usb.open?usb.phase==PN_USB_STARTING:transfer.impl?transfer_view.phase==PN_TVIEW_STARTING:online_assets.impl && online_starting;
+    b.stopping=usb.open?usb.stop_requested:transfer.impl?transfer_return || transfer_view.phase==PN_TVIEW_STOPPING:online_assets.impl && online_stopping;
+    b.retry=!b.released && ((usb.open && usb.phase==PN_USB_FAILED) || (transfer.impl && transfer_view.phase==PN_TVIEW_FAILED));
+    if(ota.impl){
+        pn_device_ota_state_t state={0};
+        if(pn_device_ota_state(&ota,&state)!=PN_OK)return false;
+        if(!state.radio_released)b.radio=PN_RF_OTA;
+        b.frozen=state.total && !state.radio_released;b.stopping=state.phase==PN_DEVICE_OTA_STOPPING;
+        b.starting=state.phase==PN_DEVICE_OTA_CONNECTING;
+    }
+    if(!pn_scene_commit(&scene,b,&pool))return false;
+    scene_released=false;return true;
+}
 static void device_task(void *arg){
 #if defined(ESP_PLATFORM)
     // IDF 为每个任务在栈上预留 TLS，仅产品任务需要完整的峰值表。
@@ -5395,6 +5492,7 @@ static void device_task(void *arg){
         wake_trace_poll(now);
 #endif
         if(scope_active)pn_async_end(&scope);
+        if(!observe_scene() && scene_errors<UINT_MAX)scene_errors++;
         bool body=reader_body_active();
         reading_stats_poll(body && !opening && !reader_turn_pending);
         uint32_t view=locked?1:scoundrel.active?30:tsumego.active?25:klotski.active?24:xiangqi.active?23:nonogram.active?22:minesweeper.active?21:sokoban.active?20:sudoku.active?19:opening?18:fonts.active?2:toc.active?3:styles.active?4:jump_ui.active?PN_JUI_VIEW:bookmarks.mode!=PN_BUI_CLOSED?6:dict_ui.mode!=PN_DUI_CLOSED?27:footnote_ui.active?28:lp_menu.active?29:actions_mode?7:settings_ui.impl?8:wallpaper_ui.impl?(wallpaper_ui.screen==PN_WUI_PREVIEW?PN_DASYNC_PREVIEW:PN_DASYNC_WALLPAPER):font_manage.impl?10:hub_mode?11:index_mode?12:search_mode?13:toolbar_open?14:body?15:home_mode?16:17;
@@ -5500,7 +5598,17 @@ static void device_task(void *arg){
         if((prebuilding || index_migration.dir) && (available!=PN_EMPTY || locked || opening || reader_active() || !shelf_mode || !prebuild_power() ||
            transfer.impl || online_assets.impl || usb.open || ota_busy() || sd_media.usb_pending))identity_job_stop();
         if(!transfer.impl && !online_assets.impl && !usb.open && !ota.impl && now-last_card>=250){last_card=now;
-            if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){if(reader_active()){if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);(void)stop_reader();}else (void)pn_media_detach(&sd_media);system_font_release();selected_path[0]=0;pn_reader_input_cancel(&input);message("卡已移除","保留上次阅读位置\n插卡后点下方重试");}}
+            if(sd_media.available && pn_device_card_presence()==PN_STALE_MEDIA){
+                if(reader_active()){
+                    if(epub.impl)(void)pn_epub_app_media_lost(&epub);else (void)pn_reader_app_media_lost(&reader);
+                    if(!stop_reader())continue;
+                }else (void)pn_media_detach(&sd_media);
+                pn_reader_input_cancel(&input);
+                pn_wallpaper_ui_close(&wallpaper_ui);pn_font_manage_close(&font_manage);
+                if(!system_font_release())continue;
+                selected_path[0]=0;message("卡已移除","保留上次阅读位置\n插卡后点下方重试");
+            }
+        }
         if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || read_pico_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);
                 if(usb.open){usb_return=true;usb_lock=true;usb_home=false;pn_device_usb_request_stop(&usb);}
                 else if(transfer.impl){transfer_return=true;transfer_lock=true;(void)pn_device_transfer_request_stop(&transfer);}

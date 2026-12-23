@@ -107,7 +107,14 @@ static void run(const char *path,bool is_epub){
     size_t limit=pool.limit;pool.limit=3u*1024u*1024u;assert(pn_hot_session_park(&h,&pool,&media,path,1,130002,&t,&e)==PN_EMPTY && (t.impl || e.impl));pool.limit=limit;
     size_t fill=pool.limit-pool.used-PN_HOT_HEADROOM+64;void *pressure=pn_alloc(&pool,fill);assert(pressure);
     assert(pn_hot_session_park(&h,&pool,&media,path,1,130002,&t,&e)==PN_EMPTY && (t.impl || e.impl));pn_free(pressure);
+    // 用同名普通文件阻止状态写入，验证活跃和到期两道保存屏障。/ Block the state directory and verify active and expiry save barriers.
+    char moved[128];snprintf(moved,sizeof moved,"%s.moved",state);
+    assert(!rename(state,moved));FILE *block=fopen(state,"wb");assert(block && !fclose(block));
+    void *kept=is_epub?e.impl:t.impl;
+    assert((is_epub?pn_epub_app_close(&e,130002):pn_reader_app_close(&t,130002))!=PN_OK && (is_epub?e.impl:t.impl)==kept);
     assert(pn_hot_session_park(&h,&pool,&media,path,1,130003,&t,&e)==PN_OK);
+    assert(pn_hot_session_expire(&h,130003+PN_HOT_SESSION_MS)!=PN_OK && h.expire_failed && (is_epub?h.epub.impl:h.txt.impl)==kept);
+    assert(!remove(state) && !rename(moved,state));
 #ifndef PN_TEST_IMMUTABLE_FILE
     if(!is_epub){
         struct stat info;assert(!stat(path,&info));FILE *f=fopen(path,"r+b");assert(f);int ch=fgetc(f);assert(ch!=EOF && !fseek(f,0,SEEK_SET) && fputc(ch^1,f)!=EOF && !fclose(f));

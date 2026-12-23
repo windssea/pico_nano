@@ -19,7 +19,9 @@ typedef struct {
  pn_device_wifi_state_t network; ///< 无STA秘密的网络快照 / Network snapshot without STA secrets
  pn_transfer_worker_state_t work; ///< 任务快照 / Worker snapshot
 } pn_device_transfer_state_t;
-typedef struct {void *impl;} pn_device_transfer_t; ///< 活动对象不可复制 / Never copy a live object
+typedef struct {void *impl;
+    size_t budget; ///< 父任务已扣除证明池后授予的字节 / Grant net of proof storage
+} pn_device_transfer_t; ///< 活动对象不可复制 / Never copy a live object
 /// 立即移交media，独立任务装配；root为可信已挂载根，ESP固定/sdcard。
 /// Immediately hand off media and assemble on a dedicated task; trusted mounted root, fixed /sdcard on ESP.
 pn_status_t pn_device_transfer_open(pn_device_transfer_t *,pn_media_t *,const char *,const pn_device_wifi_config_t *);

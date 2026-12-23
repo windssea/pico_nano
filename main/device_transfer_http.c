@@ -40,6 +40,7 @@ typedef struct {
  const pn_device_transfer_install_sink_t *install; ///< 已提交书籍身份出口 / Committed-book identity outlet
  uint8_t bytes[PN_UPLOAD_CHUNK+1];
 } http_t;
+_Static_assert(sizeof(http_t)<=PN_HTTP_CONTEXT_BYTES,"context exceeds reservation");
 static const char *const messages[]={"成功","输入参数无效","资源正在使用或同名文件已存在","没有找到该文件或上传会话","空间、配额或大小超过限制","内存不足，请稍后重试","存储介质已失效","文件身份已经变化","上传已取消","暂不支持此格式或加密方式","文件格式错误、损坏或摘要不符","读写失败，请重新查询后续传","缺少正文文件，请换完整版本"};
 static const unsigned statuses[]={200,400,409,404,413,503,503,409,409,422,422,503,422};
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}

@@ -13,6 +13,8 @@ typedef struct {
     bool radio_released; ///< 网络及worker均已结束 / Both networking and worker have stopped
 } pn_device_ota_state_t;
 typedef struct {void *impl; ///< 初始NULL，活动对象不可复制 / Initially NULL; never copy a live object
+
+    size_t budget; ///< 父任务已扣除证明池后授予的字节 / Grant net of proof storage
 } pn_device_ota_t;
 #if defined(ESP_PLATFORM) || defined(PN_OTA_TEST_PORTS)
 /// 当前构建已配置真实公钥及回滚，未配置时入口保持关闭。 / The build has a real public key and rollback; keep the entry closed otherwise.

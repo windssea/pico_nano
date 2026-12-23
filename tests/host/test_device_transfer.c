@@ -67,7 +67,7 @@ int main(void){
  pn_media_t media;pn_media_init(&media);assert(pn_media_attach(&media,123)==PN_OK);pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);pn_reader_app_t reader={0};
  assert(pn_reader_app_open_on_media(&reader,&pool,&media,book,NULL,progress,44,1000)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_OPEN,1000,presented,NULL)==PN_OK);assert(pn_reader_app_step(&reader,PN_APP_NEXT,1001,presented,NULL)==PN_OK);pn_txt_progress_t before,after;assert(pn_reader_app_progress(&reader,&before)==PN_OK);
  assert(before.source_offset>0);
- pn_device_transfer_t session={0};pn_device_wifi_config_t config={.mode=PN_WIFI_AP};assert(pn_device_transfer_open(&session,&media,root,&config)==PN_BUSY);assert(pn_reader_app_close(&reader,1002)==PN_OK);
+ pn_device_transfer_t session={.budget=4u*1024u*1024u};pn_device_wifi_config_t config={.mode=PN_WIFI_AP};assert(pn_device_transfer_open(&session,&media,root,&config)==PN_BUSY);assert(pn_reader_app_close(&reader,1002)==PN_OK);
  assert(pn_device_transfer_open(&session,&media,root,&config)==PN_OK);pn_device_transfer_state_t state=wait_for(&session,true);assert(!state.released && state.network.ap_password[0]);assert(pn_device_transfer_close(&session)==PN_BUSY);
  /* 配网信箱：无请求EMPTY，回报校验名称长度。/ Provisioning mailbox: EMPTY without requests; results validate the name length. */
  {pn_network_credentials_t c;bool forget;assert(pn_device_transfer_take_network(&session,&c,&forget)==PN_EMPTY);assert(pn_device_transfer_network_result(&session,PN_OK,"123456789012345678901234567890123")==PN_INVALID && pn_device_transfer_network_result(&session,PN_OK,"家")==PN_OK);}

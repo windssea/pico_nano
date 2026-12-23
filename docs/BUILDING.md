@@ -698,6 +698,8 @@ SDKCONFIG按环境隔离：CI与板级都有各自build目录/sdkconfig，不能
 
 ## 开发时保持可见模拟器
 
+内存治理回归在 Host 中运行 `memory_phase2`、`product_open_loop`、`hot_host`、`hot_immutable`、`device_management`、`device_upload_storage`、`device_transfer` 和 `device_usb`。修改 `pn_pool_t` 等公共结构时，全量验证使用干净构建目录，避免混入旧结构布局的对象。SDL 的 `scene_window` 在独立临时目录做 20 轮开书、翻页与返回，核对每次续读进度和相同位置的画面摘要，并分别检查暖态波动和退出后归零。在已配置 X11 映射的 SDL 容器中可用 `SDL_VIDEODRIVER=x11 python3 simulator/test_scene_window.py build-sim-sdl-run/pn_sim` 运行可见版本。未指定驱动时使用 dummy，仅作自动回归。
+
 充电图标演示可加`-Charging`，例如`tools/run_sim.ps1 -Demo -Charging -Script home`；不加时为非充电演示。它将`PN_SIM_CHARGING=1`交给同源界面，电量仍是PC演示值，不能作为PMU/功耗实测。
 
 其他电脑首次拉取源码，不需要私人测试书/完整字库也可运行原创演示库：先`python tools/dev.py sdl-run`构建，再`powershell -NoProfile -ExecutionPolicy Bypass -File tools/run_sim.ps1 -Demo`。依赖Docker Desktop Linux与WSLg；Windows可按上文用`py -V:Astral/CPython3.12.13`代替python。演示输入在忽略的build-dev/demo-library，状态独立保存到Docker卷的/data/demo-samples；不扫描私人目录。已有窗口会保留，重建后先`docker stop pico-sim`再启动。默认不加-Demo仍使用本机tests/testBook与tests/testFont，只操作独立副本。

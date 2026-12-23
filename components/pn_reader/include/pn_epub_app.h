@@ -369,3 +369,6 @@ pn_status_t pn_epub_app_highlight_list(pn_epub_app_t *app,uint64_t after,pn_high
 pn_status_t pn_epub_app_highlight_delete(pn_epub_app_t *app,uint64_t id);
 /// 跳转到指定摘录位置并保留返回锚点。/ Jump to an EPUB highlight's location while preserving the return anchor.
 pn_status_t pn_epub_app_highlight_jump(pn_epub_app_t *app,uint64_t id,uint64_t now,pn_reader_present_fn present,void *ctx);
+
+/// 只读首屏回执与挂起状态，不发起 I/O。/ Query a confirmed frame and suspension without I/O.
+bool pn_epub_app_visible(const pn_epub_app_t *,bool *suspended);

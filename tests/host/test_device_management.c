@@ -203,10 +203,16 @@ int main(void){
     assert(pn_settings_ui_event(&settings_ui,PN_SETUI_ABOUT,present,NULL)==PN_OK && pn_settings_ui_event(&settings_ui,PN_SETUI_UPDATE,present,NULL)==PN_OK);
     pn_settings_update_t installing={.running=true};pn_settings_ui_set_update(&settings_ui,&installing);assert(pn_settings_ui_present(&settings_ui,present,NULL)==PN_OK);retry_frames=presents;
     ota.impl=&ota_result;ota_result=(pn_device_ota_state_t){.phase=PN_DEVICE_OTA_DOWNLOADING,.total=100,.bytes=30};settings_ui.presented=false;
+    assert(pn_pool_grant(&pool,256u*1024u,&wireless_grant));
+    assert(observe_scene() && scene.settings && scene.radio==PN_RF_OTA && scene.frozen);
     assert(ota_display_frozen());update_ota_ui(true);retry_settings_ui(3000,&retry_at);assert(presents==retry_frames && !settings_ui.presented);
     ota_result.phase=PN_DEVICE_OTA_STOPPING;update_ota_ui(true);retry_settings_ui(4000,&retry_at);assert(presents==retry_frames);
     ota_state_result=PN_IO;assert(ota_display_frozen());ota_state_result=PN_OK;
     ota_result.radio_released=true;assert(!ota_display_frozen());update_ota_ui(false);retry_settings_ui(5000,&retry_at);assert(settings_ui.presented && presents==retry_frames+1);ota.impl=NULL;
+    assert(pn_pool_return(&pool,&wireless_grant));
+    time_sync.impl=&time_result;assert(observe_scene() && scene.settings && scene.radio==PN_RF_TIME);time_sync.impl=NULL;
+    wifi_probe.impl=&time_result;probe_scan=true;assert(observe_scene() && scene.settings && scene.radio==PN_RF_SCAN);
+    probe_scan=false;assert(observe_scene() && scene.settings && scene.radio==PN_RF_PROBE);wifi_probe.impl=NULL;
     assert(pn_settings_ui_event(&settings_ui,PN_SETUI_BACK,present,NULL)==PN_OK && pn_settings_ui_screen(&settings_ui)==0);
     assert(root_navigation_hit(80,1150)==PN_SETUI_HOME && root_navigation_hit(342,888)==-1);
     root_merge_checks();
@@ -287,7 +293,17 @@ int main(void){
     // The real entry's mount stub attaches internal media; restore this test's original no-storage background.
     if(!prior_data){assert(!pn_media_active(&data_media));(void)pn_media_detach(&data_media);data_ready=false;}
     assert(pn_settings_ui_open_cached(&settings_ui,&pool,NULL,NULL,&management_font,present,NULL)==PN_OK);
-    system_font_release();assert(!settings_ui.impl && !management_font.impl && !management_scope.active && !pn_font_system_available() && !pn_media_active(&sd_media));
+    pn_w_font_scope_t nested={0};assert(pn_w_font_scope_begin(&nested,&pool,NULL)==PN_OK);
+    assert(!system_font_release() && settings_ui.impl && pn_font_system_available());
+    pn_w_font_scope_end(&nested);
+    pn_w_handoff_font_prepare(&pool);
+    assert(system_font_release());assert(!settings_ui.impl && !management_font.impl && !management_scope.active && !pn_font_system_available() && !pn_media_active(&sd_media));
+    size_t with_tiles=pool.used;
+    assert(grant_install(&online_assets.budget) && online_assets.budget>3u*1024u*1024u);
+    assert(pn_install_proof_return(&pool,&wireless_grant));online_assets.budget=0;
+    pn_w_handoff_font_close();
+    assert(with_tiles>pool.used+450u*1024u);
+    printf("handoff tiles=%zu baseline=%zu\n",with_tiles-pool.used,with_tiles);
     assert(draw_shelf(PN_REFRESH_GL16)==PN_OK);assert(!remove(tf_path));
     // 逻辑前16行是每个板级行的前8字节；面板底图来自后缓冲逆变换。/ The logical top 16 rows are the first 8 bytes of each board row; the sheet base is restored from the back buffer.
     static uint8_t top[684*8];for(int py=0;py<684;py++)memcpy(top+py*8,hardware.hl.back_fb+(size_t)py*608,8);
@@ -354,12 +370,12 @@ int main(void){
     pn_async_init(&async_port.input);pn_async_scope_t stop_scope;pn_async_begin(&async_port.input,&stop_scope,true);
     pn_device_input_event_t release={.kind=PN_DASYNC_TOUCH};pn_async_event_t event={.bytes=sizeof release};memcpy(event.payload,&release,sizeof release);
     assert(pn_async_send(&async_port.input,&event)==PN_OK && pn_cancel_checkpoint()==PN_CANCELLED);
-    transfer.impl=(void *)1;transfer_return=true;management_home_pending=true;selected_path[0]=0;
+    assert(grant_install(&transfer.budget));transfer.impl=(void *)1;transfer_return=true;management_home_pending=true;selected_path[0]=0;
     gc_before=gc_updates;full_before=area_full_calls;tick_transfer(now_ms());
     assert(!transfer.impl && (gc_updates>gc_before || area_full_calls>full_before));pn_async_end(&stop_scope);
     // 前台返回不能吞掉已到达的紧急导航。/ Foreground return must not swallow pending urgent navigation.
     pn_async_init(&async_port.input);event.navigation=true;event.urgent=true;assert(pn_async_send(&async_port.input,&event)==PN_OK);
-    transfer.impl=(void *)1;transfer_return=true;management_home_pending=true;gc_before=gc_updates;full_before=area_full_calls;
+    assert(grant_install(&transfer.budget));transfer.impl=(void *)1;transfer_return=true;management_home_pending=true;gc_before=gc_updates;full_before=area_full_calls;
     tick_transfer(now_ms());assert(!transfer.impl && gc_updates==gc_before && area_full_calls==full_before);
     // 无线未释放不提交；PMU失败保留旧显示，成功才更新时基；对时禁止第二个无线owner。 / Never commit before radio release; preserve display on PMU failure, update only on success, and reject a second radio owner.
     pn_async_init(&async_port.input);time_sync.impl=(void *)1;time_result=(pn_device_time_state_t){.phase=PN_TIME_STOPPING};clock_known=false;time_poll_at=0;

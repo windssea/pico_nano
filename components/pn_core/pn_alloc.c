@@ -52,7 +52,7 @@ static void *reject(pn_pool_t *p,pn_memory_tag_t tag,size_t bytes,admission_t re
         default:d->denied_invalid++;break;
     }
     p->denied_at=p->attempts;p->denied_tag=tag;p->denied_bytes=bytes;
-    p->denied_free=p->used<p->limit?p->limit-p->used:0;p->denied_us=pn_profile_time();
+    p->denied_free=pn_pool_available(p);p->denied_us=pn_profile_time();
     return NULL;
 }
 static void *allocate(pn_pool_t *pool,pn_memory_tag_t tag,size_t bytes,bool optional) {
@@ -64,13 +64,13 @@ static void *allocate(pn_pool_t *pool,pn_memory_tag_t tag,size_t bytes,bool opti
     if(pool->fail_at && pool->attempts==pool->fail_at)reason=INJECTED;
     else if(pool->reclaiming)reason=INVALID;
     else if(pool->speculative)reason=admission(pool,pool->speculative_kind,bytes);
-    else if(optional && (pool->used>pool->limit || total>pool->limit-pool->used || pool->limit-pool->used-total<pool->cache_reserve))reason=POOL;
+    else if(optional && (total>pn_pool_available(pool) || pn_pool_available(pool)-total<pool->cache_reserve))reason=POOL;
     if(reason!=ALLOWED){pool->memory[tag].failures++;return reject(pool,tag,bytes,reason);}
-    if(!optional && !pool->speculative && (pool->used>pool->limit || total>pool->limit-pool->used || pool->limit-pool->used-total<pool->cache_reserve)){
+    if(!optional && !pool->speculative && (total>pn_pool_available(pool) || pn_pool_available(pool)-total<pool->cache_reserve)){
         size_t target=total>SIZE_MAX-pool->cache_reserve?SIZE_MAX:total+pool->cache_reserve;
         pn_cache_reclaim(pool,target);
     }
-    if (pool->used > pool->limit || total > pool->limit-pool->used) {pool->memory[tag].failures++;return reject(pool,tag,bytes,POOL);}
+    if (total > pn_pool_available(pool)) {pool->memory[tag].failures++;return reject(pool,tag,bytes,POOL);}
     pn_alloc_header_t *header=pool->malloc_fn(pool->ctx,total);
     // 底层碎片失败只回收并重试一次，注入故障不会进入此路。/ Reclaim and retry backing-heap failures once; injected faults never reach this path.
     if(!header && !optional && !pool->speculative){pn_cache_reclaim(pool,SIZE_MAX);header=pool->malloc_fn(pool->ctx,total);}
@@ -152,7 +152,7 @@ static admission_t admission(pn_pool_t *p,pn_cache_class_t kind,size_t bytes){
     admission_t result=ALLOWED;
     if(used>cap || extra>cap-used || total>cap-used-extra)result=CLASS_CAP;
     else if(sum>p->cache_limit || extra>p->cache_limit-sum || total>p->cache_limit-sum-extra)result=SHARED;
-    else if(p->used>p->limit || total>p->limit-p->used || p->limit-p->used-total<p->cache_reserve)result=POOL;
+    else if(total>pn_pool_available(p) || pn_pool_available(p)-total<p->cache_reserve)result=POOL;
     if(result!=ALLOWED)p->cache_stats[kind].denied++;
     return result;
 }
@@ -186,7 +186,7 @@ size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){
     static const pn_cache_class_t order[]={PN_CACHE_GRAY,PN_CACHE_MENU,PN_CACHE_SOURCE,PN_CACHE_BITMAP,PN_CACHE_NEIGHBOR,PN_CACHE_GLYPH,PN_CACHE_COVER,PN_CACHE_CHAPTER};
     for(unsigned rank=0;rank<PN_CACHE_COUNT;rank++)for(pn_cache_owner_t *o=p->caches;o;o=o->next){
         pn_cache_class_t kind=order[rank];
-        if(p->used<=p->limit && headroom<=p->limit-p->used)goto done;
+        if(headroom<=pn_pool_available(p))goto done;
         if(o->kind!=kind || pn_cache_owner_protected(p,o) || !o->bytes(o->ctx))continue;
         size_t old=p->used;o->drop(o->ctx);
         if(p->used<old){p->cache_stats[kind].evictions++;p->cache_stats[kind].reclaimed+=old-p->used;}
@@ -198,4 +198,19 @@ void pn_cache_speculate(pn_pool_t *p,bool enter){
     if(!p)return;
     if(enter){if(!p->speculative){p->speculative_begin=p->used;p->speculative_kind=PN_CACHE_NEIGHBOR;}p->speculative++;}
     else if(p->speculative)p->speculative--;
+}
+
+size_t pn_pool_available(const pn_pool_t *p){
+    if(!p || p->used>=p->limit || p->reserved>=p->limit-p->used)return 0;
+    return p->limit-p->used-p->reserved;
+}
+bool pn_pool_grant(pn_pool_t *p,size_t bytes,pn_quota_t *q){
+    if(!p || !q || q->parent || !bytes || p->grant || p->grant_serial==UINT64_MAX ||
+       p->reclaiming || p->speculative || bytes>pn_pool_available(p))return false;
+    *q=(pn_quota_t){p,bytes,++p->grant_serial};
+    p->reserved=bytes;p->grant=q;return true;
+}
+bool pn_pool_return(pn_pool_t *p,pn_quota_t *q){
+    if(!p || !q || p->grant!=q || q->parent!=p || q->serial!=p->grant_serial || q->bytes!=p->reserved)return false;
+    p->grant=NULL;p->reserved=0;*q=(pn_quota_t){0};return true;
 }

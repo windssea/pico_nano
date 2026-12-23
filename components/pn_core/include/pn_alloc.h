@@ -75,7 +75,22 @@ typedef struct {
     size_t denied_pool; ///< 总池或前台余量 / Pool capacity or reserve
     size_t denied_backing; ///< 底层最终失败 / Final backing failure
 } pn_denials_t;
+/// 单 owner 同时只授一个互斥作业，票据须原址归还。/ One exclusive job per owner, return the original ticket in place.
+typedef struct {
+    pn_pool_t *parent; ///< 仅父任务访问 / Parent task only
+    size_t bytes; ///< 含私池与固定开销 / Includes private pools and fixed costs
+    uint64_t serial; ///< 防止旧副本重放 / Prevent stale replay
+} pn_quota_t;
+/// 扣除未还额度，饱和减法。/ Saturating free space net of outstanding grants.
+size_t pn_pool_available(const pn_pool_t *);
+/// 票据须零初始化，额度不改变缓存分档。/ Start with a zero ticket, preserving cache tiers.
+bool pn_pool_grant(pn_pool_t *,size_t,pn_quota_t *);
+/// 仅在停止回执和发布完成后归还。/ Return only after shutdown and publication.
+bool pn_pool_return(pn_pool_t *,pn_quota_t *);
 struct pn_pool {
+    pn_quota_t *grant; ///< 当前票地址 / Current ticket address
+    uint64_t grant_serial; ///< 不回绕的授予序号 / Non-wrapping grant serial
+    size_t reserved; ///< 不可再次分配 / Unavailable to parent allocations
     size_t limit; ///< 含分配头的总上限 / Total cap including allocation headers
     size_t used; ///< 当前计费字节 / Current charged bytes
     size_t peak; ///< 最大计费字节 / Peak charged bytes

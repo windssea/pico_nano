@@ -38,6 +38,7 @@ typedef struct {
  uint64_t window,next_retry;
  uint64_t signal_at;bool ever_ready; ///< 有界信号采样与首次连接区分 / Bounded signal sampling and first-connection distinction
 } wifi_t;
+_Static_assert(sizeof(wifi_t)<=PN_WIFI_CONTEXT_BYTES,"context exceeds reservation");
 static wifi_t *active;
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}
 static void lock(wifi_t *s){xSemaphoreTake(s->mutex,portMAX_DELAY);}

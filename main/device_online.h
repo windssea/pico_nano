@@ -12,12 +12,15 @@
 
 typedef struct {
     void *impl; ///< 活动在线素材会话（PSRAM 分配，不可复制）/ Live PSRAM-backed session, never copy
+
+    size_t budget; ///< 父任务已扣除证明池后授予的字节 / Grant net of proof storage
 } pn_device_online_t;
 
 /// 状态轮询快照 / Poll snapshot for Core 1 UI loop.
 typedef struct {
     bool dirty;          ///< 界面状态或缩略图有新进展，需要刷新屏幕 / UI or thumbnails updated, needs repaint
     bool full_refresh;   ///< 切页或大图切换建议 GC16 刷新 / Prefer GC16 refresh on screen transition
+    bool stopping; ///< 已请求退出 / Shutdown requested
     bool exited;         ///< 会话已完全结束且无线已关闭，可调用 close 返回传书页 / Worker and Wi-Fi fully stopped; safe to close
     bool time_synced;    ///< 本次自动 SNTP 校时成功 / Automatic SNTP time sync succeeded
     uint32_t synced_utc; ///< 同步得到的 UTC 秒数 / Synced UTC epoch seconds

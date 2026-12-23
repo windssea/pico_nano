@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "device_online.h"
+#include "pn_receive.h"
 #include "device_upload_storage.h"
 #include "pn_network_store.h"
 #include "pn_sd_layout.h"
@@ -88,8 +89,9 @@ typedef struct {
     uint8_t thumbs[PN_ONLINE_PAGE_SIZE][PN_ONLINE_THUMB_BYTES];
     bool thumb_valid[PN_ONLINE_PAGE_SIZE];
     bool thumb_failed[PN_ONLINE_PAGE_SIZE];
-    uint8_t *page_raw[PN_ONLINE_PAGE_SIZE]; ///< 当前页原图缓存，切页/关闭释放 / Current-page raw PNG/JPG cache
-    size_t page_raw_len[PN_ONLINE_PAGE_SIZE];
+    pn_raw_t page_raw[PN_ONLINE_PAGE_SIZE]; ///< 仅工作线程释放 / Worker-only disposal
+    pn_pool_t pool; ///< 工作线程私池 / Worker-private pool
+    TaskHandle_t task; ///< 主任务在停止后回收 / Joined by the product owner
     uint8_t thumb_stage[PN_ONLINE_THUMB_BYTES];
 
     uint8_t detail_preview[PN_ONLINE_PREV_BYTES];
@@ -99,10 +101,8 @@ typedef struct {
 
     // 详情页最近一次下载的原图缓存（仅用于点击“下载到设备”时避免重复拉取）。
     // Cached raw bytes of the currently previewed image so tapping "Download" avoids fetching twice.
-    uint8_t *detail_raw;
-    size_t detail_raw_len;
-    uint8_t detail_raw_sha[32];
-    bool detail_raw_has_sha;
+    pn_raw_t detail_raw; ///< 当前目录项的独占原图 / Exclusive current-item image
+
 
     bool downloading;
     uint8_t download_percent;
@@ -215,6 +215,29 @@ static bool build_mirror_url(online_t *s, unsigned mirror_idx, const char *rel_p
     return n > 0 && (size_t)n < sizeof s->mirror_url;
 }
 
+typedef struct {
+    online_t *owner; ///< 工作线程 / Worker
+    esp_http_client_handle_t http; ///< 借用的连接 / Borrowed connection
+    uint32_t gen; ///< 导航代次 / Navigation generation
+    bool cancel; ///< 下载取消开关 / Download cancellation enabled
+    size_t since_yield; ///< 让出 CPU 前累计字节 / Bytes since yield
+} read_port_t;
+static pn_status_t receive_http(void *ctx,uint8_t *dst,size_t capacity,size_t *n){
+    read_port_t *r=ctx;
+    online_t *s=r->owner;
+    for(unsigned stalls=0;;stalls++){
+        if(atomic_load(&s->stop) || (r->cancel && atomic_load(&s->cancel_dl)) ||
+           (r->gen && atomic_load(&s->nav_gen)!=r->gen))return PN_CANCELLED;
+        int got=esp_http_client_read(r->http,(char *)dst,(int)capacity);
+        if(got==-ESP_ERR_HTTP_EAGAIN && !stalls)continue;
+        if(got<0)return PN_IO;
+        *n=(size_t)got;
+        r->since_yield+=*n;
+        if(r->since_yield>=65536u){r->since_yield=0;vTaskDelay(1);}
+        return PN_OK;
+    }
+}
+
 static pn_status_t fetch_buffer_url(online_t *s, const char *url, size_t max_bytes,
                                     bool check_cancel_dl, uint32_t expected_gen,
                                     uint8_t **out_buf, size_t *out_len) {
@@ -224,64 +247,15 @@ static pn_status_t fetch_buffer_url(online_t *s, const char *url, size_t max_byt
     esp_http_client_handle_t h = http_open_https(s, url, expected_gen, &code);
     if (!h) return (atomic_load(&s->stop) || (expected_gen && atomic_load(&s->nav_gen) != expected_gen)) ? PN_CANCELLED : PN_IO;
 
-    int64_t cl = esp_http_client_get_content_length(h);
-    if (cl > (int64_t)max_bytes) {
-        esp_http_client_close(h);
-        esp_http_client_cleanup(h);
-        return PN_LIMIT;
-    }
-    size_t cap = (cl > 0 && (size_t)cl <= max_bytes) ? (size_t)cl : 32768u;
-    if (cap > max_bytes) cap = max_bytes;
-    uint8_t *buf = heap_caps_malloc(cap + 1u, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!buf) {
-        esp_http_client_close(h);
-        esp_http_client_cleanup(h);
-        return PN_NO_MEMORY;
-    }
-
-    size_t used = 0;
-    size_t since_yield = 0;
-    unsigned stalls = 0;
-    pn_status_t status = PN_OK;
-    for (;;) {
-        if (atomic_load(&s->stop) || (check_cancel_dl && atomic_load(&s->cancel_dl)) ||
-            (expected_gen && atomic_load(&s->nav_gen) != expected_gen)) {
-            status = PN_CANCELLED;
-            break;
-        }
-        if (used == cap) {
-            if (cap >= max_bytes) { status = PN_LIMIT; break; }
-            size_t next = cap * 2u;
-            if (next > max_bytes) next = max_bytes;
-            uint8_t *grown = heap_caps_realloc(buf, next + 1u, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            if (!grown) { status = PN_NO_MEMORY; break; }
-            buf = grown;
-            cap = next;
-        }
-        size_t want = cap - used;
-        if (want > 16384u) want = 16384u;
-        int n = esp_http_client_read(h, (char *)buf + used, (int)want);
-        if (n == -ESP_ERR_HTTP_EAGAIN && ++stalls <= 1u) continue;
-        if (n < 0) { status = PN_IO; break; }
-        if (n == 0) {
-            if (!esp_http_client_is_complete_data_received(h)) status = PN_IO;
-            break;
-        }
-        used += (size_t)n;
-        since_yield += (size_t)n;
-        stalls = 0;
-        if (since_yield >= 65536u) { since_yield = 0; vTaskDelay(1); }
+    int64_t cl=esp_http_client_is_chunked_response(h)?-1:esp_http_client_get_content_length(h);
+    read_port_t port={s,h,expected_gen,check_cancel_dl,0};
+    pn_status_t status=pn_receive(&s->pool,cl,max_bytes,receive_http,&port,out_buf,out_len);
+    if(status==PN_OK && !esp_http_client_is_complete_data_received(h)){
+        pn_free(*out_buf);*out_buf=NULL;*out_len=0;status=PN_IO;
     }
     esp_http_client_close(h);
     esp_http_client_cleanup(h);
-    if (status != PN_OK || used == 0) {
-        heap_caps_free(buf);
-        return status == PN_OK ? PN_CORRUPT : status;
-    }
-    buf[used] = 0;
-    *out_buf = buf;
-    *out_len = used;
-    return PN_OK;
+    return status;
 }
 
 static pn_status_t fetch_buffer_with_fallback(online_t *s, const char *rel_path, size_t max_bytes,
@@ -477,18 +451,18 @@ static void do_fetch_manifest(online_t *s) {
         return;
     }
 
-    pn_online_catalog_t *parsed = heap_caps_malloc(sizeof *parsed, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    pn_online_catalog_t *parsed = pn_alloc_tagged(&s->pool,PN_MEM_TRANSFER,sizeof *parsed);
     if (!parsed) {
-        heap_caps_free(json);
+        pn_free(json);
         xSemaphoreTake(s->lock, portMAX_DELAY);
         set_status_locked(s, "内存不足", "请返回重试。", true, false);
         xSemaphoreGive(s->lock);
         return;
     }
     st = pn_online_parse_manifest((const char *)json, len, parsed);
-    heap_caps_free(json);
+    pn_free(json);
     if (st != PN_OK) {
-        heap_caps_free(parsed);
+        pn_free(parsed);
         xSemaphoreTake(s->lock, portMAX_DELAY);
         set_status_locked(s, "目录解析失败", "远端清单格式异常，请稍后重试。", true, false);
         xSemaphoreGive(s->lock);
@@ -511,8 +485,19 @@ static void do_fetch_manifest(online_t *s) {
     s->dirty = true;
     s->full_refresh = true;
     xSemaphoreGive(s->lock);
-    heap_caps_free(parsed);
+    pn_free(parsed);
     ESP_LOGI(TAG, "Manifest loaded: %u items via %s", (unsigned)s->catalog.item_count, MIRRORS[s->active_mirror].label);
+}
+
+// 子池分配也穿过工作私池，阶段内并存块不能越额。/ Charge nested allocations to the same worker throughout each stage.
+static void *stage_alloc(void *ctx,size_t bytes){return pn_alloc_tagged(ctx,PN_MEM_TRANSFER,bytes);}
+static void stage_free(void *ctx,void *ptr){(void)ctx;pn_free(ptr);}
+static int stage_begin(online_t *s,pn_pool_t *stage,size_t maximum){
+    size_t free=pn_pool_available(&s->pool);
+    return pn_pool_init(stage,free<maximum?free:maximum,stage_alloc,stage_free,&s->pool);
+}
+static void drop_page(online_t *s){
+    for(unsigned i=0;i<PN_ONLINE_PAGE_SIZE;i++)pn_raw_clear(&s->page_raw[i]);
 }
 
 static void do_load_thumbs(online_t *s) {
@@ -533,8 +518,7 @@ static void do_load_thumbs(online_t *s) {
     unsigned on_page = cat.count > start ? cat.count - start : 0u;
     if (on_page > PN_ONLINE_PAGE_SIZE) on_page = PN_ONLINE_PAGE_SIZE;
 
-    pn_pool_t decode_pool;
-    if (pn_pool_init(&decode_pool, ONLINE_DECODE_POOL_LIMIT, psram_alloc, psram_free, NULL) != 0) return;
+
 
     for (unsigned slot = 0; slot < on_page; slot++) {
         if (atomic_load(&s->stop) || atomic_load(&s->nav_gen) != nav) break;
@@ -554,18 +538,18 @@ static void do_load_thumbs(online_t *s) {
                 ? fetch_buffer_with_fallback(s, item.path, ONLINE_PREVIEW_IMG_MAX, false, nav, &raw, &raw_len)
                 : PN_LIMIT;
             if (fst == PN_CANCELLED) {
-                if (raw) heap_caps_free(raw);
+                if (raw) pn_free(raw);
                 break;
             }
             if (fst == PN_OK && raw) {
-                pn_frame_t dst;
-                if (pn_frame_bind(&dst, s->thumb_stage, PN_ONLINE_THUMB_BYTES, PN_ONLINE_THUMB_W, PN_ONLINE_THUMB_H) &&
+                pn_frame_t dst;pn_pool_t decode_pool;
+                if (!stage_begin(s,&decode_pool,ONLINE_DECODE_POOL_LIMIT) && pn_frame_bind(&dst, s->thumb_stage, PN_ONLINE_THUMB_BYTES, PN_ONLINE_THUMB_W, PN_ONLINE_THUMB_H) &&
                     pn_online_decode_preview(&decode_pool, raw, raw_len, cat.is_mask, &dst) == PN_OK) {
                     decoded = true;
                     thumb_cache_save(s, &item, s->thumb_stage);
                 }
                 if (!decoded || raw_len > ONLINE_PAGE_RAW_MAX) {
-                    heap_caps_free(raw);
+                    pn_free(raw);
                     raw = NULL;
                     raw_len = 0;
                 }
@@ -577,19 +561,15 @@ static void do_load_thumbs(online_t *s) {
             if (decoded) {
                 memcpy(s->thumbs[slot], s->thumb_stage, PN_ONLINE_THUMB_BYTES);
                 s->thumb_valid[slot] = true;
-                if (raw) {
-                    if (s->page_raw[slot]) heap_caps_free(s->page_raw[slot]);
-                    s->page_raw[slot] = raw;
-                    s->page_raw_len[slot] = raw_len;
-                    raw = NULL;
-                }
+                if(raw && pn_raw_store(s->page_raw,PN_ONLINE_PAGE_SIZE,1024u*1024u,
+                                      (pn_raw_t){raw,raw_len,gen,slot}))raw=NULL;
             } else {
                 s->thumb_failed[slot] = true;
             }
             s->dirty = true;
         }
         xSemaphoreGive(s->lock);
-        if (raw) heap_caps_free(raw);
+        if (raw) pn_free(raw);
     }
 }
 
@@ -627,13 +607,9 @@ static void do_load_detail_preview(online_t *s) {
     size_t raw_len = 0;
     unsigned page_start = (unsigned)s->page_index * PN_ONLINE_PAGE_SIZE;
     int slot = (ii >= page_start && ii < page_start + PN_ONLINE_PAGE_SIZE) ? (int)(ii - page_start) : -1;
-    if (slot >= 0 && s->page_raw[slot] && s->page_raw_len[slot] == item.size) {
-        raw = heap_caps_malloc(s->page_raw_len[slot], MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (raw) {
-            memcpy(raw, s->page_raw[slot], s->page_raw_len[slot]);
-            raw_len = s->page_raw_len[slot];
-        }
-    }
+    pn_raw_clear(&s->detail_raw);
+    if(slot>=0)raw=pn_raw_take(&s->page_raw[slot],s->page_gen,(uint32_t)slot,item.size);
+    if(raw)raw_len=(size_t)item.size;
     xSemaphoreGive(s->lock);
 
     // 优先查本地缩略图缓存：详情页已可直接展示缩略图，不再因网络慢显示灰色占位框。
@@ -667,7 +643,7 @@ static void do_load_detail_preview(online_t *s) {
     if (raw && raw_len > 0) {
         pn_pool_t decode_pool;
         pn_frame_t dst;
-        if (pn_pool_init(&decode_pool, ONLINE_DECODE_POOL_LIMIT, psram_alloc, psram_free, NULL) == 0 &&
+        if (stage_begin(s,&decode_pool,ONLINE_DECODE_POOL_LIMIT) == 0 &&
             pn_frame_bind(&dst, s->detail_stage, PN_ONLINE_PREV_BYTES, PN_ONLINE_PREV_W, PN_ONLINE_PREV_H) &&
             pn_online_decode_preview(&decode_pool, raw, raw_len, cat.is_mask, &dst) == PN_OK) {
             decoded = true;
@@ -682,7 +658,6 @@ static void do_load_detail_preview(online_t *s) {
 
     xSemaphoreTake(s->lock, portMAX_DELAY);
     if (s->screen == PN_ONLINE_SCREEN_DETAIL && s->detail_gen == gen) {
-        if (s->detail_raw) { heap_caps_free(s->detail_raw); s->detail_raw = NULL; s->detail_raw_len = 0; s->detail_raw_has_sha = false; }
         if (decoded) {
             memcpy(s->detail_preview, s->detail_stage, PN_ONLINE_PREV_BYTES);
             s->detail_preview_valid = true;
@@ -691,10 +666,7 @@ static void do_load_detail_preview(online_t *s) {
                 memcpy(s->thumbs[slot], s->thumb_stage, PN_ONLINE_THUMB_BYTES);
                 s->thumb_valid[slot] = true;
             }
-            s->detail_raw = raw;
-            s->detail_raw_len = raw_len;
-            s->detail_raw_has_sha = item.has_sha256;
-            if (item.has_sha256) memcpy(s->detail_raw_sha, item.sha256, 32u);
+            s->detail_raw=(pn_raw_t){raw,raw_len,gen,cat.first_item+ii};
             raw = NULL;
             s->dirty = true;
             s->full_refresh = true;
@@ -704,7 +676,7 @@ static void do_load_detail_preview(online_t *s) {
         }
     }
     xSemaphoreGive(s->lock);
-    if (raw) heap_caps_free(raw);
+    if (raw) pn_free(raw);
 }
 
 static bool compute_existing_identity(online_t *s, const pn_online_item_t *item, uint64_t *old_size, pn_book_id_t *old_digest) {
@@ -722,7 +694,7 @@ static bool compute_existing_identity(online_t *s, const pn_online_item_t *item,
         int fd = open(path, O_RDONLY);
         if (fd >= 0) {
             psa_hash_operation_t op = PSA_HASH_OPERATION_INIT;
-            uint8_t *buf = heap_caps_malloc(8192u, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            uint8_t *buf = pn_alloc_tagged(&s->pool,PN_MEM_TRANSFER,8192u);
             if (buf && psa_crypto_init() == PSA_SUCCESS && psa_hash_setup(&op, PSA_ALG_SHA_256) == PSA_SUCCESS) {
                 uint64_t total = 0;
                 bool ok = true;
@@ -741,7 +713,7 @@ static bool compute_existing_identity(online_t *s, const pn_online_item_t *item,
                 }
             }
             (void)psa_hash_abort(&op);
-            heap_caps_free(buf);
+            pn_free(buf);
             close(fd);
         }
     }
@@ -753,7 +725,7 @@ static void do_download_item(online_t *s) {
     xSemaphoreTake(s->lock, portMAX_DELAY);
     uint8_t ci = s->cat_index;
     uint16_t ii = s->item_index;
-    if (s->screen != PN_ONLINE_SCREEN_DETAIL || ci >= s->catalog.cat_count) {
+    if (s->screen != PN_ONLINE_SCREEN_DETAIL || ci >= s->catalog.cat_count || atomic_load(&s->cancel_dl)) {
         s->downloading = false;
         xSemaphoreGive(s->lock);
         return;
@@ -767,27 +739,21 @@ static void do_download_item(online_t *s) {
     s->work_item = s->catalog.items[s->work_cat.first_item + ii];
     // 复用刚刚在详情页拉取好的完整原图字节（若长度与摘要身份一致），减少二次拉取耗时。
     // Reuse raw bytes just fetched for detail preview when size & identity match, still running full upload validation/install.
-    uint8_t *cached_raw = NULL;
-    size_t cached_len = 0;
-    if (s->detail_raw && s->detail_raw_len == s->work_item.size &&
-        (!s->work_item.has_sha256 || (s->detail_raw_has_sha && !memcmp(s->detail_raw_sha, s->work_item.sha256, 32u)))) {
-        cached_raw = s->detail_raw;
-        cached_len = s->detail_raw_len;
-        s->detail_raw = NULL;
-        s->detail_raw_len = 0;
-        s->detail_raw_has_sha = false;
-    }
+    uint8_t *cached_raw=pn_raw_take(&s->detail_raw,s->detail_gen,s->work_cat.first_item+ii,s->work_item.size);
+    size_t cached_len=cached_raw?(size_t)s->work_item.size:0;
+    pn_raw_clear(&s->detail_raw);
+    drop_page(s);
     s->downloading = true;
     s->download_percent = 0;
     snprintf(s->status_line, sizeof s->status_line, "正在准备下载并校验…");
     s->dirty = true;
     xSemaphoreGive(s->lock);
-    atomic_store(&s->cancel_dl, false);
+
 
     // 通过共享上传/安装事务写入固定分类目录（pn_upload_directory），严禁自定义写入路径。
     // Always install through the shared upload transaction (pn_upload_directory); never write custom paths.
     pn_pool_t up_pool;
-    pn_status_t st = pn_pool_init(&up_pool, ONLINE_UPLOAD_POOL_LIMIT, psram_alloc, psram_free, NULL) == 0 ? PN_OK : PN_NO_MEMORY;
+    pn_status_t st = stage_begin(s,&up_pool,ONLINE_UPLOAD_POOL_LIMIT) == 0 ? PN_OK : PN_NO_MEMORY;
     memset(&s->work_storage, 0, sizeof s->work_storage);
     pn_upload_files_options_t opts = {0};
     if (st == PN_OK) st = pn_device_upload_storage_options(&s->work_storage, s->sd_media, s->sd_root, &opts);
@@ -827,7 +793,7 @@ static void do_download_item(online_t *s) {
 
     uint8_t *chunk = NULL;
     if (st == PN_OK && !cached_raw) {
-        chunk = heap_caps_malloc(PN_UPLOAD_CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        chunk = pn_alloc_tagged(&s->pool,PN_MEM_TRANSFER,PN_UPLOAD_CHUNK);
         if (!chunk) st = PN_NO_MEMORY;
     }
 
@@ -914,6 +880,9 @@ static void do_download_item(online_t *s) {
         }
     }
 
+    // 最后一个块已确认，校验可复用输入空间。/ The last chunk was acknowledged, release inputs before validation.
+    pn_free(chunk);pn_free(cached_raw);
+    if(st==PN_OK && (atomic_load(&s->stop) || atomic_load(&s->cancel_dl)))st=PN_CANCELLED;
     if (st == PN_OK) {
         xSemaphoreTake(s->lock, portMAX_DELAY);
         s->download_percent = 100;
@@ -925,10 +894,16 @@ static void do_download_item(online_t *s) {
         (void)pn_upload_cancel(&upload);
     }
 
-    if (upload_open) (void)pn_upload_close(&upload);
-    if (files_open) (void)pn_upload_files_close(&files);
-    if (chunk) heap_caps_free(chunk);
-    if (cached_raw) heap_caps_free(cached_raw);
+    if (upload_open) {
+        pn_status_t closed=pn_upload_close(&upload);
+        if(st==PN_OK)st=closed;
+    }
+    if (files_open) {
+        pn_status_t closed=pn_upload_files_close(&files);
+        if(st==PN_OK)st=closed;
+    }
+    if(up_pool.used || up_pool.live)st=PN_CORRUPT;
+
 
     xSemaphoreTake(s->lock, portMAX_DELAY);
     s->downloading = false;
@@ -966,6 +941,10 @@ static void online_worker(void *arg) {
     while (!atomic_load(&s->stop)) {
         bool manifest = false, dl = false, prev = false, thumbs = false;
         xSemaphoreTake(s->lock, portMAX_DELAY);
+        // UI 只改代次；私池内存始终由工作线程操作。/ UI advances generations, only the worker touches its pool.
+        for(unsigned i=0;i<PN_ONLINE_PAGE_SIZE;i++)
+            if(s->req_manifest || s->page_raw[i].generation!=s->page_gen)pn_raw_clear(&s->page_raw[i]);
+        if(s->req_manifest || s->detail_raw.generation!=s->detail_gen)pn_raw_clear(&s->detail_raw);
         if (s->req_manifest) { s->req_manifest = false; manifest = true; }
         else if (s->req_download) { s->req_download = false; dl = true; }
         else if (s->req_detail_preview) { s->req_detail_preview = false; prev = true; }
@@ -982,7 +961,8 @@ static void online_worker(void *arg) {
         }
     }
 
-    if (s->wifi_opened) {
+    // 启动中途失败也可能留下等待重试的句柄。/ A failed start can still retain a handle awaiting cleanup.
+    if (s->wifi.impl) {
         while (pn_device_wifi_close(&s->wifi) != PN_OK) {
             vTaskDelay(pdMS_TO_TICKS(50));
         }
@@ -990,8 +970,11 @@ static void online_worker(void *arg) {
         s->wifi_ready = false;
     }
     wipe_wifi_cfg(s);
-    atomic_store(&s->worker_done, true);
-    vTaskDelete(NULL);
+    xSemaphoreTake(s->lock,portMAX_DELAY);
+    drop_page(s);pn_raw_clear(&s->detail_raw);
+    xSemaphoreGive(s->lock);
+    atomic_store(&s->worker_done,true);
+    for(;;)vTaskSuspend(NULL);
 }
 
 static void build_view_locked(const online_t *s, pn_online_view_t *v) {
@@ -1021,9 +1004,6 @@ static void build_view_locked(const online_t *s, pn_online_view_t *v) {
 static void clear_thumbs_locked(online_t *s) {
     memset(s->thumb_valid, 0, sizeof s->thumb_valid);
     memset(s->thumb_failed, 0, sizeof s->thumb_failed);
-    for (unsigned i = 0; i < PN_ONLINE_PAGE_SIZE; i++) {
-        if (s->page_raw[i]) { heap_caps_free(s->page_raw[i]); s->page_raw[i] = NULL; s->page_raw_len[i] = 0; }
-    }
     s->page_gen++;
     atomic_fetch_add(&s->nav_gen, 1u);
     s->req_thumbs = true;
@@ -1032,7 +1012,8 @@ static void clear_thumbs_locked(online_t *s) {
 pn_status_t pn_device_online_open(pn_device_online_t *out, pn_media_t *sd_media,
                                   const pn_device_wifi_config_t *wifi_cfg, const char *sd_root) {
     if (!out || !sd_media || !wifi_cfg || wifi_cfg->mode != PN_WIFI_STA || !sd_root || !*sd_root) return PN_INVALID;
-    if (out->impl) return PN_BUSY;
+    if (out->impl || pn_media_active(sd_media)) return PN_BUSY;
+    if (!sd_media->available) return PN_STALE_MEDIA;
     if (strlen(sd_root) >= PN_UPLOAD_FILES_ROOT_MAX) return PN_LIMIT;
 
     pn_network_credentials_t cred = {0};
@@ -1042,8 +1023,10 @@ pn_status_t pn_device_online_open(pn_device_online_t *out, pn_media_t *sd_media,
     pn_network_wipe(&cred);
     if (valid != PN_OK) return valid;
 
+    if(out->budget<=sizeof(online_t)+PN_WIFI_CONTEXT_BYTES)return PN_NO_MEMORY;
     online_t *s = heap_caps_calloc(1, sizeof *s, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s) return PN_NO_MEMORY;
+    pn_pool_init(&s->pool,out->budget-sizeof *s-PN_WIFI_CONTEXT_BYTES,psram_alloc,psram_free,NULL);
     s->lock = xSemaphoreCreateMutex();
     if (!s->lock) { heap_caps_free(s); return PN_NO_MEMORY; }
     s->sd_media = sd_media;
@@ -1057,7 +1040,7 @@ pn_status_t pn_device_online_open(pn_device_online_t *out, pn_media_t *sd_media,
     s->dirty = true;
     s->full_refresh = true;
 
-    BaseType_t ok = xTaskCreatePinnedToCore(online_worker, "pn_online", 16384, s, 3, NULL, 0);
+    BaseType_t ok = xTaskCreatePinnedToCore(online_worker, "pn_online", 16384, s, 3, &s->task, 0);
     if (ok != pdPASS) {
         wipe_wifi_cfg(s);
         vSemaphoreDelete(s->lock);
@@ -1154,7 +1137,7 @@ pn_status_t pn_device_online_command(pn_device_online_t *online, int cmd) {
             s->detail_gen++;
             atomic_fetch_add(&s->nav_gen, 1u);
             s->req_detail_preview = s->catalog.categories[s->cat_index].is_image &&
-                                    (!s->detail_preview_valid || s->page_raw[slot] != NULL);
+                                    (!s->detail_preview_valid || (s->page_raw[slot].data && s->page_raw[slot].generation==s->page_gen));
             s->dirty = true;
             s->full_refresh = true;
         }
@@ -1163,6 +1146,7 @@ pn_status_t pn_device_online_command(pn_device_online_t *online, int cmd) {
         s->download_percent = 0;
         snprintf(s->status_line, sizeof s->status_line, "正在准备下载…");
         atomic_fetch_add(&s->nav_gen, 1u);
+        atomic_store(&s->cancel_dl,false);
         s->req_download = true;
         s->dirty = true;
     } else if (cmd == PN_ONLINE_CMD_CANCEL_DL && s->downloading) {
@@ -1204,6 +1188,7 @@ pn_status_t pn_device_online_poll(pn_device_online_t *online, pn_device_online_p
     *out = (pn_device_online_poll_t){
         .dirty = s->dirty,
         .full_refresh = s->full_refresh,
+        .stopping = atomic_load(&s->stop),
         .exited = atomic_load(&s->worker_done),
         .time_synced = s->time_synced,
         .synced_utc = s->synced_utc,
@@ -1229,10 +1214,9 @@ pn_status_t pn_device_online_close(pn_device_online_t *online) {
     if (!online->impl) return PN_OK;
     online_t *s = (online_t *)online->impl;
     if (!atomic_load(&s->worker_done)) return PN_BUSY;
-    for (unsigned i = 0; i < PN_ONLINE_PAGE_SIZE; i++) {
-        if (s->page_raw[i]) heap_caps_free(s->page_raw[i]);
-    }
-    if (s->detail_raw) heap_caps_free(s->detail_raw);
+    if(s->task && eTaskGetState(s->task)!=eSuspended)return PN_BUSY;
+    if(s->task){vTaskDelete(s->task);s->task=NULL;}
+    if(s->pool.used || s->pool.live || pn_media_active(s->sd_media))return PN_CORRUPT;
     wipe_wifi_cfg(s);
     vSemaphoreDelete(s->lock);
     heap_caps_free(s);

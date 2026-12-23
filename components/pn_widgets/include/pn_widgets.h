@@ -87,6 +87,7 @@ void pn_w_handoff_font_close(void);
 typedef struct {
     pn_font_t resident; ///< 内置中文引擎，必要时初始化 / Resident Chinese engine, initialized when needed
     pn_font_t *previous_system,*previous_external; ///< 嵌套前的借用字体 / Borrowed fonts before nesting
+    unsigned depth; ///< 配对嵌套深度 / Paired nesting depth
     bool active; ///< 已建立作用域 / Scope established
 } pn_w_font_scope_t;
 /// 绘制前由控制层准备：固定内置中文先于外置补字，不读取外置文件。/ Prepare in the controller before drawing: resident Chinese precedes external fallback; no external files are opened.
@@ -301,3 +302,6 @@ int pn_w_settings_group_hit(unsigned count,unsigned disabled,int x,int y);
 
 /// 重置与其他次操作使用浅底。/ Use a subdued header button for secondary actions.
 pn_status_t pn_w_reset_header(pn_font_t *,pn_frame_t *,const char *back,const char *title,const char *reset);
+
+/// 核验作用域是否位于栈顶。/ Check whether the owner may retire its scope.
+bool pn_w_font_scope_top(const pn_w_font_scope_t *);

@@ -15,6 +15,7 @@ typedef struct {
  size_t pool_peak; ///< 专用事务池峰值，不含固定请求槽/任务栈 / Private transaction pool peak, excluding fixed request slot/task stack
 } pn_transfer_worker_state_t;
 typedef struct {void *impl;} pn_transfer_worker_t; ///< 不复制活动对象 / Never copy a live object
+/// 额度包含固定请求对象和设备外栈。/ The grant includes the request context and device external stack.
 /// 调用前关闭所有TF消费者并移交media；任务拥有独立受限池，allocator不能借用UI池。
 /// Close all TF consumers and hand off media first; task owns a separate bounded pool, allocator cannot borrow a UI pool.
 pn_status_t pn_transfer_worker_open(pn_transfer_worker_t *,pn_media_t *,const pn_upload_files_options_t *,size_t,pn_malloc_fn,pn_free_fn,void *);

@@ -3913,3 +3913,9 @@ pn_status_t pn_epub_app_highlight_jump(pn_epub_app_t *app,uint64_t id,uint64_t n
     }
     return s;
 }
+
+bool pn_epub_app_visible(const pn_epub_app_t *app,bool *suspended){
+    const app_t *a=app?app->impl:NULL;
+    if(suspended)*suspended=a && a->suspended;
+    return a && a->has_visible;
+}

@@ -13,7 +13,7 @@ static pn_pool_t proof_pool;
 static pending_t pending[4],building;
 static unsigned queued;
 void pn_device_install_init(pn_malloc_fn alloc,pn_free_fn release){
-    (void)pn_pool_init(&proof_pool,384u*1024u,alloc,release,NULL);
+    (void)pn_pool_init(&proof_pool,PN_INSTALL_PROOF_BYTES,alloc,release,NULL);
 }
 static void capture(void *ctx,const pn_media_lease_t *lease,const char *path,uint64_t size){
     (void)ctx;
@@ -37,6 +37,8 @@ static void finish(void *ctx,const pn_book_id_t *id){
 }
 void pn_device_install_publish(pn_media_t *media,pn_media_t *state,pn_identity_cache_t *cache,const char *tf,const char *root){
     pn_media_lease_t lease={0},trust={0};
+    // 回调已停，未提交捕获只能丢弃。/ Callbacks stopped, an incomplete capture can only be discarded.
+    finish(NULL,NULL);
     if(!queued)return;
     pn_status_t s=pn_media_acquire(media,PN_MEDIA_READ,&lease);
     if(s==PN_OK)s=pn_media_acquire(state,PN_MEDIA_WRITE,&trust);
@@ -57,4 +59,11 @@ void pn_device_install_publish(pn_media_t *media,pn_media_t *state,pn_identity_c
 }
 void pn_install_proof_bind(pn_upload_files_options_t *options){
     if(proof_pool.limit){options->capture=capture;options->feed=feed;options->finish=finish;}
+}
+
+bool pn_install_proof_idle(void){
+    return !building.blocks.impl && !queued && !proof_pool.used && !proof_pool.live;
+}
+bool pn_install_proof_return(pn_pool_t *p,pn_quota_t *q){
+    return pn_install_proof_idle() && pn_pool_return(p,q);
 }

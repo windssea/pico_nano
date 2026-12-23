@@ -17,6 +17,7 @@
 #include "pn_epub_app.h"
 #include "pn_epub.h"
 #include "pn_hot_session.h"
+#include "pn_scene.h"
 #include "pn_opening_view.h"
 #include "pn_reader_input.h"
 #include "pn_auto_turn.h"
@@ -118,6 +119,8 @@ typedef struct {
     pn_epub_app_t epub;
     bool index_wait,index_gate,index_finishing;uint64_t index_progress_at;pn_book_index_state_t opening_index; ///< 开书等待/后台共用编译游标 / Shared compile progress for waiting/background opening
     bool reader_turn_pending; ///< NEXT准备跨事件轮继续 / Continue NEXT preparation across event ticks
+    pn_scene_t scene; ///< 最外层调度快照 / Outer loop snapshot
+    unsigned scene_errors; ///< 拒绝发布的次数 / Rejected observations
     pn_hot_session_t hot; ///< 单个已保存会话，写入前释放 / One saved session, released before writes
     pn_opening_view_t opening_view; ///< 开书重试共用固定展示，不参与原书校验 / Fixed presentation across opening retries, never source validation
     pn_epub_open_job_t foreground_open;pn_catalog_item_t *opening_book; ///< 私有开书任务及唯一请求快照，不提前覆盖last_read / Private opening job and sole request snapshot, never overwriting last_read early
@@ -484,8 +487,38 @@ static void covers_ensure(library_t *s){
     if(!s->covers){s->covers=pn_cache_alloc(s->pool,PN_CACHE_COVER,PN_MEM_UI,sizeof *s->covers);if(s->covers)pn_shelf_covers_reset(s->covers,NULL);}
 }
 /// 模拟器同样在管理前归还系统源，返回书架重新加载。/ The simulator releases the system source before management and reloads it on return.
+static pn_scene_t scene_borrows(library_t *s){
+    return (pn_scene_t){.reader=reading(s),.opening=s->opening_book || s->foreground_open.impl || s->index_gate,
+        .hot=s->hot.media || s->hot.txt.impl || s->hot.epub.impl || s->hot.opening.impl,
+        .overlay=s->toolbar || s->footnote_ui.active || s->lp_menu.active || s->toc.active || s->fonts.active ||
+            s->styles.active || s->jumpui.active || s->bookmarks.mode!=PN_BUI_CLOSED || s->dict_ui.mode!=PN_DUI_CLOSED ||
+            s->font_manage.impl || s->wallpaper.impl,
+        .cover=s->covers && !s->covers_inactive,.preview=s->opening_view.preview!=NULL,.settings=s->settings.impl!=NULL,
+        .face=s->font.impl!=NULL,.scope=s->ui_scope.active,.borrowed=!pn_w_font_scope_top(&s->ui_scope)};
+}
+static bool observe_scene(library_t *s){
+    pn_scene_t b=scene_borrows(s);
+    b.first_confirmed=s->epub.impl?pn_epub_app_visible(&s->epub,&b.suspended):pn_reader_app_visible(&s->reader,&b.suspended);
+    b.hub=s->hub;b.locked=s->locked;b.paused=s->locked;b.index_gate=s->index_gate;b.quota=s->pool->reserved;
+    bool game=s->scoundrel.active || s->tsumego.active || s->klotski.active || s->xiangqi.active ||
+              s->nonogram.active || s->minesweeper.active || s->sokoban.active || s->sudoku.active;
+    b.kind=game?PN_SCENE_GAME:b.reader || b.opening?PN_SCENE_READER:
+        b.settings || b.overlay || s->files_open || s->stats_open || s->excerpts_ui.mode!=PN_EXUI_CLOSED?PN_SCENE_MANAGEMENT:PN_SCENE_SHELL;
+    b.lock_origin=b.locked?(s->scene.locked?s->scene.lock_origin:s->scene.kind):b.kind;
+    return pn_scene_commit(&s->scene,b,s->pool);
+}
+static pn_status_t retire_font(library_t *s,bool tiles){
+    pn_scene_t b=scene_borrows(s);
+    if(b.reader || b.opening || b.hot || b.overlay || b.borrowed)return PN_BUSY;
+    pn_settings_ui_close(&s->settings);
+    if(tiles)pn_w_handoff_font_prepare(s->pool);
+    pn_font_close(&s->font);pn_w_font_scope_end(&s->ui_scope);
+    b=scene_borrows(s);
+    return pn_scene_font_idle(&b)?pn_font_system_close():PN_BUSY;
+}
 static void system_font_ready(library_t *s){
     pn_w_handoff_font_close();
+    if(!s->ui_scope.active && s->pool->limit>=4u*1024u*1024u)(void)pn_w_font_scope_begin(&s->ui_scope,s->pool,NULL);
     if(!s->font_dir || pn_font_system_available())return;
     pn_font_close(&s->font);char path[PN_FONT_REFERENCE_PATH_MAX];int n=snprintf(path,sizeof path,"%s/HarmonyOS_Sans_SC_Regular.ttf",s->font_dir);
     // 与设备同源：字体管理所选系统字体优先，失败回到默认。/ Same as the device: the font-management choice wins, falling back to the default on failure.
@@ -500,7 +533,7 @@ static pn_status_t open_reading_style(library_t *s){
     pn_style_ui_set_font_catalog(&s->styles,s->pool,&s->media,s->font_dir,&s->state_media,s->state_dir);
     return status;
 }
-static pn_status_t open_font_management_ex(library_t *s,bool tabbed){pn_status_t status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;pn_settings_ui_close(&s->settings);pn_w_handoff_font_prepare(s->pool);pn_font_close(&s->font);(void)pn_font_system_close();status=pn_font_manage_open_tabbed(&s->font_manage,s->pool,&s->media,s->font_dir,&s->state_media,s->state_dir,tabbed,present,s);if(status==PN_OK && s->follow_enabled){pn_status_t enabled=pn_font_manage_motion(&s->font_manage,list_motion_present,s);printf("font_scroll enabled=%d status=%d\n",enabled==PN_OK,(int)enabled);}return status;}
+static pn_status_t open_font_management_ex(library_t *s,bool tabbed){pn_status_t status=pn_hot_session_drop_for_switch(&s->hot);if(status!=PN_OK)return status;status=retire_font(s,true);if(status!=PN_OK)return status;status=pn_font_manage_open_tabbed(&s->font_manage,s->pool,&s->media,s->font_dir,&s->state_media,s->state_dir,tabbed,present,s);if(status==PN_OK && s->follow_enabled){pn_status_t enabled=pn_font_manage_motion(&s->font_manage,list_motion_present,s);printf("font_scroll enabled=%d status=%d\n",enabled==PN_OK,(int)enabled);}return status;}
 static pn_status_t open_font_management(library_t *s){return open_font_management_ex(s,false);}
 static pn_status_t open_toc(library_t *s){pn_status_t status=s->follow_enabled?pn_toc_ui_open_motion(&s->toc,&s->epub,s->pool,present,s,list_motion_present,s):pn_toc_ui_open(&s->toc,&s->epub,present,s);if(s->follow_enabled)printf("toc_scroll enabled=%d status=%d\n",s->toc.motion_ctx!=NULL,(int)status);return status;}
 typedef struct {library_t *s;pn_list_stage_t stage;const pn_frame_t *frame;pn_follow_box_t area;bool fail,started;} motion_window_t; ///< 原生窗口借用，主线程不读模型 / Native window borrow, main never reads models
@@ -1334,10 +1367,11 @@ static pn_status_t return_to_shelf(library_t *s,uint64_t now){
     pn_recent_item_t preview;bool has_preview=s->recent_loaded && s->recent &&
         (s->epub.impl?pn_epub_app_recent_item(&s->epub,&preview):pn_reader_app_recent_item(&s->reader,&preview))==PN_OK;
     pn_status_t status=PN_EMPTY;
-    if(reading(s) && s->last_read_known && !s->toc.active && !s->fonts.active && !s->styles.active && !s->jumpui.active && s->bookmarks.mode==PN_BUI_CLOSED && s->dict_ui.mode==PN_DUI_CLOSED && !s->footnote_ui.active && !s->lp_menu.active)
+    if(reading(s) && s->last_read_known && !s->toolbar && !pn_epub_app_provisional(&s->epub) && !s->toc.active && !s->fonts.active && !s->styles.active && !s->jumpui.active && s->bookmarks.mode==PN_BUI_CLOSED && s->dict_ui.mode==PN_DUI_CLOSED && !s->footnote_ui.active && !s->lp_menu.active)
         status=pn_hot_session_park(&s->hot,s->pool,&s->media,s->last_read.path,1,now,&s->reader,&s->epub);
     if(status==PN_EMPTY || status==PN_BUSY)status=active_close(s,now);
     s->recent_loaded=status==PN_OK && has_preview && pn_recent_preview(s->recent,&preview,NULL)==PN_OK;
+    if(timing_on())printf("scene_return used=%zu live=%zu errors=%u\n",s->pool->used,s->pool->live,s->scene_errors);
     printf("library_hot park=%zu retained=%d status=%d\n",s->hot.parks,s->hot.media!=NULL,(int)status);
     if(status==PN_OK){pn_toc_ui_close(&s->toc);pn_bookmark_ui_cancel(&s->bookmarks);pn_dict_ui_close(&s->dict_ui);s->dict_pointer=false;pn_footnote_ui_close(&s->footnote_ui);s->lp_menu.active=false;s->lp_menu_pointer=false;pn_style_ui_close(&s->styles);pn_jump_ui_close(&s->jumpui);pn_font_ui_close(&s->fonts);pn_sdl_async_text(&s->async,false);if(s->home)status=page(s,false,true);else{covers_reset(s);status=draw(s);}printf("library_return status=%d\n",(int)status);}return status;
 }
@@ -1705,7 +1739,7 @@ static pn_status_t wallpaper_open_ex(library_t *s,bool tabbed){
     pn_status_t dropped=pn_hot_session_drop_for_switch(&s->hot);if(dropped!=PN_OK)return dropped;
     // 打开壁纸设置前释放系统字体对介质的读租约，使预览页跨目录移动可直接获取写租约且不使内部 UI 字体失效。
     // Release the system font media read lease before opening wallpaper UI so cross-dir image moves acquire write leases without invalidating its font.
-    pn_w_handoff_font_prepare(s->pool);pn_font_close(&s->font);(void)pn_font_system_close();
+    dropped=retire_font(s,true);if(dropped!=PN_OK)return dropped;
     pn_wallpaper_mask_close(&s->lock_mask);
     char cache_dir[PN_WALLPAPER_PATH_MAX];const char *cache=NULL;
     if(s->wallpaper_store_argument && (size_t)snprintf(cache_dir,sizeof cache_dir,"%s/images",s->wallpaper_store_argument)<sizeof cache_dir)cache=cache_dir;
@@ -1859,6 +1893,7 @@ static int library_worker(void *ctx){
     (void)pn_settings_load_index(&s->state_media,s->state_dir,&s->index_wait);
     result=0;bool running=true,prefetch_work=false,background_samples=false;pn_tap_t tap={0};pn_tap_press_t navigation_press={0};pn_root_swipe_t root_swipe={0};pn_shelf_gesture_t shelf_gesture={0};pn_reader_input_t input={0};uint64_t font_activity=SDL_GetTicks64(),settings_retry_at=0;
     while(running){
+        if(!observe_scene(s))s->scene_errors++;
         if(s->feedback_release){feedback_restore(s);s->feedback_release=false;}
         {static time_t last;const char *fixed=getenv("PN_SIM_CLOCK");time_t t=time(NULL);if(fixed)pn_w_set_clock(fixed);else if(t!=last){last=t;struct tm local;char text[8];if(localtime_r(&t,&local) && strftime(text,sizeof text,"%H:%M",&local))pn_w_set_clock(text);}} // 本机时钟；固定值仅用于可复跑测试 / Host clock; a fixed value is only for reproducible tests
         uint32_t view=s->locked?1:s->xiangqi.active?23:s->nonogram.active?22:s->minesweeper.active?21:s->sokoban.active?20:s->sudoku.active?19:(s->foreground_open.impl || s->index_gate)?18:s->fonts.active?2:s->toc.active?3:s->styles.active?4:s->jumpui.active?5:s->bookmarks.mode!=PN_BUI_CLOSED?6:s->dict_ui.mode!=PN_DUI_CLOSED?27:s->footnote_ui.active?28:s->actions_mode?7:s->stats_open?26:s->excerpts_ui.mode!=PN_EXUI_CLOSED?29:s->settings.impl?8:s->wallpaper.impl?9:s->font_manage.impl?10:s->hub?11:s->index?12:s->search_open?13:s->toolbar?14:reading(s)?15:s->home?16:17;
@@ -2512,7 +2547,7 @@ static int library_worker(void *ctx){
                 s->actions.deleting=true;s->actions.notice=NULL;(void)draw(s);
                 pn_cover_work_abort(&s->cover_work);
                 pn_media_lease_t lease={0};status=pn_hot_session_drop_for_switch(&s->hot);
-                if(status==PN_OK){pn_font_close(&s->font);(void)pn_font_system_close();status=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
+                if(status==PN_OK){status=retire_font(s,false);if(status==PN_OK)status=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
                 if(status==PN_OK){if(remove(s->actions.item.path)!=0)status=PN_IO;else{pn_catalog_index_invalidate(&s->catalog_index);s->recent_loaded=false;if(s->covers)s->covers->has_last=false;}(void)pn_media_release(&s->media,&lease);}
                 system_font_ready(s);
                 if(!s->font.impl){pn_text_source_t source=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&source,24);}
@@ -2649,7 +2684,7 @@ static int library_worker(void *ctx){
                         fm->deleting=true;(void)file_manager_paint(s);
                         pn_cover_work_abort(&s->cover_work);pn_media_lease_t lease={0};
                         pn_status_t st=pn_hot_session_drop_for_switch(&s->hot);
-                        if(st==PN_OK){pn_font_close(&s->font);(void)pn_font_system_close();st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
+                        if(st==PN_OK){st=retire_font(s,false);if(st==PN_OK)st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
                         char old_p[PN_FM_PATH_MAX]={0},new_p[PN_FM_PATH_MAX]={0};
                         if(st==PN_OK){st=pn_file_manager_move(fm,&s->media,&lease,fm->selected.name,target,old_p,sizeof old_p,new_p,sizeof new_p);(void)pn_media_release(&s->media,&lease);}
                         system_font_ready(s);if(!s->font.impl){pn_text_source_t src=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&src,24);}
@@ -2680,7 +2715,7 @@ static int library_worker(void *ctx){
                         if(folder){
                             pn_cover_work_abort(&s->cover_work);pn_media_lease_t lease={0};
                             pn_status_t st=pn_hot_session_drop_for_switch(&s->hot);
-                            if(st==PN_OK){pn_font_close(&s->font);(void)pn_font_system_close();st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
+                            if(st==PN_OK){st=retire_font(s,false);if(st==PN_OK)st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
                             bool rename_file=fm->renaming;char old_path[PN_FM_PATH_MAX],new_path[PN_FM_PATH_MAX];
                             if(st==PN_OK){st=rename_file?pn_file_manager_rename(fm,&s->media,&lease,folder,old_path,new_path):pn_file_manager_mkdir(fm,&s->media,&lease,folder);(void)pn_media_release(&s->media,&lease);}
                             system_font_ready(s);if(!s->font.impl){pn_text_source_t src=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&src,24);}
@@ -2706,7 +2741,7 @@ static int library_worker(void *ctx){
                         fm->deleting=true;(void)file_manager_paint(s);
                         pn_cover_work_abort(&s->cover_work);pn_media_lease_t lease={0};
                         pn_status_t st=pn_hot_session_drop_for_switch(&s->hot);
-                        if(st==PN_OK){pn_font_close(&s->font);(void)pn_font_system_close();st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
+                        if(st==PN_OK){st=retire_font(s,false);if(st==PN_OK)st=pn_media_acquire(&s->media,PN_MEDIA_WRITE,&lease);}
                         char del_path[PN_FM_PATH_MAX]={0};bool del_dir=fm->delete_current_dir;unsigned cat=fm->category;
                         char del_name[PN_FM_NAME_MAX];snprintf(del_name,sizeof del_name,"%s",del_dir?fm->subpath:fm->selected.name);
                         if(st==PN_OK){st=del_dir?pn_file_manager_delete_folder(fm,&s->media,&lease,file_manager_removed_book,s):pn_file_manager_delete(fm,&s->media,&lease,fm->selected.name,false,del_path,sizeof del_path);(void)pn_media_release(&s->media,&lease);}
@@ -3148,5 +3183,8 @@ int pn_sim_library_window(pn_pool_t *pool,const char *directory,const char *font
     s->window=s->async.window;s->renderer=s->async.renderer;s->texture=s->async.texture;
     int result=pn_sdl_async_run(&s->async,library_worker,s);
     printf("async mailbox coalesced=%llu dropped=%llu\n",(unsigned long long)s->async.input.coalesced,(unsigned long long)s->async.input.dropped);
-    pn_sdl_async_close(&s->async);pn_free(s);return result;
+    unsigned errors=s->scene_errors;
+    pn_sdl_async_close(&s->async);pn_free(s);
+    if(timing_on() || errors)printf("scene_cleanup used=%zu live=%zu errors=%u\n",pool->used,pool->live,errors);
+    return result;
 }

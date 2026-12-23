@@ -5,10 +5,7 @@
 已完成源码审计与 Codex（`gpt-6.3-astra` / `xhigh`）交叉评审，详细定稿见本地忽略文件 `docs/local/memory-governance-v2.md`；保留刷新收口已落地的 `device_ripple` `15→8→1 KiB` LUT 降档、`panel_deep_write` 与 `+3W FOLLOW`，按以下四阶段推进：
 
 - **Phase 1（已完成，证据与窄修复，不动主池、不切帧槽）**：详情见忽略记录 `docs/local/memory-phase1-dev.md`。已完成四路开书封面统一交接与首屏确认后释放、64 位单调 `attach_gen` 同步保护作用域覆盖全部 5 处淘汰点、前台 `PN_READ_NEXT` 安全共享包装与 TXT 邻页先保护后回收、7 类细分拒因统计与空闲延迟采样诊断，四组反例先败后通，Host ASan/UBSan 全量 430/430、文档校验、可见 SDL 重启及 CI/诊断双固件构建通过。
-- **Phase 2（当前推进：场景交接与在线缓冲先行，不迁在线栈、不缩主池）**：
-  1. 先以纯 C 镜像状态与借用图对齐 `main/app_main.c` 与 `simulator/library_sdl.c`（保留设置页与对时/OTA/扫描共存，介质仲裁仍以 `pn_media.c` 票据与写屏障为准，保存失败不解绑/不越过禁止 park 条件）。
-  2. 修复 `main/device_online.c` 已知 `Content-Length` 接收缓冲在 `used == cap` 时先倍扩导致 `512 KiB` 占 `1 MiB + 1 B` 及 `max_bytes` 边界误报 `PN_LIMIT` 的问题，先释放旧 `detail_raw` 并按引用/代次共享原图，补齐 `max±1`/截断单测。
-  3. 为 `online`/`transfer`/`ota`/`pn_install_proof` 建立不双花的父子额度票据（按含外置字体 `pn_w_handoff_font_prepare()` ~463.9 KiB tiles 在内的合法基线核算，废弃 256 KiB 硬门禁；`pn_online` 维持 16 KiB 片内栈直至另立 Cache-disabled 安全评审）。
+- **Phase 2（软件实现完成，待真机复验）**：设备和 SDL 共用场景镜像及字体交接检查。在线收包已区分精确长度和未知长度探针，原图只转移所有权。在线、传输与 OTA 已从父池预留不可重复使用的额度，安装证明清理后才可归还。开书与回滚、设置共存、无线与 USB 停止屏障和 20 轮往返分别用 Host 替身及可见窗口验证。详见[架构](ARCHITECTURE.md)和本地忽略记录 `docs/local/memory-phase2-dev.md`。后续实测在线和传输峰值、真实网络与停止重试、清理后低水位及片内栈余量。保持原主池、帧分配和在线片内栈。
 - **Phase 3（独立开关小步资源试验）**：
   1. 保持 `pn_alloc.h` 原有 `optional`/`allow` 契约与 `test_alloc`/`test_cache` 测试不变，新增显式前台准入接口与纯释放安全白名单（禁止在任意分配栈上触发会关流/停 decoder 的 `drop`），接入 `pn_font`/`pn_text_file`/`pn_comic_cache.inc`/`pn_epub_back.inc` 局部渐进 LRU。
   2. 先做可释放动态 2 槽 `menu_cache` 上限与带租约代次/canary 的少量固定复用槽 A/B 试验（严格处理加载 overlap 分槽、热会话冻结帧、焦点禁污染原帧与锁屏 5 帧并发）；重算全仓 4 MiB 阈值（确保不隐式禁用热会话、漫画灰度与 EPUB 回翻）后再决定是否调主池。

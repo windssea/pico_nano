@@ -44,3 +44,5 @@ pn_status_t pn_device_wifi_state(pn_device_wifi_t *,pn_device_wifi_state_t *);
 /// HTTP/worker停止后调用；失败保留对象重试，不销毁未注销回调的上下文。
 /// Call after HTTP/worker stop; failures retain the object for retry, never destroy contexts with registered callbacks.
 pn_status_t pn_device_wifi_close(pn_device_wifi_t *);
+
+#define PN_WIFI_CONTEXT_BYTES 2048u ///< WiFi 适配器对象预留，不含 SDK / WiFi port context excluding SDK internals

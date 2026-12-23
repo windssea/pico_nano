@@ -38,3 +38,5 @@ pn_status_t pn_device_transfer_http_request_stop(pn_device_transfer_http_t *);
 /// 等待HTTP处理完再释放上下文；随后调用方关闭worker并归还media。
 /// Drain HTTP before releasing context; caller then closes the worker and returns media.
 pn_status_t pn_device_transfer_http_close(pn_device_transfer_http_t *);
+
+#define PN_HTTP_CONTEXT_BYTES (PN_UPLOAD_CHUNK+2048u) ///< HTTP 适配器含请求块 / HTTP port including request storage

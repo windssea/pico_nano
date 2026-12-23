@@ -2,6 +2,7 @@
  * 中文：Gitee匿名HTTPS、PSA验签、非活动Flash槽和启动回滚的设备端口。
  * English: device ports for anonymous Gitee HTTPS, PSA signatures, inactive flash slots and boot rollback. */
 #include "device_ota.h"
+#include "pn_alloc.h"
 #include "pn_brand.h"
 #include "pn_network_store.h"
 #include "sdkconfig.h"
@@ -33,6 +34,8 @@
 #define OTA_READ_STALLS 3u ///< 同一连接连续超时上限，约30秒无数据 / Consecutive timeouts per connection, about 30 s without data
 #define OTA_RESUMES 4u ///< 下载断线后的Range续传次数 / Range resumptions after a dropped download
 typedef struct {
+    TaskHandle_t task; ///< owner 等待挂起后回收 / Owner joins after suspension
+    pn_pool_t pool; ///< 清单工作私池 / Private manifest pool
     pn_device_ota_state_t state;
     pn_device_wifi_t wifi;
     pn_device_wifi_config_t config;
@@ -48,6 +51,8 @@ typedef struct {
     pn_status_t result;
     uint8_t *scratch;
 } ota_t;
+static void *ota_alloc(void *ctx,size_t n){(void)ctx;return heap_caps_malloc(n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
+static void ota_free(void *ctx,void *ptr){(void)ctx;heap_caps_free(ptr);}
 static int hex(char c){return c>='0' && c<='9'?c-'0':c>='a' && c<='f'?c-'a'+10:c>='A' && c<='F'?c-'A'+10:-1;}
 static bool public_key(uint8_t key[65]){
 #if defined(CONFIG_PN_DEVICE_OTA) && CONFIG_PN_DEVICE_OTA && defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) && CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
@@ -192,9 +197,9 @@ static pn_status_t fetch(ota_t *s,const char *url,uint8_t *out,size_t capacity,s
     esp_http_client_close(h);esp_http_client_cleanup(h);if(status==PN_OK)*received=used;return status;
 }
 static pn_status_t discover(ota_t *s,char url[256]){
-    char *json=heap_caps_malloc(OTA_HTTP_MAX+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!json)return PN_NO_MEMORY;
+    char *json=pn_alloc_tagged(&s->pool,PN_MEM_TRANSFER,OTA_HTTP_MAX+1);if(!json)return PN_NO_MEMORY;
     size_t bytes=0;pn_status_t status=fetch(s,PN_OTA_LATEST_URL,(uint8_t *)json,OTA_HTTP_MAX,&bytes);
-    if(status!=PN_OK){heap_caps_free(json);return status;}
+    if(status!=PN_OK){pn_free(json);return status;}
     json[bytes]=0;const char *end=NULL;cJSON *root=cJSON_ParseWithLengthOpts(json,bytes+1,&end,true);
     status=PN_CORRUPT;
     if(root && end==json+bytes){
@@ -207,7 +212,7 @@ static pn_status_t discover(ota_t *s,char url[256]){
             status=n>0 && n<256 && found==1?PN_OK:PN_EMPTY;
         }
     }
-    cJSON_Delete(root);heap_caps_free(json);return status;
+    cJSON_Delete(root);pn_free(json);return status;
 }
 /// 一次连接：校验206范围或200全长，忽略Range的200丢弃已写前缀；*retry只在网络中断时置位。
 /// One connection: verify the 206 range or full 200 length, discard the written prefix when a 200 ignores Range; *retry is set only for network drops.
@@ -264,7 +269,7 @@ static void worker(void *ctx){
         }
     }else status=download(s);
     if(status!=PN_OK)(void)pn_update_cancel(&s->update);
-    s->result=status;atomic_store_explicit(&s->worker_done,true,memory_order_release);vTaskDelete(NULL);
+    s->result=status;atomic_store_explicit(&s->worker_done,true,memory_order_release);for(;;)vTaskSuspend(NULL);
 }
 static pn_status_t copy_config(ota_t *s,const pn_device_wifi_config_t *config){
     if(!config || config->mode!=PN_WIFI_STA || !memchr(config->ssid,0,sizeof config->ssid) || !memchr(config->password,0,sizeof config->password))return PN_INVALID;
@@ -274,7 +279,11 @@ pn_status_t pn_device_ota_open(pn_device_ota_t *out,const pn_device_wifi_config_
     if(!out)return PN_INVALID;
     if(out->impl)return PN_BUSY;
     if(!pn_device_ota_configured())return PN_UNSUPPORTED;
+    // 限长 JSON 解析临时节点另留空间。/ Leave separate room for bounded JSON parser nodes.
+    size_t fixed=sizeof(ota_t)+PN_WIFI_CONTEXT_BYTES+192u*1024u;
+    if(out->budget<=fixed+OTA_HTTP_MAX+pn_alloc_overhead())return PN_NO_MEMORY;
     ota_t *s=heap_caps_calloc(1,sizeof *s,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!s)return PN_NO_MEMORY;
+    pn_pool_init(&s->pool,out->budget-fixed,ota_alloc,ota_free,NULL);
     pn_status_t status=copy_config(s,config);if(status!=PN_OK){heap_caps_free(s);return status;}
     s->state.phase=PN_DEVICE_OTA_CONNECTING;out->impl=s;return PN_OK;
 }
@@ -296,12 +305,17 @@ pn_status_t pn_device_ota_poll(pn_device_ota_t *out){
         if(e!=PN_OK || wifi.phase==PN_WIFI_FAILED){s->network_failed=true;atomic_store(&s->stop,true);}
         if(!atomic_load(&s->stop) && !s->worker_active && wifi.phase==PN_WIFI_READY){
             s->state.phase=s->installing?PN_DEVICE_OTA_DOWNLOADING:PN_DEVICE_OTA_CHECKING;s->worker_active=true;
-            if(xTaskCreate(worker,"pn-ota",16384,s,4,NULL)!=pdPASS){s->worker_active=false;s->result=PN_NO_MEMORY;s->state.phase=PN_DEVICE_OTA_STOPPING;}
+            if(xTaskCreate(worker,"pn-ota",16384,s,4,&s->task)!=pdPASS){s->worker_active=false;s->result=PN_NO_MEMORY;s->state.phase=PN_DEVICE_OTA_STOPPING;}
         }
         if(atomic_load(&s->stop) || (s->worker_active && atomic_load_explicit(&s->worker_done,memory_order_acquire)))s->state.phase=PN_DEVICE_OTA_STOPPING;
     }
     if(s->state.phase==PN_DEVICE_OTA_STOPPING){
         if(s->worker_active && !atomic_load_explicit(&s->worker_done,memory_order_acquire))return PN_OK;
+        if(s->worker_active){
+            if(eTaskGetState(s->task)!=eSuspended)return PN_OK;
+            vTaskDelete(s->task);s->task=NULL;s->worker_active=false;
+        }
+        if(s->pool.used || s->pool.live)return PN_CORRUPT;
         if(pn_device_wifi_close(&s->wifi)!=PN_OK)return PN_OK;
         wipe_config(s);s->state.radio_released=true;s->state.error=s->network_failed?PN_IO:atomic_load(&s->stop)?PN_CANCELLED:s->result;
         if(s->state.error==PN_OK){s->state.phase=s->installing?PN_DEVICE_OTA_READY:PN_DEVICE_OTA_AVAILABLE;memcpy(s->state.version,s->update.manifest.version,sizeof s->state.version);s->state.total=s->update.manifest.image_bytes;}

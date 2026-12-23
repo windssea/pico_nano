@@ -2188,3 +2188,9 @@ pn_status_t pn_reader_app_highlight_jump(pn_reader_app_t *app,uint64_t id,uint64
     }
     return s;
 }
+
+bool pn_reader_app_visible(const pn_reader_app_t *app,bool *suspended){
+    const app_t *a=app?app->impl:NULL;
+    if(suspended)*suspended=a && a->suspended;
+    return a && a->reader.has_visible;
+}
