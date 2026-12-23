@@ -7,8 +7,7 @@
 - **Phase 1（已完成，证据与窄修复，不动主池、不切帧槽）**：详情见忽略记录 `docs/local/memory-phase1-dev.md`。已完成四路开书封面统一交接与首屏确认后释放、64 位单调 `attach_gen` 同步保护作用域覆盖全部 5 处淘汰点、前台 `PN_READ_NEXT` 安全共享包装与 TXT 邻页先保护后回收、7 类细分拒因统计与空闲延迟采样诊断，四组反例先败后通，Host ASan/UBSan 全量 430/430、文档校验、可见 SDL 重启及 CI/诊断双固件构建通过。
 - **Phase 2（软件实现完成，待真机复验）**：设备和 SDL 共用场景镜像及字体交接检查。在线收包已区分精确长度和未知长度探针，原图只转移所有权。在线、传输与 OTA 已从父池预留不可重复使用的额度，安装证明清理后才可归还。开书与回滚、设置共存、无线与 USB 停止屏障和 20 轮往返分别用 Host 替身及可见窗口验证。详见[架构](ARCHITECTURE.md)和本地忽略记录 `docs/local/memory-phase2-dev.md`。后续实测在线和传输峰值、真实网络与停止重试、清理后低水位及片内栈余量。保持原主池、帧分配和在线片内栈。
 - **Phase 3（软件试验，待真机定额）**：设备和 SDL 主池按工作集准入，保留通用池初始化契约。已接入前台显式准入、纯数据局部淘汰、动态两槽菜单和默认关闭的 0/1/2 槽同步合成试验。异步加载与首屏、热会话、锁屏和背景仍使用独立主池块。详见[架构](ARCHITECTURE.md)及本地忽略记录 `docs/local/memory-phase3-dev.md`。
-- **Phase 4（真机实测定额与全链路回归）**：
-  1. 按真机低水位与最大连续块数据定稿 SDK 预留、0/1/2/3 槽策略、管理字形裁剪与小 UI face 保温（反序释放 `management_scope` 与 `pn_font_asset`）以及片内 LUT 复用（保留 `device_identity` 动态 32/48 KiB 快路）；执行主机、可见 SDL、CI/板级构建、真机诊断与正式版分项验收。
+- **Phase 4（基础真机水位定额已完成，余实网/拔卡/BLE 专项待验）**：已将含 Phase 1–3 的诊断镜像（`ota_1`、`seq=26`、ELF `c5b5e7ceb`）刷入真机完成 COM3 两轮实测（16 次翻页含周期 GC16 与 `+3W` 首翻 + 3 轮首页↔阅读热恢复与书库/设置切页），详见本地忽略记录 `docs/local/memory-phase4-device.md`。实测 `pool.limit=5,891,448 B`（`5,753 KiB`），阅读高峰后 PSRAM 仍余 `2.14 MiB` / 最大连续块 `2.00 MiB`，窗口内 DMA 最低 `65.6 KiB` / 最大连续块 `60.0 KiB`，`failed=0`、`pool=0`、`backing=0`、零欠载、零 LUT 降档、零触摸错误，`Prepared book take=1` 与 `Hot book hit=1`（`49 ms`）均通过。据此锁定默认定额：保持 6 MiB 池顶与 256 KiB 启动预留、`PN_FRAME_SLOTS=0`、`PN_MENU_CACHE_SLOTS=2`、`PN_FOREGROUND_EVICTION=1`、`PN_CACHE_PARTIAL_RECLAIM=1`、`pn_online` 16 KiB 片内栈与 `device_ripple` `15→8→1` 降档。仍待用户实网复验真机 WiFi 在线下载/传书/OTA TLS 峰值、物理拔卡、BLE 长测及正式版构建发布。
 
 ## EPUB 兼容性真机复测
 
