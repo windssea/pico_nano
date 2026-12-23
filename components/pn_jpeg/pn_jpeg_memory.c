@@ -27,7 +27,7 @@ void jpeg_free_large(j_common_ptr cinfo,void *ptr,size_t size){jpeg_free_small(c
 #define STRIP_RESERVE (192u*1024u) ///< 放得下判断之外，为扫描行/颜色转换等留的余量 / Headroom kept for scanline/color buffers beyond the fit check
 size_t jpeg_mem_available(j_common_ptr cinfo,size_t minimum,size_t maximum,size_t allocated){
     (void)cinfo;(void)allocated;
-    size_t free_bytes=active_pool && active_pool->used<=active_pool->limit?active_pool->limit-active_pool->used:0;
+    size_t free_bytes=pn_pool_available(active_pool);
     if(maximum<=free_bytes && free_bytes-maximum>=STRIP_RESERVE)return free_bytes;
     size_t strip=free_bytes/8u;return strip>minimum?strip:minimum;
 }

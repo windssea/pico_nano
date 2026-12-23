@@ -72,7 +72,7 @@ pn_status_t pn_png_job_step(pn_png_job_t *job,pn_png_info_t *info){
             if(j->header.color_type==SPNG_COLOR_TYPE_TRUECOLOR)j->channels=3;
         }
         if(j->tone && j->tone->opaque_area){
-            if(j->tone->capture_only && j->tone->raw && !j->header.interlace_method && j->header.bit_depth==8 &&
+            if(j->tone->capture_only && (j->tone->raw || j->tone->raw_strips) && !j->header.interlace_method && j->header.bit_depth==8 &&
                (j->header.color_type==SPNG_COLOR_TYPE_GRAYSCALE || j->header.color_type==SPNG_COLOR_TYPE_TRUECOLOR) &&
                spng_get_trns(j->decoder,&trns)==SPNG_ECHUNKAVAIL){
                 pn_frame_t size={.width=(int)j->tone->width,.height=(int)j->tone->height};

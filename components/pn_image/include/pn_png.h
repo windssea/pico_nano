@@ -22,15 +22,27 @@ static inline unsigned pn_image_shade(unsigned gray,unsigned x,unsigned y,bool c
 typedef struct {
     uint8_t lut[256]; ///< 量化前映射 / Pre-quantization map
     uint8_t *raw; ///< 原灰度预览缓冲 / Untouched gray preview
+    uint8_t *const *raw_strips; ///< 分条原灰度采样，降低大块连续内存碎片压力 / Striped raw-gray tap reducing contiguous-block fragmentation
+    unsigned strip_shift; ///< 每条行数的2次幂指数，零表示未启用分条 / Log2 rows per strip; zero disables striped capture
     unsigned width,height; ///< 采样范围 / Capture bounds
     bool capture_only; ///< 正文版面不变，旁路采集漫画灰度 / Collect comic gray alongside normal layout
     bool *opaque_area; ///< 解码器确认无透明面积缩放 / Decoder confirmed opaque area resampling
     bool original; ///< 原图不增强 / Unenhanced original
 } pn_tone_t;
+/// 写入原灰度采样像素（支持连续缓冲或2次幂分条缓冲）。/ Store one raw-gray sample pixel (contiguous or power-of-two striped).
+static inline void pn_tone_raw_put(const pn_tone_t *t,unsigned x,unsigned y,uint8_t v){
+    if(!t || x>=t->width || y>=t->height)return;
+    if(t->raw){t->raw[y*t->width+x]=v;return;}
+    if(t->raw_strips && t->strip_shift){
+        unsigned mask=(1u<<t->strip_shift)-1u;
+        uint8_t *strip=t->raw_strips[y>>t->strip_shift];
+        if(strip)strip[(y&mask)*t->width+x]=v;
+    }
+}
 /// 量化前保存原灰度，可反复预览 / Capture original gray before mapping for repeatable previews
 static inline unsigned pn_tone_shade(const pn_tone_t *t,unsigned v,unsigned x,unsigned y,bool comic){
     if(!t)return pn_image_shade(v,x,y,comic);
-    if(t->raw && x<t->width && y<t->height)t->raw[y*t->width+x]=(uint8_t)v;
+    pn_tone_raw_put(t,x,y,(uint8_t)v);
     if(t->original)return (v+8u)/17u;
     static const uint8_t matrix[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
     return (t->lut[v]+matrix[(y%4)*4+x%4])/17u;

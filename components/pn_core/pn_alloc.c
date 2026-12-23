@@ -55,7 +55,8 @@ bool pn_pool_ui_room(const pn_pool_t *p){
     return p && p->limit>=2048*KIB+frame && pn_pool_available(p)>=p->cache_reserve &&
            pn_pool_available(p)-p->cache_reserve>=frame+256*KIB;
 }
-static size_t reclaim(pn_pool_t *,size_t,bool);
+typedef enum { RECLAIM_ALLOC, RECLAIM_CONTROL, RECLAIM_PURE } reclaim_mode_t;
+static size_t reclaim(pn_pool_t *,size_t,reclaim_mode_t);
 void *pn_alloc(pn_pool_t *pool, size_t bytes) {
     return pn_alloc_tagged(pool,PN_MEM_OTHER,bytes);
 }
@@ -90,12 +91,12 @@ static void *allocate(pn_pool_t *pool,pn_memory_tag_t tag,size_t bytes,bool opti
     if(reason!=ALLOWED){pool->memory[tag].failures++;return reject(pool,tag,bytes,reason);}
     if(!optional && !pool->speculative && (total>pn_pool_available(pool) || pn_pool_available(pool)-total<pool->cache_reserve)){
         size_t target=total>SIZE_MAX-pool->cache_reserve?SIZE_MAX:total+pool->cache_reserve;
-        reclaim(pool,target,false);
+        reclaim(pool,target,RECLAIM_ALLOC);
     }
     if (total > pn_pool_available(pool)) {pool->memory[tag].failures++;return reject(pool,tag,bytes,POOL);}
     pn_alloc_header_t *header=pool->malloc_fn(pool->ctx,total);
     // 底层碎片失败只回收并重试一次，注入故障不会进入此路。/ Reclaim and retry backing-heap failures once; injected faults never reach this path.
-    if(!header && !optional && !pool->speculative){reclaim(pool,SIZE_MAX,false);header=pool->malloc_fn(pool->ctx,total);}
+    if(!header && !optional && !pool->speculative){reclaim(pool,SIZE_MAX,RECLAIM_ALLOC);header=pool->malloc_fn(pool->ctx,total);}
     if (!header) {pool->memory[tag].failures++;return reject(pool,tag,bytes,BACKING);}
     header->record.pool=pool;
     header->record.bytes=total;
@@ -256,10 +257,11 @@ bool pn_cache_ensure_foreground(pn_pool_t *p,pn_cache_class_t kind,size_t bytes)
     p->trimming=p->reclaiming=false;
     return ok;
 }
-static size_t reclaim(pn_pool_t *p,size_t headroom,bool control){
+static size_t reclaim(pn_pool_t *p,size_t headroom,reclaim_mode_t mode){
     if(!p || p->reclaiming || p->speculative)return 0;
     size_t before=p->used;p->reclaiming=true;pn_cache_snapshot(p);
-    // 有限压力先逐项裁剪，仍不足再回收表。控制层取消可能摘除后继。/ Trim first, drop tables only if needed. Controller cancellation can unlink successors.
+    // 有限压力先逐项裁剪，仍不足再回收表。控制层取消可能摘除后继；纯模式只触碰已审计纯缓存。
+    // Trim first, drop tables only if needed. Controller cancellation can unlink successors; pure mode touches only audited pure caches.
     for(unsigned pass=headroom==SIZE_MAX || !PN_CACHE_PARTIAL_RECLAIM?1:0;pass<2;pass++){
         for(unsigned rank=0;rank<PN_CACHE_COUNT;rank++){
             pn_cache_class_t kind=order[rank];
@@ -267,7 +269,8 @@ static size_t reclaim(pn_pool_t *p,size_t headroom,bool control){
             while(headroom>pn_pool_available(p)){
                 pn_cache_owner_t *o=p->caches;
                 while(o && (o->attach_gen<=last || o->kind!=kind || pn_cache_owner_protected(p,o) ||
-                    (!control && o->policy==PN_CACHE_CONTROL_ONLY) || !o->bytes(o->ctx)))o=o->next;
+                    (mode==RECLAIM_ALLOC && o->policy==PN_CACHE_CONTROL_ONLY) ||
+                    (mode==RECLAIM_PURE && o->policy!=PN_CACHE_EVICT_PURE) || !o->bytes(o->ctx)))o=o->next;
                 if(!o)break;
                 last=o->attach_gen;
                 size_t old=p->used;
@@ -277,14 +280,19 @@ static size_t reclaim(pn_pool_t *p,size_t headroom,bool control){
                     p->trimming=false;
                     // 逐页释放后最旧页可能在链表前方。/ The next oldest page may precede this node.
                     if(kind==PN_CACHE_GRAY && old>p->used)last=0;
-                }else if(pass)o->drop(o->ctx);
+                }else if(pass){
+                    if(mode==RECLAIM_PURE)p->trimming=true;
+                    o->drop(o->ctx);
+                    if(mode==RECLAIM_PURE)p->trimming=false;
+                }
                 record_reclaim(p,kind,old);
             }
         }
     }
     p->reclaiming=false;pn_cache_snapshot(p);return before-p->used;
 }
-size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){return reclaim(p,headroom,true);}
+size_t pn_cache_reclaim(pn_pool_t *p,size_t headroom){return reclaim(p,headroom,RECLAIM_CONTROL);}
+size_t pn_cache_reclaim_pure(pn_pool_t *p,size_t headroom){return reclaim(p,headroom,RECLAIM_PURE);}
 void pn_cache_speculate(pn_pool_t *p,bool enter){
     if(!p || p->trimming)return;
     if(enter){if(!p->speculative){p->speculative_begin=p->used;p->speculative_kind=PN_CACHE_NEIGHBOR;}p->speculative++;}

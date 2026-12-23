@@ -23,7 +23,16 @@ int main(int argc,char **argv){
         assert(pn_image_draw(&pool,&input,&frame,(pn_image_rect_t){0,0,19,13},&info)==PN_STALE_MEDIA && !memcmp(&before,&info,sizeof info));
         rewind(file);owner.bytes=0;owner.stop=0;pn_frame_clear(&frame,15);
         assert(pn_image_draw(&pool,&input,&frame,(pn_image_rect_t){-2,-1,4,3},&info)==PN_OK && pn_frame_get(&frame,18,12)==15);
-        assert(!pool.used && !pool.live);assert(!fclose(file));
+        assert(!pool.used && !pool.live);
+        if(k==2){
+            // 验证 JPEG 可用内存查询扣除父池已授额度（reserved），不越界占用预留空间。
+            // Verify JPEG memory availability deducts active parent pool grants (reserved) without overrunning reserved quota.
+            pn_quota_t q={0};assert(pn_pool_grant(&pool,pool.limit-256u*1024u,&q));
+            rewind(file);owner.bytes=0;pn_frame_clear(&frame,15);pool.peak=0;
+            assert(pn_image_draw(&pool,&input,&frame,(pn_image_rect_t){0,0,19,13},&info)==PN_OK && pool.peak<=256u*1024u);
+            assert(pn_pool_return(&pool,&q));
+        }
+        assert(!fclose(file));
     }
     FILE *file=tmpfile();assert(file && fwrite("unrecognized",1,12,file)==12);rewind(file);
     input_t owner={.file=file};pn_image_input_t input={&owner,read_input};pn_image_info_t info={.width=999,.height=777},before=info;

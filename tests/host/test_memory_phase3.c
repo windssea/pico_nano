@@ -75,6 +75,12 @@ static void admission(void){
     src.stalled=true;assert(!pn_cache_ensure_foreground(&p,PN_CACHE_GLYPH,1) && src.calls==1);
     src.stalled=false;assert(pn_cache_ensure_foreground(&p,PN_CACHE_GLYPH,1) && src.calls==2);
     assert(!gray.calls && gray.data && ordinary.data && !src.data && pn_cache_allow(&p,PN_CACHE_GLYPH,1));
+    // 验证纯缓存回收只裁剪 PN_CACHE_EVICT_PURE，绝不触碰普通或仅控制层回调。
+    // Verify pure-cache reclaim touches only PN_CACHE_EVICT_PURE and never invokes ordinary or controller-only owners.
+    sample_t ctrl={0};attach(&p,&ctrl,PN_CACHE_BITMAP,2048);ctrl.owner.policy=PN_CACHE_CONTROL_ONLY;
+    size_t freed_pure=pn_cache_reclaim_pure(&p,SIZE_MAX);
+    assert(freed_pure==1000+pn_alloc_overhead() && !gray.data && ordinary.data && ctrl.data);
+    pn_cache_detach(&ctrl.owner);drop(&ctrl);
     pn_cache_detach(&gray.owner);pn_cache_detach(&src.owner);pn_cache_detach(&ordinary.owner);drop(&gray);drop(&ordinary);
     pn_page_bitmap_t b={0};pn_page_bitmap_init(&b,&p);int calls=0;
     b.frame.pixels=pn_alloc(&p,PN_LEASE_BYTES);b.pending=&calls;b.discard_pending=discard;

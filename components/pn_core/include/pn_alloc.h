@@ -187,6 +187,8 @@ void pn_cache_observe(pn_pool_t *,pn_cache_class_t,bool hit);
 void pn_cache_snapshot(pn_pool_t *);
 /// 前台安全边界先回收文件块、像素帧，再回收邻页、字形、封面与章节。/ At a safe foreground boundary reclaim file blocks and pixel frames, then neighbors, glyphs, covers and chapters.
 size_t pn_cache_reclaim(pn_pool_t *,size_t headroom);
+/// 仅裁剪或释放已审计的纯数据缓存，不触碰仅控制层或普通有副作用回调。/ Trim or drop only audited pure-data caches without touching controller-only or ordinary callbacks.
+size_t pn_cache_reclaim_pure(pn_pool_t *,size_t headroom);
 /// 指定类别（位掩码1<<kind）中未借用、可按需回收的缓存字节；含仅控制层可回收部分。
 /// Unpinned cache bytes of the given kinds (mask 1<<kind) including controller-only drops.
 size_t pn_cache_reclaimable(pn_pool_t *,unsigned kinds);

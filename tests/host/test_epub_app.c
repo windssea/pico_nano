@@ -11,6 +11,7 @@
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -149,15 +150,21 @@ static void gray_events(void *ctx,const pn_profile_event_t *event){
     if(!strcmp(event->phase,"epub.gray.preview"))counts[2]++;
     if(!strcmp(event->phase,"epub.gray.read-fallback"))counts[3]++;
 }
+// 模拟碎片化 PSRAM，拒绝超过单块上限（512 KiB）的连续分配以验证分条漫画灰阶缓存。
+// Simulate fragmented PSRAM rejecting single contiguous allocations > 512 KiB to verify striped comic gray cache.
+static void *frag_alloc(void *ctx,size_t bytes){size_t max=*(const size_t *)ctx;return bytes>max?NULL:malloc(bytes);}
+static void frag_free(void *ctx,void *ptr){(void)ctx;free(ptr);}
 static void gray_fixture(const char *book,const char *font,const char *mode){
     unsigned events[4]={0};
     pn_profile_port(probe_time,gray_events,events);
-    pn_pool_t pool;pn_pool_init(&pool,!strcmp(mode,"gray-small")?3*1024*1024:6*1024*1024,NULL,NULL,NULL);
+    bool frag=!strcmp(mode,"gray-frag") || !strcmp(mode,"gray-frag-hit");
+    size_t max_block=512u*1024u;
+    pn_pool_t pool;pn_pool_init(&pool,!strcmp(mode,"gray-small")?3*1024*1024:6*1024*1024,frag?frag_alloc:NULL,frag?frag_free:NULL,frag?&max_block:NULL);
     pn_epub_app_t app={0};screen_t screen={0};
     assert(pn_epub_app_open(&app,&pool,book,font,NULL,44,0)==PN_OK);
     assert(pn_epub_app_step(&app,PN_APP_OPEN,1,present,&screen)==PN_OK);
     printf("center %llu\n",(unsigned long long)screen.center_hash);
-    if(!strcmp(mode,"gray-hit"))assert(events[0]==1);
+    if(!strcmp(mode,"gray-hit") || !strcmp(mode,"gray-frag-hit"))assert(events[0]==1);
     else assert(!events[0]);
     if(!strcmp(mode,"gray-bad"))assert(events[3]);
     if(!strcmp(mode,"gray-scope")){
@@ -170,12 +177,13 @@ static void gray_fixture(const char *book,const char *font,const char *mode){
         assert(pn_epub_app_step(&app,PN_APP_NEXT,3,present,&screen)==PN_OK);
         pn_cache_snapshot(&pool);assert(pool.cache_stats[PN_CACHE_GRAY].bytes>first);
     }
-    if(!strcmp(mode,"gray-new")){
+    if(!strcmp(mode,"gray-new") || !strcmp(mode,"gray-frag")){
         uint8_t *raw=NULL;unsigned w,h;
         assert(pn_epub_app_comic_preview(&app,&raw,&w,&h)==PN_OK && raw && events[2]==1);
         pn_free(raw);
         for(unsigned i=0;i<128 && !events[1];i++)(void)pn_epub_app_prefetch(&app);
         assert(events[1]);
+        if(frag)assert(!pool.denials.denied_backing);
     }
     assert(pn_epub_app_close(&app,4)==PN_OK && !pool.live);
     pn_profile_port(NULL,NULL,NULL);

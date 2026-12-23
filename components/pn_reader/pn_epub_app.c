@@ -668,7 +668,18 @@ static void missing_image(pn_frame_t *viewport,pn_image_rect_t rect){
     pn_frame_rect(viewport,x,y,w,h,15);pn_frame_rect(viewport,x,y,w,1,8);pn_frame_rect(viewport,x,y+h-1,w,1,8);
     pn_frame_rect(viewport,x,y,1,h,8);pn_frame_rect(viewport,x+w-1,y,1,h,8);
 }
-static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn_epub_page_node_t *n,pn_frame_t *viewport,bool reclaim,pn_image_rect_t *rect){
+static void release_image_retry_caches(app_t *a){
+    // 图片 OOM 重试前先解除漫画灰阶后台读/写/预抓借用，再执行控制层全量回收。
+    // Release pinned comic-gray background read/write/lookahead jobs before controller-level full reclaim on image OOM retry.
+    gray_cancel_extra(a);
+    gray_end_load(a->gray,false);
+    gray_end_write(a);
+    pn_epub_reader_trim(&a->reader);
+    suspend_fonts(a);
+    pn_font_close(&a->ui);
+    (void)pn_cache_reclaim(a->pool,SIZE_MAX);
+}
+static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn_epub_page_node_t *n,pn_frame_t *viewport,bool reclaim,bool retrying,pn_image_rect_t *rect){
     if(!reclaim && a->bitmap.pending){*rect=a->bitmap_image_rect;return continue_bitmap_image(a);}
     const pn_epub_page_image_t *image=&page->images[n->image_index];pn_image_info_t info;
     int x=n->x_64/64,y=n->baseline-image->height,w=image->width,h=image->height;
@@ -701,7 +712,9 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
         bool svg=pn_epub_svg_spine(&a->epub,image->path);
         gray_page_t *gray=NULL;
         if(!svg && standalone_fit && (a->style.comic&PN_COMIC_ON)){
-            gray=gray_begin(a,image->path,viewport,w,h,reclaim);
+            bool large_jpeg=reclaim && !retrying && info.kind==PN_IMAGE_JPEG && (uint64_t)info.width*info.height>=1500000u;
+            gray_mode_t mode=!reclaim || retrying?GRAY_FIND_ONLY:large_jpeg?GRAY_LOAD_TF_ONLY:GRAY_LOAD_OR_CAPTURE;
+            gray=gray_begin(a,image->path,viewport,w,h,mode);
             if(gray && a->gray->loading==gray){
                 while(gray_read_step(a)==PN_BUSY){
                     if(pn_cancel_checkpoint()!=PN_OK){gray_end_load(a->gray,false);return PN_CANCELLED;}
@@ -709,6 +722,16 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
             }
             if(gray && gray->ready){
                 gray_paint(a,gray,viewport,*rect);return PN_OK;
+            }
+            if(!gray && large_jpeg){
+                // 未命中 TF 缓存的大 JPEG 即将进入解码：先解绑后台写/预抓，并按纯缓存腾出稀疏系数工作区余量。
+                // Large JPEG cache miss before decode: release background gray write/lookahead pins and reclaim pure caches for sparse-DCT headroom.
+                gray_cancel_extra(a);
+                gray_end_write(a);
+                size_t jpeg_budget=(size_t)w*h+2800u*1024u;
+                if(pn_pool_available(a->pool)<jpeg_budget)(void)pn_cache_reclaim_pure(a->pool,jpeg_budget);
+                if(pn_pool_available(a->pool)>=jpeg_budget)
+                    gray=gray_begin(a,image->path,viewport,w,h,GRAY_LOAD_OR_CAPTURE);
             }
         }
         if(!reclaim && a->pool->speculative && !svg){
@@ -726,23 +749,23 @@ static pn_status_t paint_image_node(app_t *a,const pn_epub_page_t *page,const pn
         }
         pn_profile_span_t decoded;pn_profile_begin(&decoded,a->pool,"epub.raster.image");
         bool side=false;
-        if(!svg && reclaim && standalone_fit && !(a->style.comic&PN_COMIC_ON) && info.kind==PN_IMAGE_PNG &&
+        if(!svg && reclaim && !retrying && standalone_fit && !(a->style.comic&PN_COMIC_ON) && info.kind==PN_IMAGE_PNG &&
             info.width && info.height && !a->style_preview && !a->font_preview){
             pn_frame_t view=comic_view(a,&a->frame);
             unsigned cw=view.width,ch=info.height*cw/info.width;
             if(ch>(unsigned)view.height){ch=view.height;cw=info.width*ch/info.height;}
             // 只为可用面积缩小的封面分配副本，小图沿用普通绘制路径。/ Only downsampled covers can yield reusable area grays.
             if(info.width>=cw && info.height>=ch && (info.width>cw || info.height>ch))
-                gray=gray_begin(a,image->path,&view,cw,ch,true);
+                gray=gray_begin(a,image->path,&view,cw,ch,GRAY_LOAD_OR_CAPTURE);
             if(gray && a->gray->loading==gray)gray_end_load(a->gray,false);
-            side=gray && gray->pixels && !gray->ready;
+            side=gray && gray->strip_count && !gray->ready;
         }
         if(!svg && ((a->style.comic&PN_COMIC_ON) || side)){
             pn_epub_image_job_t job={0};
             status=pn_epub_image_job_begin(&job,a->pool,&a->epub,image->path,viewport,*rect);
             if(status==PN_OK){
                 pn_tone_t tone;comic_map(&a->style,&tone);gray_bind(a,gray,&tone);tone.capture_only=side;
-                if(!side || tone.raw)pn_image_job_tone(&job.decoder,&tone);
+                if(!side || tone.raw || tone.raw_strips)pn_image_job_tone(&job.decoder,&tone);
                 do{status=pn_epub_image_job_step(&job);}while(status==PN_BUSY);
                 if(gray && a->gray->capture==gray)gray_capture_end(a,status);
             }
@@ -836,9 +859,9 @@ static pn_status_t paint_single_page_rect(app_t *a,pn_frame_t *frame,pn_pane_rec
         if(n->image_index!=UINT_MAX){const pn_epub_page_image_t *image=&pg->images[n->image_index];
             int x=n->x_64/64,y=n->baseline-image->height,w=image->width,h=image->height;
             if(a->style.hide_images && !a->style.vertical){pn_frame_rect(&viewport,x,y,w,1,8);pn_frame_rect(&viewport,x,y+h-1,w,1,8);pn_frame_rect(&viewport,x,y,1,h,8);pn_frame_rect(&viewport,x+w-1,y,1,h,8);continue;}
-            if(i==retry_image){pn_epub_reader_trim(&a->reader);suspend_fonts(a);pn_font_close(&a->ui);(void)pn_cache_reclaim(a->pool,SIZE_MAX);}
+            if(i==retry_image)release_image_retry_caches(a);
             pn_image_rect_t rect;pn_profile_span_t retry;if(i==retry_image)pn_profile_begin(&retry,a->pool,"epub.raster.image-retry");
-            status=paint_image_node(a,pg,n,&viewport,true,&rect);if(i==retry_image)pn_profile_end(&retry,status);
+            status=paint_image_node(a,pg,n,&viewport,true,i==retry_image,&rect);if(i==retry_image)pn_profile_end(&retry,status);
             if(status==PN_NO_MEMORY && retry_image==SIZE_MAX)return PN_NO_MEMORY;
             if(status!=PN_OK){if(!optional_image_error(status))return status;last_image_error=status;
                 missing_image(&viewport,rect);(*missing_images)++;}
@@ -889,9 +912,9 @@ repaint:;
             if(a->style.hide_images && !a->style.vertical){pn_frame_rect(&viewport,x,y,w,1,8);pn_frame_rect(&viewport,x,y+h-1,w,1,8);pn_frame_rect(&viewport,x,y,1,h,8);pn_frame_rect(&viewport,x+w-1,y,1,h,8);continue;}
             // 实际OOM才关闭字体；从纸面重画后完整重试，透明图不在失败的半成品上重复合成。
             // Close fonts only after an actual OOM; repaint from paper before a full retry so transparent images never blend over failed partial pixels.
-            if(i==retry_image){pn_epub_reader_trim(&a->reader);suspend_fonts(a);pn_font_close(&a->ui);(void)pn_cache_reclaim(a->pool,SIZE_MAX);}
+            if(i==retry_image)release_image_retry_caches(a);
             pn_image_rect_t rect;pn_profile_span_t retry;if(i==retry_image)pn_profile_begin(&retry,a->pool,"epub.raster.image-retry");
-            status=paint_image_node(a,&a->page,n,&viewport,true,&rect);if(i==retry_image)pn_profile_end(&retry,status);
+            status=paint_image_node(a,&a->page,n,&viewport,true,i==retry_image,&rect);if(i==retry_image)pn_profile_end(&retry,status);
             if(status==PN_NO_MEMORY && retry_image==SIZE_MAX){retry_image=i;*missing=0;*missing_images=0;goto repaint;}
             if(status!=PN_OK){if(!optional_image_error(status))return status;last_image_error=status;
                 missing_image(&viewport,rect);(*missing_images)++;}
@@ -1136,12 +1159,15 @@ static pn_status_t comic_body(app_t *a,pn_frame_t *frame,const pn_epub_reader_re
         if(!a->page.image_count && ui_font_ready(a)!=PN_OK)return PN_EMPTY;
         if(!a->page.image_count)return pn_w_text_ex(&a->ui,frame,"本页无图，请切回正文",0,frame->height/2,frame->width,PN_ALIGN_CENTER,6,false);
         pn_image_rect_t rect;
-        pn_status_t result=paint_image_node(a,&a->page,a->page.nodes,&viewport,true,&rect);
+        pn_status_t result=paint_image_node(a,&a->page,a->page.nodes,&viewport,true,false,&rect);
         if(result==PN_NO_MEMORY){
             pn_epub_reader_prefetch_abort(&a->reader);
             pn_page_bitmap_invalidate(&a->bitmap);
+            release_image_retry_caches(a);
             pn_frame_rect(&viewport,0,0,viewport.width,viewport.height,(a->style.comic&PN_COMIC_BLACK)?0:15);
-            result=paint_image_node(a,&a->page,a->page.nodes,&viewport,true,&rect);
+            pn_profile_span_t retry;pn_profile_begin(&retry,a->pool,"epub.raster.image-retry");
+            result=paint_image_node(a,&a->page,a->page.nodes,&viewport,true,true,&rect);
+            pn_profile_end(&retry,result);
         }
         if(result==PN_UNSUPPORTED || result==PN_CORRUPT || result==PN_LIMIT){
             if(ui_font_ready(a)!=PN_OK)return result;
@@ -2357,7 +2383,7 @@ static pn_status_t bitmap_paint(void *ctx,pn_frame_t *frame,size_t first,size_t 
     if(node->image_index!=UINT_MAX){
         pn_frame_t viewport=(a->style.comic&PN_COMIC_ON)?comic_view(a,frame):pn_flow_view(frame,&a->style);pn_image_rect_t rect;
         pn_profile_span_t timing;pn_profile_begin(&timing,a->pool,"epub.bitmap.image");
-        pn_status_t s=paint_image_node(a,work->page,node,&viewport,false,&rect);pn_profile_end(&timing,s);
+        pn_status_t s=paint_image_node(a,work->page,node,&viewport,false,false,&rect);pn_profile_end(&timing,s);
         // 保留原占位图和页脚，避免前台再次解码同一超限图片。 / Keep the normal placeholder and footer instead of decoding the same rejected image twice.
         if(s==PN_LIMIT || s==PN_UNSUPPORTED || s==PN_CORRUPT){
             missing_image(&viewport,rect);a->bitmap_missing_images++;a->bitmap_image_error=s;return PN_OK;
@@ -2418,7 +2444,8 @@ static pn_status_t bitmap_visit(void *ctx,const pn_epub_page_t *page,const pn_ep
             if(pn_epub_image_probe(a->pool,&a->epub,path,&info)==PN_OK && info.width && info.height){
                 unsigned w=view.width,h=info.height*w/info.width;
                 if(h>(unsigned)view.height){h=view.height;w=info.width*h/info.height;}
-                p=gray_begin(a,path,&view,w,h,true);
+                gray_mode_t mode=info.kind==PN_IMAGE_JPEG && (uint64_t)info.width*info.height>=1500000u?GRAY_LOAD_TF_ONLY:GRAY_LOAD_OR_CAPTURE;
+                p=gray_begin(a,path,&view,w,h,mode);
             }
         }
         if(p && a->gray->loading==p && gray_read_step(a)==PN_BUSY)return PN_OK;
@@ -2698,6 +2725,14 @@ pn_status_t pn_epub_app_retained_source(const pn_epub_app_t *app,pn_media_t *med
     const app_t *a=app->impl;if(a->media!=media || strcmp(a->book_path,path))return PN_STALE_JOB;
     return pn_media_validate(media,&a->book_lease);
 }
+static pn_status_t verify_suspended_font_source(pn_pool_t *pool,const pn_text_source_t *src){
+    if(!src || !src->read_at)return PN_BUSY;
+    pn_status_t s=pn_text_file_verify_retained(pool,src);
+    if(s!=PN_UNSUPPORTED)return s;
+    // 未知自定义 ctx 源不冒充常驻字体热命中。/ Unknown custom-ctx sources never masquerade as resident warm hits.
+    if(src->ctx)return PN_UNSUPPORTED;
+    return src->validate?src->validate(src->ctx):PN_OK;
+}
 static pn_status_t verify_sources(app_t *a,bool require_ui){
     if(a->lost)return PN_STALE_MEDIA;
     pn_status_t s=(a->sampled || pn_source_blocks_partial(&a->blocks))?a->book_source.validate(a->book_source.ctx):pn_text_file_verify_handle(a->pool,&a->book_file);
@@ -2711,8 +2746,11 @@ static pn_status_t verify_sources(app_t *a,bool require_ui){
         if(s==PN_OK)s=source_resume(a,&anchor);
     }
     if(s==PN_OK && a->font_live.impl)s=pn_font_set_verify_retained(&a->font_live);
-    else if(s==PN_OK)s=pn_font_verify_retained(&a->body);
-    if(s==PN_OK && (require_ui || a->ui.impl))s=pn_font_verify_retained(&a->ui);
+    else if(s==PN_OK)s=a->body.impl?pn_font_verify_retained(&a->body):verify_suspended_font_source(a->pool,&a->font_source);
+    if(s==PN_OK && (require_ui || a->ui.impl)){
+        if(a->ui.impl)s=pn_font_verify_retained(&a->ui);
+        else{pn_text_source_t ui_src=pn_font_builtin_source();s=verify_suspended_font_source(a->pool,&ui_src);}
+    }
     if(s==PN_OK && a->fallback_file.handle)s=pn_text_file_verify_handle(a->pool,&a->fallback_file);
     return s;
 }
@@ -2823,7 +2861,10 @@ pn_status_t pn_epub_app_comic_preview(pn_epub_app_t *app,uint8_t **gray,unsigned
                 for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
                     unsigned x0=x*p->head.w/w,x1=(x+1)*p->head.w/w;
                     unsigned y0=y*p->head.h/h,y1=(y+1)*p->head.h/h,sum=0,n=(x1-x0)*(y1-y0);
-                    for(unsigned j=y0;j<y1;j++)for(unsigned i=x0;i<x1;i++)sum+=p->pixels[j*p->head.w+i];
+                    for(unsigned j=y0;j<y1;j++){
+                        const uint8_t *prow=gray_row_const(p,j);
+                        for(unsigned i=x0;i<x1;i++)sum+=prow[i];
+                    }
                     raw[y*w+x]=(uint8_t)((sum+n/2)/n);
                 }
             }

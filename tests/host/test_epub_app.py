@@ -81,6 +81,11 @@ with tempfile.TemporaryDirectory() as folder:
   gray_book(90)
   expected=invoke('new')
   assert invoke('hit')==expected and invoke('small')==expected
+  assert invoke('frag-hit')==expected
+  entry=next(cache.rglob('*.pgy'))
+  entry.unlink()
+  assert invoke('frag')==expected
+  assert invoke('frag-hit')==expected
   entry=next(cache.rglob('*.pgy'))
   data=bytearray(entry.read_bytes());data[len(data)//2]^=127;entry.write_bytes(data)
   assert invoke('bad')==expected

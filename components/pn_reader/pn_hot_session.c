@@ -155,7 +155,11 @@ pn_status_t pn_hot_session_park(pn_hot_session_t *h,pn_pool_t *pool,pn_media_t *
     if(!h || !pool || !media || !path || !*path || !policy || !txt || !epub || (!!txt->impl==!!epub->impl))return PN_INVALID;
     if(h->txt.impl || h->epub.impl || h->opening.impl)return PN_BUSY;
     if(strlen(path)>=sizeof h->path)return PN_LIMIT;
-    if(pool->limit<=PN_HOT_PREPARE_HEADROOM || pn_pool_available(pool)<PN_HOT_HEADROOM)return PN_EMPTY;
+    if(pool->limit<=PN_HOT_PREPARE_HEADROOM)return PN_EMPTY;
+    // 退出阅读停放前仅裁剪已审计纯数据缓存，保住已温热的阅读会话而不触碰控制层或小池门槛。
+    // Trim only audited pure-data caches before parking so warmed-up sessions survive without altering controller jobs or the small-pool cutoff.
+    if(pn_pool_available(pool)<PN_HOT_HEADROOM)(void)pn_cache_reclaim_pure(pool,PN_HOT_HEADROOM);
+    if(pn_pool_available(pool)<PN_HOT_HEADROOM)return PN_EMPTY;
     pn_status_t s=epub->impl?pn_epub_app_retained_source(epub,media,path):pn_reader_app_retained_source(txt,media,path);if(s!=PN_OK)return s;
     pn_book_id_t id;s=epub->impl?pn_epub_app_identity(epub,&id):pn_reader_app_identity(txt,&id);if(s!=PN_OK)return s;
     s=epub->impl?pn_epub_app_suspend(epub,now):pn_reader_app_suspend(txt,now);if(s!=PN_OK)return s;

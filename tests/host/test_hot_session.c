@@ -47,6 +47,10 @@ static unsigned count_index(const char *root){
         while((inner=readdir(sub))){size_t m=strlen(inner->d_name);if(m>4 && !strcmp(inner->d_name+m-4,".pni"))found++;}closedir(sub);}
     closedir(dir);return found;
 }
+typedef struct {pn_cache_owner_t owner;void *bytes;unsigned drops;} menu_cache_t;
+static size_t menu_bytes(void *ctx){return pn_alloc_size(((menu_cache_t *)ctx)->bytes);}
+static void menu_drop(void *ctx){menu_cache_t *m=ctx;pn_free(m->bytes);m->bytes=NULL;m->drops++;}
+static size_t menu_trim(void *ctx,size_t target){size_t old=menu_bytes(ctx);if(target)menu_drop(ctx);return old;}
 static pn_status_t step(pn_reader_app_t *t,pn_epub_app_t *e,pn_reader_action_t a,uint64_t now,screen_t *s){return e->impl?pn_epub_app_step(e,a,now,present,s):pn_reader_app_step(t,a,now,present,s);}
 static void run(const char *path,bool is_epub){
     pn_pool_t pool;assert(pn_pool_init(&pool,6u*1024u*1024u,NULL,NULL,NULL)==PN_OK);
@@ -105,7 +109,25 @@ static void run(const char *path,bool is_epub){
     if(is_epub){pn_epub_progress_t p;assert(pn_epub_app_progress(&e,&p)==PN_OK && !strcmp(p.location.path,epub_saved.location.path) && p.location.position.element==epub_saved.location.position.element && p.location.position.run==epub_saved.location.position.run && p.location.position.offset==epub_saved.location.position.offset);}
     else{pn_txt_progress_t p;assert(pn_reader_app_progress(&t,&p)==PN_OK && p.source_offset==txt_saved.source_offset);}
     size_t limit=pool.limit;pool.limit=3u*1024u*1024u;assert(pn_hot_session_park(&h,&pool,&media,path,1,130002,&t,&e)==PN_EMPTY && (t.impl || e.impl));pool.limit=limit;
-    size_t fill=pool.limit-pool.used-PN_HOT_HEADROOM+64;void *pressure=pn_alloc(&pool,fill);assert(pressure);
+    // 纯缓存压低余量时，park 先裁剪纯缓存并成功停放；不触碰仅控制层缓存。
+    // When pure caches push headroom below PN_HOT_HEADROOM, park trims pure caches and succeeds without touching controller-only owners.
+    menu_cache_t pure_pad={0},ctrl_pad={0};
+    size_t pad_bytes=pool.limit-pool.used-PN_HOT_HEADROOM+512u*1024u;
+    pure_pad.bytes=pn_alloc(&pool,pad_bytes);assert(pure_pad.bytes);
+    pn_cache_attach(&pool,&pure_pad.owner,PN_CACHE_GRAY,&pure_pad,menu_bytes,menu_drop);
+    pure_pad.owner.trim=menu_trim;pure_pad.owner.policy=PN_CACHE_EVICT_PURE;
+    ctrl_pad.bytes=pn_alloc(&pool,4096);assert(ctrl_pad.bytes);
+    pn_cache_attach(&pool,&ctrl_pad.owner,PN_CACHE_BITMAP,&ctrl_pad,menu_bytes,menu_drop);
+    ctrl_pad.owner.policy=PN_CACHE_CONTROL_ONLY;
+    assert(pn_pool_available(&pool)<PN_HOT_HEADROOM);
+    assert(pn_hot_session_park(&h,&pool,&media,path,1,130002,&t,&e)==PN_OK && !t.impl && !e.impl && pure_pad.drops==1 && !ctrl_pad.drops && pn_pool_available(&pool)>=PN_HOT_HEADROOM);
+    s.compare=false;assert(pn_hot_session_resume(&h,&media,path,is_epub?PN_BOOK_EPUB:PN_BOOK_TXT,&id,1,130002,&t,&e,present,&s)==PN_OK);
+    pn_cache_detach(&pure_pad.owner);pn_free(pure_pad.bytes);pn_cache_detach(&ctrl_pad.owner);pn_free(ctrl_pad.bytes);
+    // 不可回收内存仍导致净余量不足 2 MiB 时，拒绝停放且不挂起会话。
+    // Irrecoverable pressure leaving < 2 MiB net free still rejects parking without suspending the session.
+    size_t pure_left=0;
+    for(pn_cache_owner_t *o=pool.caches;o;o=o->next)if(o->policy==PN_CACHE_EVICT_PURE && !pn_cache_owner_protected(&pool,o))pure_left+=o->bytes(o->ctx);
+    size_t fill=pool.limit-(pool.used-pure_left)-PN_HOT_HEADROOM+64;void *pressure=pn_alloc(&pool,fill);assert(pressure);
     assert(pn_hot_session_park(&h,&pool,&media,path,1,130002,&t,&e)==PN_EMPTY && (t.impl || e.impl));pn_free(pressure);
     // 用同名普通文件阻止状态写入，验证活跃和到期两道保存屏障。/ Block the state directory and verify active and expiry save barriers.
     char moved[128];snprintf(moved,sizeof moved,"%s.moved",state);
@@ -174,9 +196,6 @@ static void font_case(const char *book){
     assert(!pn_reader_app_discard_unshown(&t) && !pool.used && !pool.live && !pn_media_active(&media));
     assert(!unlink(path));free(s.pixels);
 }
-typedef struct {pn_cache_owner_t owner;void *bytes;unsigned drops;} menu_cache_t;
-static size_t menu_bytes(void *ctx){return pn_alloc_size(((menu_cache_t *)ctx)->bytes);}
-static void menu_drop(void *ctx){menu_cache_t *m=ctx;pn_free(m->bytes);m->bytes=NULL;m->drops++;}
 static size_t file_count(const char *path){DIR *d=opendir(path);assert(d);size_t n=0;struct dirent *entry;while((entry=readdir(d)))if(strcmp(entry->d_name,".") && strcmp(entry->d_name,".."))n++;assert(!closedir(d));return n;}
 static size_t reading_records(const char *path){DIR *d=opendir(path);assert(d);size_t n=0;struct dirent *entry;while((entry=readdir(d)))if(strcmp(entry->d_name,".") && strcmp(entry->d_name,"..") && strcmp(entry->d_name,"indexes"))n++;assert(!closedir(d));return n;}
 static bool cancel_after(void *ctx){unsigned *left=ctx;return !--*left;}
