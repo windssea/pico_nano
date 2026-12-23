@@ -1,0 +1,2 @@
+71123fd2a8b7f6e5a47915fc563c340b96e8edeb48ccca3674dbda7439f9719b  PicoNano-f90a764-upgrade.zip
+9b560c7612b8cbb85d9717e8f69452a7ccc5511da7e9f07d38b131f1fdcf8d25  PicoNano-web-installer-f90a764.zip
