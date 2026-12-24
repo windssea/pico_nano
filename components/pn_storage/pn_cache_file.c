@@ -50,9 +50,20 @@ pn_status_t pn_cache_commit_begin(pn_cache_commit_t *c,pn_media_t *m,const pn_me
     pn_status_t s=writable(m,l);if(s!=PN_OK)return s;
     *c=(pn_cache_commit_t){.media=m,.lease=*l,.target=target,.temporary=tmp,.backup=bak,.active=true};return PN_OK;
 }
+/// 仅识别续读包目标（.0/.1.pnr 或 .0/.1.pnrt），避免将页码索引 .pnrt 混入续读失效域。
+/// Match only resume packet targets (.0/.1.pnr or .0/.1.pnrt), keeping page-index .pnrt outside resume invalidation.
+static bool is_resume_target(const char *path){
+    if(!path)return false;
+    size_t n=strlen(path);
+    if(n>=6 && path[n-6]=='.' && (path[n-5]=='0' || path[n-5]=='1') && !strcmp(path+n-4,".pnr"))return true;
+    if(n>=7 && path[n-7]=='.' && (path[n-6]=='0' || path[n-6]=='1') && !strcmp(path+n-5,".pnrt"))return true;
+    return false;
+}
 void pn_cache_commit_abort(pn_cache_commit_t *c){
     if(!c || !c->active)return;
     if(pn_media_validate(c->media,&c->lease)==PN_OK){
+        pn_media_cache_changed(c->media);
+        if(is_resume_target(c->target))pn_media_resume_changed(c->media);
         struct stat info;if(c->moved && !c->committed && cache_stat(c->target,&info) && errno==ENOENT)(void)rename(c->backup,c->target);
         if(!c->committed)(void)remove(c->temporary);
     }
@@ -62,6 +73,10 @@ pn_status_t pn_cache_commit_step(pn_cache_commit_t *c){
     if(!c || !c->active)return PN_EMPTY;
     pn_status_t s=writable(c->media,&c->lease);if(s==PN_CANCELLED)return s;if(s!=PN_OK){pn_cache_commit_abort(c);return s;}
     struct stat info;
+    if(c->phase){
+        pn_media_cache_changed(c->media);
+        if(is_resume_target(c->target))pn_media_resume_changed(c->media);
+    }
     switch(c->phase){
     case 0:
         if(!cache_stat(c->target,&info)){if(!S_ISREG(info.st_mode))s=PN_IO;else c->phase=c->preserve_backup?5:1;}

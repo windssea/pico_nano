@@ -35,7 +35,7 @@ def run(command, docker, log, container_image=IDF_IMAGE):
 def main():
     prepare_console()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["host", "sim", "firmware-ci", "firmware-board", "factory-data", "sdl", "docs", "epub-sample", "sdl-run", "installer", "local-samples", "profile", "firmware-diag", "firmware-wake-diag"])
+    parser.add_argument("action", choices=["host", "sim", "firmware-ci", "firmware-board", "factory-data", "sdl", "check-docs", "docs", "epub-sample", "sdl-run", "installer", "local-samples", "profile", "firmware-diag", "firmware-wake-diag"])
     parser.add_argument("--native", action="store_true", help="Use installed tools instead of the pinned IDF container")
     parser.add_argument("--archive", type=pathlib.Path, help="Local EPUB inside the workspace for epub-sample")
     parser.add_argument("--all-resources", action="store_true", help="Compare every ZIP resource for epub-sample")
@@ -129,7 +129,7 @@ def main():
                     ["python3" if docker else sys.executable, "tools/test_local_cover_fit.py", "--capture", "build-host/epub_app_capture"],
                     ["python3" if docker else sys.executable, "tools/test_local_semantic_probe.py", "--capture", "build-host/epub_app_capture", "--probe", "build-host/semantic_probe_validate"],
                     ["python3" if docker else sys.executable, "tools/test_local_compat.py", "--filter", "build-host/test_xhtml_compat", "--validate", "build-host/epub_validate", "--capture", "build-host/epub_app_capture"]]
-    elif args.action == "docs":
+    elif args.action in ("docs","check-docs"):
         commands = [[sys.executable, "tools/check_docs.py"]]
         docker = False
     elif args.action == "installer":

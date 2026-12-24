@@ -305,3 +305,9 @@ pn_status_t pn_reader_app_highlight_jump(pn_reader_app_t *app,uint64_t id,uint64
 
 /// 只读首屏回执与挂起状态，不发起 I/O。/ Query a confirmed frame and suspension without I/O.
 bool pn_reader_app_visible(const pn_reader_app_t *,bool *suspended);
+
+/// 释放空闲画布并保留开关。/ Release idle canvas preserving its setting.
+pn_status_t pn_reader_app_trim_bitmap(pn_reader_app_t *);
+
+/// 外置字体探测边界，重试前释放可恢复字体引擎。/ External font probe boundary, suspending recoverable engines before retry.
+pn_status_t pn_reader_app_font_room(pn_reader_app_t *,bool retry);

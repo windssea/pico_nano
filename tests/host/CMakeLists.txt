@@ -193,7 +193,7 @@ set_tests_properties(resume_turns PROPERTIES LABELS "reader;storage" TIMEOUT 180
 add_executable(test_resume_file test_resume_file.c)
 target_link_libraries(test_resume_file PRIVATE pn_core)
 target_compile_options(test_resume_file PRIVATE -UNDEBUG)
-target_link_options(test_resume_file PRIVATE -Wl,--wrap=fsync)
+target_link_options(test_resume_file PRIVATE -Wl,--wrap=fsync -Wl,--wrap=fopen -Wl,--wrap=fwrite -Wl,--wrap=fclose -Wl,--wrap=lstat)
 add_test(NAME resume_file COMMAND test_resume_file)
 set_tests_properties(resume_file PROPERTIES LABELS "reader;storage" TIMEOUT 120)
 add_executable(test_page_index_log test_page_index_log.c)

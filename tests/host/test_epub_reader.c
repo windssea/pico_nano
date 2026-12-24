@@ -124,6 +124,9 @@ int main(int argc,char **argv){
             size_t original=pool.limit;pool.limit=pool.used+pool.cache_reserve;
             pn_epub_reader_receipt_t pending={.ticket=333};
             assert(pn_epub_reader_prefetch(&owned_reader)==PN_NO_MEMORY);
+            size_t attempts=pool.attempts;
+            for(unsigned idle=0;idle<100;idle++)assert(!pn_epub_reader_next_pending(&owned_reader));
+            assert(pn_epub_reader_has_successor(&owned_reader) && pool.attempts==attempts);
             assert(pn_epub_reader_prepare_step(&owned_reader,PN_READ_NEXT,NULL,&pending)==PN_BUSY);
             assert(!data && !observed->pins);pn_cache_detach(&pressure);
             assert(pending.ticket==333 && !pool.speculative && owned.valid && owned.nodes==first);

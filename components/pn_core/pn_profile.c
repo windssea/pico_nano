@@ -60,3 +60,16 @@ void pn_profile_jpeg(pn_pool_t *pool,pn_status_t status,const pn_profile_jpeg_t 
     pn_profile_event_t e={.phase="image.jpeg.summary",.pool=pool,.elapsed_us=j->total_us,.status=status,.jpeg=j};
     emit_port(port_ctx,&e);
 }
+
+#include "pn_dual_trace.h"
+#if PN_DUAL_DIAG
+atomic_bool pn_dual_enabled;
+_Thread_local const char *pn_origin;
+_Thread_local uint64_t pn_anchor;
+void pn_dual_memory(pn_pool_t *p,const char *where){
+    if(!pn_dual_enabled || !p)return;
+    pn_cache_snapshot(p);
+    printf("PNMEM %s used=%zu reserved=%zu net=%zu largest=%zu shared=%zu\n",where,p->used,p->reserved,pn_pool_available(p),pn_pool_largest(p),p->cache_limit);
+    for(unsigned i=0;i<PN_CACHE_COUNT;i++)printf("PNCLASS %u %zu/%zu denied=%zu evicted=%zu\n",i,p->cache_stats[i].bytes,p->cache_caps[i],p->cache_stats[i].denied,p->cache_stats[i].evictions);
+}
+#endif

@@ -33,6 +33,9 @@ struct pn_media {
     uint64_t epoch; ///< 当前介质代次 / Current media generation
     uint64_t media_id; ///< 介质实例标识，不是书籍摘要 / Media instance ID, not a book hash
     uint64_t next_ticket; ///< 下一个不重复租约号 / Next nonrepeating lease ID
+    uint64_t cache_serial; ///< 缓存变更序号，饱和时停用负缓存 / Cache mutation serial, saturation disables negative caching
+    uint64_t resume_serial; ///< 续读目录变更序号，与页码索引写入解耦，饱和时停用负缓存 / Resume-directory mutation serial decoupled from page-index writes; saturation disables negative caching
+    unsigned resume_writers; ///< 当前改写续读目录的活跃写者数 / Active writers mutating the resume directory
     uint64_t writes; ///< 已发放的可替换源文件租约（WRITE/USB）次数；缓存写不计 / Leases able to replace source files (WRITE/USB) granted so far; cache writes excluded
     bool available; ///< 挂载服务已确认可用 / Mount service confirmed availability
     bool usb_pending; ///< 交接栅栏，阻止新读写 / Handoff fence blocking new readers/writers
@@ -67,3 +70,10 @@ pn_status_t pn_media_cancel_usb(pn_media_t *media);
 /// 活动句柄数量包含已失效但未释放的租约。
 /// Count includes expired leases that have not yet been released.
 size_t pn_media_active(const pn_media_t *media);
+
+/// 目录写入前失效。/ Invalidate before directory mutation.
+void pn_media_cache_changed(pn_media_t *media);
+/// 续读包目录写入/删除前失效，不连带受无关页码索引写入影响。/ Invalidate before resume-packet directory mutation without being perturbed by unrelated page-index writes.
+void pn_media_resume_changed(pn_media_t *media);
+/// 标记续读目录活跃写者起止，并同步递增续读目录变更序号。/ Track active resume-directory writer start/end and bump the resume mutation serial.
+void pn_media_resume_writer(pn_media_t *media, bool active);

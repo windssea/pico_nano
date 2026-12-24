@@ -8,6 +8,7 @@
  * 冻结：由调用者串行访问，分配头也计入预算。
  * Frozen: access is serialized by callers; allocation headers count against budgets.
  */
+#include "pn_dual_trace.h"
 #include "pn_alloc.h"
 #include "pn_profile.h"
 #include <stdlib.h>
@@ -65,6 +66,7 @@ static size_t gray_reserve(const pn_pool_t *);
 static admission_t admission(pn_pool_t *,pn_cache_class_t,size_t);
 static void *reject(pn_pool_t *p,pn_memory_tag_t tag,size_t bytes,admission_t reason){
     if(!p)return NULL;
+    PN_TRACE("PNDENY reason=%d tag=%d bytes=%zu net=%zu\n",(int)reason,(int)tag,bytes,pn_pool_available(p));
     pn_denials_t *d=&p->denials;
     switch(reason){
         case INJECTED:d->denied_injected++;break;

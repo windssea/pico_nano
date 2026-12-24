@@ -2,6 +2,7 @@
  * 中文：真实目录的分步配额、批量候选、取消与失卡。/ English: stepped quotas, bounded candidate batches, cancellation and media loss on real directories. */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_reading_store.h"
+#include "../../components/pn_littlefs/include/pn_lfs_scan.h"
 #include "pn_cancel.h"
 #include "pn_profile.h"
 #include <assert.h>
@@ -11,6 +12,13 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+static unsigned mismatch;
+static uint64_t simulated_size;
+static struct dirent *fast_scan(DIR *d,uint64_t *size){
+    struct dirent *entry=readdir(d);
+    *size=pn_lfs_verified_size(entry,mismatch!=3,mismatch!=4,entry && mismatch!=1?entry->d_name:"bad",mismatch!=2,simulated_size);
+    return entry;
+}
 static unsigned scans,handles,stats,reads,queries,deletes,evictions;
 static uint64_t available=64u*1024u*1024u;
 static const char *fail_stat;
@@ -52,6 +60,23 @@ int main(int argc,char **argv){
     path(target,sizeof target,dir,9999,".0.pnr");path(root,sizeof root,roots,9999,".0.pnrt");
     pn_reading_store_request_t r[2]={{&media,&writer,dir,target,512,false},{&state,&trust,roots,root,152,true}};pn_reading_admission_t job={0};
     assert(finish(&job,&pool,r,2)==PN_OK);
+    pn_reading_store_scan_port(fast_scan);
+    path(name,sizeof name,roots,1,".0.pnrt");file(name,76);simulated_size=76;
+    fail_stat=name;assert(finish(&job,&pool,r+1,1)==PN_OK);
+    for(mismatch=1;mismatch<=4;mismatch++)assert(finish(&job,&pool,r+1,1)==PN_IO);
+    mismatch=0;fail_stat=NULL;simulated_size=16384;file(name,16384);
+    unsigned start_scans=scans;
+    assert(finish(&job,&pool,r+1,1)==PN_OK && scans==start_scans+2 && access(name,F_OK));
+    for(int lost=0;lost<2;lost++){
+        file(name,16384);
+        while(!handles)assert(step(&job,&pool,r+1,1)==PN_BUSY);
+        if(lost){
+            assert(pn_media_detach(&state)==PN_OK && step(&job,&pool,r+1,1)==PN_STALE_MEDIA);
+            assert(!pn_media_release(&state,&trust) && !pn_media_attach(&state,3) && !pn_media_acquire(&state,PN_MEDIA_WRITE,&trust));
+        }else pn_reading_store_admit_abort(&job);
+        assert(!handles && !job.impl && !pool.used && !unlink(name));
+    }
+    pn_reading_store_scan_port(NULL);
     // 千项目录跨轮保留游标，只完成扫描和容量查询后授权。/ A thousand-entry directory retains its cursor across ticks; only a complete scan and capacity query authorize admission.
     for(unsigned i=0;i<1024;i++){path(name,sizeof name,dir,i,".0.pnr");file(name,4);}
     unsigned before=scans,ticks=0;pn_status_t s;

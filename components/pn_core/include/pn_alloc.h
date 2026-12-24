@@ -106,6 +106,7 @@ bool pn_pool_grant(pn_pool_t *,size_t,pn_quota_t *);
 /// 仅在停止回执和发布完成后归还。/ Return only after shutdown and publication.
 bool pn_pool_return(pn_pool_t *,pn_quota_t *);
 struct pn_pool {
+    size_t (*largest_free)(void); ///< 可选底层连续块查询 / Optional contiguous backing query
     pn_quota_t *grant; ///< 当前票地址 / Current ticket address
     uint64_t grant_serial; ///< 不回绕的授予序号 / Non-wrapping grant serial
     size_t reserved; ///< 不可再次分配 / Unavailable to parent allocations
@@ -194,3 +195,9 @@ size_t pn_cache_reclaim_pure(pn_pool_t *,size_t headroom);
 size_t pn_cache_reclaimable(pn_pool_t *,unsigned kinds);
 /// 预排所有临时分配受共享预算约束；必须成对退出。/ All speculative temporary allocations share the budget; entry/exit must be paired.
 void pn_cache_speculate(pn_pool_t *,bool enter);
+
+/// 无端口时以净额为上界。/ Use net headroom as the upper bound without a port.
+static inline size_t pn_pool_largest(const pn_pool_t *p){
+    size_t available=pn_pool_available(p),block=p && p->largest_free?p->largest_free():available;
+    return block<available?block:available;
+}

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：字形回收不关闭face、不改变输出，低预算与失败后仍可重绘。/ English: glyph eviction preserves faces and output, including redraw after low-budget failures. */
 #include "pn_font.h"
+#include "pn_text_file.h"
+#include "pn_dual_trace.h"
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
@@ -58,18 +60,23 @@ static void saturated_bitmap_cache(pn_pool_t *pool,pn_font_t *font){
     pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,'W',0,102,PN_FONT_GRAY));
     memcpy(expected,pixels,sizeof pixels);
     int32_t advance;assert(!pn_font_advance(font,'W',&advance));
-    for(int i=0;i<192;i++){
-        uint32_t cp="WMXZ"[i%4];int x=i/4;
+    pn_cache_snapshot(pool);
+    size_t initial=pool->cache_stats[PN_CACHE_GLYPH].bytes,charged=0;
+    for(int i=0;i<512 && charged<=pool->cache_caps[PN_CACHE_GLYPH];i++){
+        uint32_t cp="WMXZABDH"[i%8];int x=i/8;
         pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,cp,x,102,PN_FONT_GRAY));
         size_t loads=outline_loads;
         assert(!pn_font_draw(font,&frame,cp,x,102,PN_FONT_GRAY) && outline_loads==loads);
         pn_cache_snapshot(pool);
-        assert(pool->cache_stats[PN_CACHE_GLYPH].bytes<=pool->cache_caps[PN_CACHE_GLYPH]);
+        size_t current=pool->cache_stats[PN_CACHE_GLYPH].bytes;
+        assert(current<=pool->cache_caps[PN_CACHE_GLYPH]);
+        if(current>initial)charged+=current-initial;
+        initial=current;
     }
     int32_t again;size_t loads=outline_loads;
     assert(!pn_font_advance(font,'W',&again) && again==advance && outline_loads==loads);
     pn_frame_clear(&frame,15);assert(!pn_font_draw(font,&frame,'W',0,102,PN_FONT_GRAY));
-    assert(!memcmp(expected,pixels,sizeof pixels));
+    assert(outline_loads==loads+1 && !memcmp(expected,pixels,sizeof pixels));
     // 新 face 不能为自己腾空作用域内的旧字形。/ A new face cannot balance away a protected face’s glyphs.
     pn_cache_scope_t scope=pn_cache_scope_enter(pool);
     pn_font_t other={0};pn_text_source_t source=pn_font_builtin_source();
@@ -85,7 +92,28 @@ static void saturated_bitmap_cache(pn_pool_t *pool,pn_font_t *font){
     pool->cache_caps[PN_CACHE_GLYPH]=cap;pn_font_close(&other);
     pn_font_trim(font);assert(pn_font_size(font,44)==PN_OK);
 }
-int main(void){
+/// 可选本地真字形测量，不打包字体文件。/ Optional local real-raster measurement, no font redistribution.
+static int measure_file(const char *path){
+    pn_pool_t pool;assert(!pn_pool_init(&pool,6144u*1024,NULL,NULL,NULL));
+    pn_media_t media;pn_media_init(&media);pn_media_lease_t lease;
+    assert(!pn_media_attach(&media,1) && !pn_media_acquire(&media,PN_MEDIA_READ,&lease));
+    pn_text_file_t file={0};pn_text_source_t src;pn_font_t font={0};
+    assert(!pn_text_file_open(&file,&media,&lease,path,&src) && !pn_font_open(&font,&pool,&src,44));
+    uint8_t pixels[64*32];pn_frame_t frame;assert(pn_frame_bind(&frame,pixels,sizeof pixels,64,64));
+    pn_dual_enabled=true;
+    for(unsigned level=0;level<4;level++){
+        assert(!pn_font_clarity(&font,level));
+        for(unsigned i=0;i<1024;i++){
+            pn_frame_clear(&frame,15);
+            pn_status_t s=pn_font_draw(&font,&frame,0x4e00+i,0,50,PN_FONT_GRAY);
+            assert(s==PN_OK || s==PN_EMPTY);
+        }
+    }
+    pn_dual_enabled=false;pn_font_close(&font);assert(!pn_text_file_close(&file) && !pn_media_release(&media,&lease) && !pool.used);
+    return 0;
+}
+int main(int argc,char **argv){
+    if(argc==2)return measure_file(argv[1]);
     pn_pool_t pool;assert(!pn_pool_init(&pool,4u*1024u*1024u,NULL,NULL,NULL));
     pn_font_t font={0};pn_text_source_t source=pn_font_builtin_source();assert(!pn_font_open(&font,&pool,&source,44));
     saturated_bitmap_cache(&pool,&font);mixed_sizes(&font);

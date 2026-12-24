@@ -79,6 +79,31 @@ static void back_unpack(uint8_t *dst,const uint8_t *src){
         }
     }
 }
+/// 分开核算物理余量和灰阶独占额度。/ Account for physical headroom and gray-only capacity separately.
+static bool back_room(app_t *a,size_t charge){
+    pn_pool_t *p=a->pool;pn_cache_snapshot(p);
+    size_t gray=p->cache_stats[PN_CACHE_GRAY].bytes,cap=p->cache_caps[PN_CACHE_GRAY];
+    size_t spare=p->limit>4096u*1024?512u*1024:p->limit>=4096u*1024?128u*1024:64u*1024;
+    size_t frame=a->bitmap.frame.pixels?0:BACK_BYTES+pn_alloc_overhead();
+    size_t net=pn_pool_available(p),shared=p->cache_limit;
+    if(gray>cap || charge>cap-gray || charge>net || p->cache_reserve>net-charge)return false;
+    net-=charge+p->cache_reserve;
+    if(frame>net || spare>net-frame)return false;
+    for(unsigned k=0;k<PN_CACHE_COUNT;k++){
+        size_t used=p->cache_stats[k].bytes;
+        if(used>shared)return false;
+        shared-=used;
+    }
+    size_t reserve=cap>512u*1024?cap-512u*1024:0;
+    size_t virtual_gray=reserve>gray?reserve-gray:0;
+    size_t cost=charge>virtual_gray?charge:virtual_gray;
+    if(cost>shared || frame>shared-cost)return false;
+    size_t block=pn_pool_largest(p);
+    return block>=charge && block>=frame;
+}
+static void back_pressure(app_t *a){
+    if(!a->pool->speculative)while(a->back && !back_room(a,0))if(!back_trim(a,1))break;
+}
 static void back_remember(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *r,unsigned missing,bool resumed){
     if(resumed){
         if(!a->resume_events || !a->resume_end_order || pn_style_uses_side_rails(&a->style) || a->body_layer.paint)return;
@@ -89,18 +114,21 @@ static void back_remember(app_t *a,pn_frame_t *frame,const pn_epub_reader_receip
         if(back_match(b,a,frame,r))return;
         count++;
     }
+    size_t minimum=sizeof(back_page_t)+BACK_BYTES/32+pn_alloc_overhead();
+    if(!back_room(a,minimum) && !a->back)return;
     size_t need=sizeof(back_page_t)+back_pack(frame->pixels,NULL);
-    while(a->back && (count>=BACK_PAGES || back_bytes(a)+need+pn_alloc_overhead()>BACK_LIMIT)){
+    while(a->back && (count>=BACK_PAGES || back_bytes(a)>BACK_LIMIT-need-pn_alloc_overhead() || !back_room(a,need+pn_alloc_overhead()))){
         if(!back_trim(a,1))return;
         count--;
     }
+    if(!back_room(a,need+pn_alloc_overhead()))return;
     back_page_t *b=pn_cache_alloc(a->pool,PN_CACHE_GRAY,PN_MEM_FRAME,need);
     if(!b)return;
     b->anchor=r->anchor;b->token=r->token;b->style=a->style;b->width=frame->width;
     b->pixels=body(a)->pixels;b->missing=missing;b->nodes=a->page.count;b->images=a->page.image_count;
     b->resume_events=resumed?a->resume_events:0;b->resume_end=resumed?a->resume_end_order:0;
     back_pack(frame->pixels,b->data);
-    b->next=a->back;a->back=b;
+    b->next=a->back;a->back=b;pn_cache_snapshot(a->pool);
 }
 static pn_status_t back_restore(app_t *a,pn_frame_t *frame,const pn_epub_reader_receipt_t *r,unsigned *missing){
     if(!a->page.valid || (r->intent!=PN_READ_PREVIOUS && r->intent!=PN_READ_NEXT) || !back_eligible(a,frame))return PN_EMPTY;

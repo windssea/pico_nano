@@ -155,6 +155,11 @@ pn_status_t pn_style_font_picker_select(pn_style_font_picker_t *p,pn_style_t *st
     if(command>=PN_STYLE_FONT_BODY && command<=PN_STYLE_FONT_CJK){*key=(pn_book_id_t){0};*face=(uint8_t)(command-PN_STYLE_FONT_BODY);return PN_OK;}
     if(!p->page || !p->state || command<PN_STYLE_FONT_ROW || (size_t)(command-PN_STYLE_FONT_ROW)>=p->page->count)return PN_EMPTY;
     const pn_catalog_item_t *item=&p->page->items[command-PN_STYLE_FONT_ROW];
+    if(p->pool->protect_depth || p->pool->speculative)return PN_BUSY;
+    if(item->size>=8u*1024*1024){
+        (void)pn_cache_reclaim_pure(p->pool,1024u*1024);
+        if(pn_pool_available(p->pool)<128u*1024 || pn_pool_largest(p->pool)<32u*1024)return PN_NO_MEMORY;
+    }
     pn_media_lease_t media;pn_status_t s=pn_media_acquire(p->images,PN_MEDIA_READ,&media);
     if(s!=PN_OK)return s;
     pn_font_asset_t asset={0};pn_font_reference_t ref;pn_book_id_t selected;

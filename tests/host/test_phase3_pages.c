@@ -2,7 +2,31 @@
  * 使用产品的页结构与实际回调。/ Use product page layouts and actual callbacks. */
 #include "../../components/pn_reader/pn_epub_app.c"
 #include <assert.h>
+static size_t fragmented(void){return 4096;}
+static void pressure_matrix(void){
+    const size_t limits[]={3833u*1024,4096u*1024,5753u*1024,6144u*1024,5891448};
+    for(unsigned i=0;i<sizeof limits/sizeof *limits;i++){
+        pn_pool_t pool;assert(!pn_pool_init(&pool,limits[i],NULL,NULL,NULL));pn_pool_product_budget(&pool);
+        app_t a={.pool=&pool};pn_page_bitmap_init(&a.bitmap,&pool);
+        assert(back_room(&a,32000));
+        pool.largest_free=fragmented;assert(!back_room(&a,32000));pool.largest_free=NULL;
+        pool.reserved=pool.limit-100;assert(!back_room(&a,32000));pool.reserved=0;
+        assert(!pn_page_bitmap_begin(&a.bitmap,2));
+        pn_epub_app_t app={&a};pn_cache_pin(&a.bitmap.owner);
+        assert(pn_epub_app_trim_bitmap(&app)==PN_BUSY && a.bitmap.frame.pixels);
+        pn_cache_unpin(&a.bitmap.owner);
+        assert(!pn_epub_app_trim_bitmap(&app) && a.bitmap.enabled && !a.bitmap.frame.pixels);
+        pn_page_bitmap_close(&a.bitmap);assert(!pool.used && !pool.live);
+    }
+}
 int main(void){
+    pressure_matrix();
+    app_t recent_app={.recent_recorded=true,.confirmed_basis=10};
+    recent_schedule(&recent_app,1,false,10);assert(recent_app.recent_due==15010);
+    recent_app.recent_section=1;recent_schedule(&recent_app,1,false,22);assert(recent_app.recent_due==15022);
+    recent_schedule(&recent_app,2,true,42);assert(recent_app.recent_due==1542);
+    recent_app.recent_reason=REC_RETRY;recent_schedule(&recent_app,3,false,55);assert(recent_app.recent_due==1542);
+    recent_app.recent_pending=false;recent_schedule(&recent_app,3,false,UINT64_MAX-1);assert(recent_app.recent_due==UINT64_MAX);
     pn_pool_t p;assert(!pn_pool_init(&p,3833u*1024u,NULL,NULL,NULL));pn_pool_product_budget(&p);
     gray_cache_t g={0};gray_register(&g,&p);
     for(unsigned i=0;i<GRAY_SLOTS;i++){

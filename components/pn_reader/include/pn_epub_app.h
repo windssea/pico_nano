@@ -372,3 +372,9 @@ pn_status_t pn_epub_app_highlight_jump(pn_epub_app_t *app,uint64_t id,uint64_t n
 
 /// 只读首屏回执与挂起状态，不发起 I/O。/ Query a confirmed frame and suspension without I/O.
 bool pn_epub_app_visible(const pn_epub_app_t *,bool *suspended);
+
+/// 已到期且无活动写者，不等待仅脏的来源。/ Due with no active writer, ignoring merely dirty sources.
+bool pn_epub_app_recent_due(const pn_epub_app_t *,uint64_t);
+
+/// 外置字体探测边界，重试前释放可恢复字体引擎。/ External font probe boundary, suspending recoverable engines before retry.
+pn_status_t pn_epub_app_font_room(pn_epub_app_t *,bool retry);

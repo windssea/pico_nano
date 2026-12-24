@@ -42,3 +42,23 @@ static inline void pn_font_composite(pn_frame_t *frame,int64_t left,int64_t top,
         }
     }
 }
+
+/// 源和目的半字节独立裁切。/ Clip source and destination nibbles independently.
+static inline void pn_font_composite_4bpp(pn_frame_t *frame,int64_t left,int64_t top,unsigned width,unsigned rows,const uint8_t *data,size_t pitch,const uint8_t *lut,bool binary,unsigned ink){
+    if(!width || !rows || !data || pitch<width/2u+width%2u || pitch>SIZE_MAX/rows ||
+       left>=frame->width || top>=frame->height || left<=-(int64_t)width || top<=-(int64_t)rows)return;
+    unsigned x0=left<0?(unsigned)-left:0,y0=top<0?(unsigned)-top:0;
+    unsigned x1=left+width>frame->width?(unsigned)(frame->width-left):width;
+    unsigned y1=top+rows>frame->height?(unsigned)(frame->height-top):rows;
+    for(unsigned y=y0;y<y1;y++){
+        const uint8_t *src=data+y*pitch;
+        uint8_t *dst=frame->pixels+(size_t)(top+y)*frame->stride;
+        for(unsigned x=x0;x<x1;x++){
+            unsigned index=(src[x/2]>>(4*(x&1)))&15u,c=lut?lut[index]:index*17u;
+            if(binary)c=c>=128?255:0;
+            if(!c)continue;
+            unsigned px=(unsigned)(left+x),shift=4*(px&1),old=dst[px/2];
+            dst[px/2]=(uint8_t)((old&~(15u<<shift))|(pn_glyph_blend((old>>shift)&15u,ink,c)<<shift));
+        }
+    }
+}

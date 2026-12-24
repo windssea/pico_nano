@@ -2841,6 +2841,11 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         }else if(pick>=PN_STYLE_FONT_BODY && pick<PN_STYLE_FONT_ROW+6){
             pn_style_t next=u->global_style;
             status=pn_style_font_picker_select(&u->style_font_picker,&next,u->screen==SCREEN_GLOBAL_QUOTE,pick);
+            if(status==PN_NO_MEMORY && pick>=PN_STYLE_FONT_ROW && !u->pool->protect_depth && !u->pool->speculative){
+                pn_style_fonts_suspend(&u->sample_faces);
+                (void)pn_cache_reclaim_pure(u->pool,SIZE_MAX);
+                status=pn_style_font_picker_select(&u->style_font_picker,&next,u->screen==SCREEN_GLOBAL_QUOTE,pick);
+            }
             if(status==PN_OK)status=commit_global_style(u,&next);
             if(status==PN_OK){
                 pn_style_font_picker_labels(&u->style_font_picker,&u->global_style);

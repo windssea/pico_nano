@@ -7,6 +7,7 @@
  * Frozen: no mounting/formatting or releasing caller leases; open objects never move.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_dual_trace.h"
 #include "pn_text_file.h"
 #include "pn_mem_attr.h"
 #include "pn_cancel.h"
@@ -32,6 +33,9 @@ typedef struct {
     size_t length; ///< 成功读取后才发布 / Published only after a successful read
 } read_slot_t;
 typedef struct {
+#if PN_DUAL_DIAG
+    unsigned conflicts; ///< 被替换的完整块 / Replaced blocks
+#endif
     unsigned count,block; ///< 槽数和实际块容量 / Slot count and block capacity
     size_t charged; ///< 含槽表和块头的计费快照，查询不遍历块 / Charged snapshot including table and block headers; queries never walk blocks
     read_slot_t slots[]; ///< 按源类型分配 / Sized for the source type
@@ -39,7 +43,21 @@ typedef struct {
 static size_t cache_bytes(void *ctx){
     const read_cache_t *cache=((pn_text_file_t *)ctx)->read_cache;return cache?cache->charged:0;
 }
+#if PN_DUAL_DIAG
+static atomic_uint open_sources;
+static void source_summary(pn_text_file_t *file){
+    read_cache_t *cache=file->read_cache;
+    if(!cache || !pn_dual_enabled)return;
+    unsigned live=0;
+    for(unsigned i=0;i<cache->count;i++)if(cache->slots[i].data)live++;
+    printf("PNSRC size=%llu font=%d blocks=%u hits=%llu conflicts=%u bytes=%zu\n",(unsigned long long)file->size,
+           file->font_blocks,live,(unsigned long long)file->cache_hits,cache->conflicts,cache->charged);
+}
+#endif
 static void cache_drop(void *ctx){
+#if PN_DUAL_DIAG
+    source_summary(ctx);
+#endif
     pn_text_file_t *file=ctx;read_cache_t *cache=file->read_cache;
     if(cache)for(unsigned i=0;i<cache->count;i++)pn_free(cache->slots[i].data);
     pn_free(cache);file->read_cache=NULL;
@@ -153,6 +171,9 @@ static pn_status_t read_pooled(pn_text_file_t *file,uint64_t offset,uint8_t *out
                 // 跨对齐边界的小请求从请求起点填窗，字形不因边界强制拆成两次读；总块数/字节额度保持。/ Fill a crossing small request from its own start so glyphs do not require two reads just for alignment; block counts and byte caps stay unchanged.
                 uint64_t old_start=slot->start,old_end=old_start+slot->length,end=start+want;
                 bool merge=slot==extend;
+#if PN_DUAL_DIAG
+                if(!merge && slot->length)cache->conflicts++;
+#endif
                 uint64_t low=merge && old_start<start?old_start:start,high=merge && old_end>end?old_end:end;
                 size_t prefix=merge && start<old_start?(size_t)(old_start-start):0;
                 size_t suffix=merge && end>old_end?(size_t)(end-old_end):0;
@@ -241,12 +262,23 @@ pn_status_t pn_text_file_open(pn_text_file_t *file,pn_media_t *media,const pn_me
     if(file->handle)return PN_BUSY;
     pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
     if(lease->access==PN_MEDIA_USB)return PN_INVALID;
-    FILE *handle=fopen(path,"rb");if(!handle)return PN_IO;
+#if PN_DUAL_DIAG
+    uint64_t began=pn_dual_enabled?pn_profile_time():0;
+#endif
+    FILE *handle=fopen(path,"rb");
+#if PN_DUAL_DIAG
+    PN_TRACE("PNOPEN count=%u us=%llu ok=%d clmt=unknown\n",atomic_load(&open_sources)+(handle?1u:0u),
+             (unsigned long long)(pn_profile_time()-began),handle!=NULL);
+#endif
+    if(!handle)return PN_IO;
     struct stat info;
     if(fstat(fileno(handle),&info)!=0 || !S_ISREG(info.st_mode) || info.st_size<0){fclose(handle);return PN_IO;}
     if((uint64_t)info.st_size>PN_TEXT_FILE_MAX_BYTES){fclose(handle);return PN_LIMIT;}
     status=pn_media_validate(media,lease);if(status!=PN_OK){fclose(handle);return status;}
     *file=(pn_text_file_t){.handle=handle,.media=media,.lease=*lease,.size=(uint64_t)info.st_size,.read_position_known=true};
+#if PN_DUAL_DIAG
+    atomic_fetch_add(&open_sources,1);
+#endif
     strcpy(file->path,path);
     *source=(pn_text_source_t){file,file->size,read_at,validate};return PN_OK;
 }
@@ -490,6 +522,9 @@ pn_status_t pn_text_file_verify_retained(pn_pool_t *pool,const pn_text_source_t 
 pn_status_t pn_text_file_close(pn_text_file_t *file) {
     if(!file)return PN_INVALID;
     if(!file->handle)return PN_OK;
+#if PN_DUAL_DIAG
+    atomic_fetch_sub(&open_sources,1);
+#endif
     int result=fclose(file->handle);file->handle=NULL;
     file->identity_known=false;
     file->read_position_known=false;

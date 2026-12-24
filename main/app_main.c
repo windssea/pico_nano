@@ -123,6 +123,10 @@
 #include "read_pico.h"
 #include "read_pico_pmu.h"
 #include "esp_littlefs.h"
+#ifdef ESP_PLATFORM
+#include "pn_lfs_scan.h"
+#endif
+#include "pn_reading_store.h"
 #include "esp_heap_caps.h"
 #include "pn_mem_attr.h"
 #define PN_EXT_BSS PN_EXT_BSS_ATTR ///< 非DMA/非ISR大型界面静态状态放PSRAM，片内连续DMA堆留给无线与SDMMC / Place large non-DMA/non-ISR static UI state in PSRAM to keep contiguous internal DMA heap for radio and SDMMC
@@ -458,6 +462,9 @@ static void reader_recent_observe(void){
     recent_observer_epoch=sd_media.epoch;
     if(epub.impl)pn_epub_app_recent_observer(&epub,recent_saved,NULL);else pn_reader_app_recent_observer(&reader,recent_saved,NULL);
 }
+#ifdef ESP_PLATFORM
+static size_t psram_largest(void){return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
+#endif
 static void *psram_alloc(void *ctx,size_t size){(void)ctx;return heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);}
 static void psram_free(void *ctx,void *ptr){(void)ctx;heap_caps_free(ptr);}
 static uint64_t now_ms(void){return (uint64_t)(esp_timer_get_time()/1000);}
@@ -1587,7 +1594,10 @@ static bool stop_reader_impl(bool retain){
     pn_status_t status=PN_EMPTY;
     (void)pn_frame_drain(&draw_bank);
     if(retain && !pn_epub_app_provisional(&epub) && !toolbar_open && !footnote_ui.active && !lp_menu.active && !toc.active && !fonts.active && !styles.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED)
+    {
+        if(epub.impl)(void)pn_epub_app_trim_bitmap(&epub);else (void)pn_reader_app_trim_bitmap(&reader);
         status=pn_hot_session_park(&hot_session,&pool,&sd_media,selected_path,1,now_ms(),&reader,&epub);
+    }
     if(status==PN_EMPTY || status==PN_BUSY){reader_checkpoint_current();status=active_close(now_ms());}
     if(status!=PN_OK && reader_active()){ESP_LOGE(TAG,"Save barrier failed: %d; session retained",(int)status);message("保存失败","仍保留当前位置\n修复内部存储后重试");return false;}
     if(status!=PN_OK)recent_loaded=false; // 保存未确认则沿原读取路径。/ Reload when saving was not confirmed.
@@ -3050,6 +3060,7 @@ static bool tick_reader_background(uint64_t now){
     for(unsigned probe=0;probe<5;probe++){
         if(pn_cancel_checkpoint()!=PN_OK)return false;
         unsigned slot=prefer && !probe?0:cursor++%5u;pn_status_t s=PN_EMPTY;bool advanced=false;pn_profile_span_t timing;
+        if(!probe && quiet && epub.impl && pn_epub_app_recent_due(&epub,now_ms()))slot=3;
         pn_profile_begin(&timing,&pool,slot==0?"idle.prefetch":slot==1?"idle.semantic":slot==2?"idle.verify":slot==3?"idle.recent":"idle.index");
         if(slot==0){
             // 空闲预排也合并廉价小步，验证/近期任务仍按原轮转；不改变扫描期预算。/ Batch cheap idle steps while preserving verification/recent rotation and the scan-time budget.
@@ -3081,7 +3092,7 @@ static bool tick_reader_background(uint64_t now){
             if(s!=PN_BUSY && s!=PN_CANCELLED)index_profile_flush();
 #endif
         }
-        if(slot==3 && quiet && !(epub.impl?pn_epub_app_prefetch_pending(&epub):pn_reader_app_warm_pending(&reader)))s=epub.impl?pn_epub_app_recent_idle(&epub,now_ms()):pn_reader_app_recent_idle(&reader,now_ms());
+        if(slot==3 && quiet && pn_cancel_checkpoint()==PN_OK && (epub.impl?pn_epub_app_recent_due(&epub,now_ms()):!pn_reader_app_warm_pending(&reader)))s=epub.impl?pn_epub_app_recent_idle(&epub,now_ms()):pn_reader_app_recent_idle(&reader,now_ms());
         pn_profile_end(&timing,s);
         // 合批内已推进仍算工作；纯空轮超预算只让出，不阻止空闲降频。/ Progress earlier in a batch remains work; a purely empty over-budget probe only yields, without blocking idle frequency.
         if(opening || advanced || s==PN_OK || s==PN_BUSY || s==PN_CANCELLED)return true;
@@ -5469,6 +5480,9 @@ static void device_task(void *arg){
     size_t budget=available>PN_HW_PSRAM_RESERVE?available-PN_HW_PSRAM_RESERVE:0;if(budget>PN_HW_POOL_BYTES)budget=PN_HW_POOL_BYTES;
     pn_device_install_init(psram_alloc,psram_free);
     if(pn_pool_init(&pool,budget,psram_alloc,psram_free,NULL)!=0){read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
+#ifdef ESP_PLATFORM
+    pool.largest_free=psram_largest;
+#endif
     pn_pool_product_budget(&pool);
     pn_cache_attach(&pool,&cover_cache_owner,PN_CACHE_COVER,NULL,cover_bytes,cover_drop);
     pn_media_init(&sd_media);pn_media_init(&data_media);pn_media_init(&wallpaper_media);read_pico_pmu_drain_events();esp_fill_random(cover_salt,sizeof cover_salt);
@@ -5511,6 +5525,9 @@ static void device_task(void *arg){
     pn_page_index_space_port(index_space,NULL);
     pn_page_index_tf_space_port(tf_index_space,NULL);
     pn_semantic_file_space_port(semantic_space,NULL);
+#ifdef ESP_PLATFORM
+    pn_reading_store_scan_port(pn_lfs_scan);
+#endif
     pn_resume_space_ports(tf_index_space,semantic_space,NULL);
     (void)pn_catalog_index_init(&catalog_index,&pool,&sd_media,book_directory,PN_SD_MOUNT "/" PN_SD_INDEX_CACHE);
     status_bar_prefs=pn_status_bar_prefs_default();pn_status_bar_set_active(&status_bar_prefs);

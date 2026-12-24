@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：从续读包提取原清理策略，启动包不增加总额度。/ English: original resume cleanup shared with bootstrap without increasing quotas. */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_dual_trace.h"
 #include "pn_reading_store.h"
 #include "pn_cancel.h"
 #include "pn_profile.h"
@@ -94,9 +95,28 @@ typedef struct {
     uint64_t total,work_us,max_us;
     unsigned phase,entries,eligible,kept,removed;
     bool create,quota_cleanup;
+    bool collect; ///< 清理前完整复扫 / Full rescan before eviction
+    uint64_t started; ///< 诊断起点 / Diagnostic start
 } admission_t;
 // 片内按 4 KiB 实占块触发迟滞，避免删除内联小文件仍无块归还。/ Apply hysteresis in physical 4 KiB blocks, avoiding cascades of inline-file deletions.
 static bool pressure;
+static pn_state_scan_fn scan_port;
+void pn_reading_store_scan_port(pn_state_scan_fn fn){scan_port=fn;}
+static uint64_t diagnostic_time(void){
+#if PN_DUAL_DIAG
+    if(pn_dual_enabled)return pn_profile_time();
+#endif
+    return 0;
+}
+static void record_step(bool state,const char *operation,uint64_t start,pn_status_t status){
+#if PN_DUAL_DIAG
+    if(!pn_dual_enabled || !start)return;
+    char label[56];snprintf(label,sizeof label,"admit.%s.%s",state?"internal":"tf",operation);
+    uint64_t end=pn_profile_time();pn_profile_observe(NULL,label,status,end>=start?end-start:0,NULL);
+#else
+    (void)state;(void)operation;(void)start;(void)status;
+#endif
+}
 static uint64_t quota(const volume_t *v){return v->state?16384u:16u*1024u*1024u;}
 static pn_status_t admission_checked(const admission_t *a){
     pn_status_t s=pn_cancel_checkpoint();
@@ -152,22 +172,34 @@ static pn_status_t admission_advance(admission_t *a){
         a->total=0;a->entries=a->eligible=a->kept=0;
         a->directory=opendir(v->directory);if(!a->directory)return PN_IO;a->phase=ROOM_SCAN;return PN_BUSY;
     case ROOM_SCAN:{
-        errno=0;struct dirent *entry=readdir(a->directory);
-        if(!entry){if(errno)return PN_IO;a->phase=ROOM_CLOSE;return PN_BUSY;}
+        bool fast=v->state && scan_port && !a->collect;
+        uint64_t bytes=UINT64_MAX,start=diagnostic_time();errno=0;
+        struct dirent *entry=fast?scan_port(a->directory,&bytes):readdir(a->directory);
+        int error=errno;
+        record_step(v->state,"readdir",start,!entry && error?PN_IO:PN_OK);
+        if(!entry){if(error)return PN_IO;a->phase=ROOM_CLOSE;return PN_BUSY;}
         if(++a->entries>8192)return PN_LIMIT;
         if(!owned(entry->d_name,v->state))return PN_BUSY;
         s=joined(v,entry->d_name,path);if(s!=PN_OK)return s;
-        if(store_stat(path,&st))return PN_IO;
-        if(!S_ISREG(st.st_mode))return PN_BUSY;
-        if(st.st_size<0 || (uint64_t)st.st_size>UINT64_MAX-a->total)return PN_LIMIT;
-        a->total+=(uint64_t)st.st_size;
+        if(bytes==UINT64_MAX){
+            start=diagnostic_time();int rc=store_stat(path,&st);
+            record_step(v->state,"stat",start,rc?PN_IO:PN_OK);
+            if(rc)return PN_IO;
+            if(!S_ISREG(st.st_mode))return PN_BUSY;
+            if(st.st_size<0)return PN_LIMIT;
+            bytes=(uint64_t)st.st_size;
+        }
+        if(bytes>UINT64_MAX-a->total)return PN_LIMIT;
+        a->total+=bytes;
         if(!strncmp(path,v->target,strlen(v->target)))return PN_BUSY;
         const char *base=strrchr(v->target,'/');base=base?base+1:v->target;
         unsigned rank=retention(entry->d_name,v->state);
         if(rank>=5 && owned(base,v->state) && !memcmp(entry->d_name,base,64))return PN_BUSY;
+        if(fast){a->eligible++;return PN_BUSY;}
         candidate_add(a,entry->d_name,&st,rank);return PN_BUSY;
     }
     case ROOM_CLOSE:
+        PN_TRACE("PNDIR internal=%d entries=%u eligible=%u collect=%d\n",v->state,a->entries,a->eligible,a->collect);
         {int result=closedir(a->directory);a->directory=NULL;if(result)return PN_IO;}
         a->phase=a->total>quota(v)-v->need?ROOM_VERIFY:ROOM_CAPACITY;a->quota_cleanup=a->phase==ROOM_VERIFY;return PN_BUSY;
     case ROOM_CAPACITY:{
@@ -180,14 +212,14 @@ static pn_status_t admission_advance(admission_t *a){
         }
         if(a->total<=quota(v)-v->need && free_bytes>=v->need+(v->state?65536u:512u*1024u)){
             if(++a->current==a->count)return PN_OK;
-            a->removed=0;a->start=a->prefix=a->volumes[a->current].directory[0]=='/'?1u:0u;
+            a->collect=false;a->removed=0;a->start=a->prefix=a->volumes[a->current].directory[0]=='/'?1u:0u;
             a->phase=a->create?ROOM_CREATE:ROOM_OPEN;return PN_BUSY;
         }
         a->quota_cleanup=a->total>quota(v)-v->need;a->phase=ROOM_VERIFY;return PN_BUSY;
     }
     case ROOM_VERIFY:
         if(a->removed>=128)return PN_EMPTY;
-        if(!a->kept){if(!a->eligible)return PN_EMPTY;a->phase=ROOM_OPEN;return PN_BUSY;}
+        if(!a->kept){if(!a->eligible)return PN_EMPTY;a->collect=true;a->phase=ROOM_OPEN;return PN_BUSY;}
         // 空间紧张时拒绝可选缓存，不能为小帧或启动包丢失跨书来源证明。
         // Decline optional writes under space pressure. Only another proof at quota can replace a source proof.
         if(a->candidates[0].rank>=7){
@@ -201,6 +233,8 @@ static pn_status_t admission_advance(admission_t *a){
         a->phase=ROOM_DELETE;return PN_BUSY;
     case ROOM_DELETE:
         s=joined(v,a->candidates[0].name,path);if(s!=PN_OK)return s;
+        pn_media_cache_changed(v->media);
+        pn_media_resume_changed(v->media);
         if(remove(path))return PN_IO;
         a->total-=a->candidates[0].bytes;a->removed++;a->eligible--;a->kept--;
         memmove(a->candidates,a->candidates+1,a->kept*sizeof *a->candidates);
@@ -218,7 +252,7 @@ pn_status_t pn_reading_store_admit(pn_reading_admission_t *h,pn_pool_t *pool,con
     if(!h->impl){
         admission_t init;pn_status_t s=admission_init(&init,requests,count,true);if(s!=PN_OK)return s;
         admission_t *a=pn_alloc_optional(pool,PN_MEM_INDEX,sizeof *a);if(!a)return PN_NO_MEMORY;
-        *a=init;h->impl=a;return PN_BUSY;
+        *a=init;a->started=diagnostic_time();h->impl=a;return PN_BUSY;
     }
     admission_t *a=h->impl;
     bool same=requests && count==a->count;
@@ -226,9 +260,17 @@ pn_status_t pn_reading_store_admit(pn_reading_admission_t *h,pn_pool_t *pool,con
         const volume_t *v=a->volumes+i;const pn_reading_store_request_t *r=requests+i;
         same=r->lease && r->media==v->media && r->lease->owner==v->lease.owner && r->lease->ticket==v->lease.ticket && r->lease->epoch==v->lease.epoch && r->lease->access==v->lease.access && r->directory==v->directory && r->target==v->target && r->state==v->state && r->need==v->need;
     }
+    static const char *const steps[]={"prefix","mkdir","opendir","entry","closedir","capacity","verify","delete"};
+    unsigned phase=a->phase;bool internal=a->volumes[a->current].state;
     uint64_t began=pn_profile_time();pn_status_t s=same?admission_advance(a):PN_STALE_JOB;uint64_t now=pn_profile_time(),elapsed=now>=began?now-began:0;
+    record_step(internal,steps[phase],began,s);
     a->work_us+=elapsed;if(elapsed>a->max_us)a->max_us=elapsed;
-    if(s!=PN_BUSY){pn_profile_observe(pool,"cache.admit.work",s,a->work_us,NULL);pn_profile_observe(pool,"cache.admit.max-step",s,a->max_us,NULL);pn_reading_store_admit_abort(h);}
+    if(s!=PN_BUSY){
+#if PN_DUAL_DIAG
+        if(pn_dual_enabled && a->started && now>=a->started && now-a->started>=a->work_us)
+            pn_profile_observe(pool,"cache.admit.wait",s,now-a->started-a->work_us,NULL);
+#endif
+        pn_profile_observe(pool,"cache.admit.work",s,a->work_us,NULL);pn_profile_observe(pool,"cache.admit.max-step",s,a->max_us,NULL);pn_reading_store_admit_abort(h);}
     return s;
 }
 pn_status_t pn_reading_store_room(pn_media_t *media,const pn_media_lease_t *lease,const char *dir,const char *target,bool state,uint64_t need){

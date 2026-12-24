@@ -2,6 +2,11 @@
  * 中文：续读与启动结构共用原卷配额及清理。/ English: resume and bootstrap share original volume quotas and cleanup. */
 #pragma once
 #include "pn_storage.h"
+#include <dirent.h>
+/// 内部卷逐项核对名称与普通文件类型，不能验证时返回 UINT64_MAX。/ Verify name and regular type per entry, using UINT64_MAX on uncertainty.
+typedef struct dirent *(*pn_state_scan_fn)(DIR *,uint64_t *);
+/// 启动时设置内部卷枚举端口。/ Set the internal enumeration port at startup.
+void pn_reading_store_scan_port(pn_state_scan_fn fn);
 #include "pn_identity.h"
 typedef pn_status_t (*pn_reading_space_fn)(void *,const char *,uint64_t *); ///< 实际卷容量 / Actual volume capacity
 /// 注册原TF/内部卷容量端口，设备缺失时禁止可选写入。/ Register original TF/state capacity ports; missing device ports disable optional writes.

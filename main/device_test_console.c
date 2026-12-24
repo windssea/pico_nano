@@ -4,6 +4,7 @@
  * 只输出"PNT "开头的行；时间均为esp_timer毫秒，与产品日志中的计时同源。
  * Emits only lines starting with "PNT "; all times are esp_timer milliseconds, the same base as product log timings.
  */
+#include "pn_dual_trace.h"
 #include "device_test_console.h"
 #if PN_DEVICE_TEST_CONSOLE
 #include "pn_test_console.h"
@@ -214,6 +215,11 @@ static void execute(const char *text){
              if(atomic_compare_exchange_strong(&console.cache_fault,&empty,12u))reply("PNT %lu ok check-pending",bseq);
              else reply("PNT %lu err busy",bseq);
              return;
+         }
+#endif
+#if PN_DUAL_DIAG
+         if(!strcmp(verb,"dual-on") || !strcmp(verb,"dual-off")){
+             pn_dual_enabled=!strcmp(verb,"dual-on");reply("PNT %lu ok dual=%d",bseq,(int)pn_dual_enabled);return;
          }
 #endif
          if(!strcmp(verb,"heap-start")){heap_window(bseq,true);return;}

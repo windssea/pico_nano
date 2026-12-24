@@ -5,6 +5,7 @@
 #include "pn_cancel.h"
 #include "pn_crc32.h"
 #include "pn_resume.h"
+#include "pn_orientation.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,34 @@
 #include <sys/stat.h>
 #include <unistd.h>
 static uint64_t available = 32u * 1024u * 1024u;
+static unsigned probes;
+static bool short_write,close_failure;
+static FILE *temp_writer;
+FILE *__real_fopen(const char *,const char *);
+FILE *__wrap_fopen(const char *path,const char *mode){
+    if(strstr(path,".pnr"))probes++;
+    FILE *f=__real_fopen(path,mode);
+    if(f && !strcmp(mode,"wb+") && strstr(path,".pnr.tmp"))temp_writer=f;
+    return f;
+}
+int __real_lstat(const char *,struct stat *);
+int __wrap_lstat(const char *path,struct stat *st){
+    if(strstr(path,".pnr"))probes++;
+    return __real_lstat(path,st);
+}
+size_t __real_fwrite(const void *,size_t,size_t,FILE *);
+size_t __wrap_fwrite(const void *data,size_t size,size_t n,FILE *f){
+    if(short_write && f==temp_writer && n==4096){short_write=false;n--;}
+    return __real_fwrite(data,size,n,f);
+}
+int __real_fclose(FILE *);
+int __wrap_fclose(FILE *f){
+    bool staged=f==temp_writer;
+    if(staged)temp_writer=NULL;
+    int result=__real_fclose(f);
+    if(close_failure && staged){close_failure=false;return EOF;}
+    return result;
+}
 static bool fail_sync;
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
@@ -86,6 +115,41 @@ int main(void) {
             pixels[i] = pattern == 0 ? 0xff : pattern == 1 ? (uint8_t)(random >> 24) : (uint8_t)(i / 342u % 16);
         }
         calls = save(&r, &page, &f);
+        pn_resume_page_t other=page;other.text.begin++;
+        probes=0;
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && !probes);
+        // 无关缓存写（如全书页码索引持有 PN_MEDIA_CACHE_WRITE）不失效续读负缓存；续读目录变更或活跃写者必失效。
+        // Unrelated cache writes (such as page-index holding PN_MEDIA_CACHE_WRITE) preserve resume negative cache; resume-directory mutations or active writers invalidate it.
+        pn_media_lease_t unrelated_cache={0};
+        assert(!pn_media_acquire(&media,PN_MEDIA_CACHE_WRITE,&unrelated_cache));
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && !probes);
+        assert(!pn_media_release(&media,&unrelated_cache));
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && !probes);
+        pn_media_resume_changed(&trust);
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && probes);
+        probes=0;assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && !probes);
+        pn_media_resume_writer(&media,true);
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && probes);
+        probes=0;pn_media_resume_writer(&media,false);
+        assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && probes);
+        probes=0;assert(pn_resume_load(&r,0,&other,&o,&got,verify,NULL)==PN_EMPTY && !probes);
+        if(pattern==1){
+            pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
+            pn_frame_t wide={pixels,1216,684,608},readback={output,1216,684,608};
+            assert(!pn_resume_bind(&r,&pool,&media,&guard,&trust,&writer,tf,state,&book,&key,&style));
+            save(&r,&page,&wide);
+            for(unsigned fault=0;fault<2;fault++){
+                short_write=fault==0;close_failure=fault==1;
+                assert(!pn_resume_begin(&r,0,&page,&wide,NULL));
+                pn_status_t rc;do{rc=pn_resume_step(&r);}while(rc==PN_BUSY);
+                assert(rc==PN_IO && !short_write && !close_failure && !pn_resume_pending(&r));
+                assert(!pn_resume_load(&r,0,&page,&readback,&got,verify,NULL) && !memcmp(pixels,output,684*608));
+            }
+            pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+            assert(!pn_resume_bind(&r,&pool,&media,&guard,&trust,&writer,tf,state,&book,&key,&style));
+            assert(pn_resume_load(&r,0,&page,&o,&got,verify,NULL)==PN_EMPTY);
+            save(&r,&page,&f);
+        }
         assert(pn_resume_load(&r, 0, &page, &o, &got, verify, NULL) == PN_OK && !memcmp(pixels, output, 684u * 1216u / 2u) &&
                got.text.end == 200);
     }

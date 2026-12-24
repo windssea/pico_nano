@@ -85,3 +85,6 @@ void pn_epub_reader_index(pn_epub_reader_t *,pn_page_index_t *);
 pn_status_t pn_epub_reader_index_step(pn_epub_reader_t *,pn_book_index_state_t *);
 /// 归还整书编译候选，保留已提交游标和正文。/ Release the compiler candidate, retaining committed cursors and body.
 void pn_epub_reader_index_abort(pn_epub_reader_t *);
+
+/// 包含仍未排好的后继页。/ Includes successors awaiting layout.
+bool pn_epub_reader_has_successor(const pn_epub_reader_t *);

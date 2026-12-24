@@ -10,6 +10,21 @@
  */
 #include "pn_storage.h"
 
+void pn_media_cache_changed(pn_media_t *media){
+    if(media && media->cache_serial!=UINT64_MAX)media->cache_serial++;
+}
+
+void pn_media_resume_changed(pn_media_t *media){
+    if(media && media->resume_serial!=UINT64_MAX)media->resume_serial++;
+}
+
+void pn_media_resume_writer(pn_media_t *media, bool active){
+    if(!media)return;
+    if(active)media->resume_writers++;
+    else if(media->resume_writers)media->resume_writers--;
+    pn_media_resume_changed(media);
+}
+
 void pn_media_init(pn_media_t *media) {
     if (media) *media=(pn_media_t){ .next_ticket=1 };
 }
@@ -38,6 +53,7 @@ pn_status_t pn_media_attach(pn_media_t *media, uint64_t media_id) {
     media->media_id=media_id;
     media->available=true;
     media->usb_pending=false;
+    pn_media_resume_changed(media);
     return PN_OK;
 }
 
@@ -53,6 +69,7 @@ pn_status_t pn_media_detach(pn_media_t *media) {
         return PN_LIMIT;
     }
     media->epoch++;
+    pn_media_resume_changed(media);
     return PN_OK;
 }
 
@@ -73,7 +90,8 @@ pn_status_t pn_media_acquire(pn_media_t *media, pn_media_access_t access, pn_med
         .epoch=media->epoch, .access=access };
     media->next_ticket=media->next_ticket==UINT64_MAX ? 0 : media->next_ticket+1;
     // 只有WRITE/USB可能替换源文件；身份备忘以此判定文件自校验后未被改动。/ Only WRITE/USB may replace source files; identity memos use this to know a file is untouched since verification.
-    if (access==PN_MEDIA_WRITE || access==PN_MEDIA_USB) media->writes++;
+    if (access==PN_MEDIA_WRITE || access==PN_MEDIA_USB){ media->writes++; pn_media_resume_changed(media); }
+    if(access!=PN_MEDIA_READ)pn_media_cache_changed(media);
     media->slots[free_slot]=acquired;
     *lease=acquired;
     return PN_OK;
@@ -88,6 +106,8 @@ pn_status_t pn_media_validate(const pn_media_t *media, const pn_media_lease_t *l
 pn_status_t pn_media_release(pn_media_t *media, pn_media_lease_t *lease) {
     int index=find_lease(media,lease);
     if (index<0) return PN_INVALID;
+    if(lease->access==PN_MEDIA_WRITE || lease->access==PN_MEDIA_USB)pn_media_resume_changed(media);
+    if(lease->access!=PN_MEDIA_READ)pn_media_cache_changed(media);
     media->slots[index]=(pn_media_lease_t){0};
     *lease=(pn_media_lease_t){0};
     return PN_OK;

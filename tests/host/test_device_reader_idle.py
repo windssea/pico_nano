@@ -65,7 +65,10 @@ static bool neighbor_pending;
 static pn_status_t index_step(app_t *a,pn_book_index_state_t *state){(void)a;state->pages=0;return PN_EMPTY;}
 #define pn_epub_app_index_step index_step
 #define pn_reader_app_index_step index_step
-#define pn_epub_app_recent_idle(...) PN_EMPTY
+static bool recent_due,writer;
+static unsigned recent_calls;
+#define pn_epub_app_recent_due(...) (recent_due && !writer)
+#define pn_epub_app_recent_idle(...) (recent_calls++,recent_due=false,PN_OK)
 #define pn_reader_app_recent_idle(...) PN_EMPTY
 static pn_status_t active_step(int action,uint64_t now){(void)action;(void)now;return PN_OK;}
 #define PN_APP_NEXT 1
@@ -97,6 +100,8 @@ int main(void){
     for(unsigned i=0;i<POWER_IDLE_ROUNDS;i++){owner_round();}
     assert(!product_held);
     cancelled=true;assert(!tick_reader_background(now_ms()));cancelled=false;
+    recent_due=true;writer=true;owner_round();assert(!recent_calls && recent_due);
+    writer=false;neighbor_pending=true;owner_round();assert(recent_calls==1 && !recent_due);
     reader_turn_pending=true;assert(tick_reader_background(now_ms()));
     puts("reader idle: slow EMPTY releases max lock, completed batched work reacquires it, cancellation/navigation gates retained");return 0;
 }

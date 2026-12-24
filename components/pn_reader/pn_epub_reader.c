@@ -26,7 +26,7 @@ typedef struct {
     bool cache_enabled; ///< shadow预排禁用递归缓存 / Shadow prefetch disables recursive caching
     size_t ahead_warm; ///< 邻页替换后从零预热 / Start warming from zero after neighbor replacement
     pn_epub_page_job_t prefetch;pn_epub_page_t candidate; ///< 原池内未验证候选 / Unverified candidate in the original pool
-    pn_epub_location_t candidate_at,candidate_target;size_t candidate_chapters;bool prefetch_failed; ///< 跨轮目标与失败退路 / Target across ticks and failure fallback
+    pn_epub_location_t candidate_at,candidate_target;size_t candidate_chapters;size_t failed_free;bool prefetch_failed; ///< 跨轮目标与失败退路 / Target across ticks and failure fallback
 } reader_t;
 static void cached_free(pn_epub_page_t *page){pn_free(page->nodes);pn_free(page->images);pn_free(page->links);*page=(pn_epub_page_t){0};}
 static size_t neighbor_bytes(void *ctx){reader_t *r=ctx;return pn_alloc_size(r->ahead.nodes)+pn_alloc_size(r->ahead.images)+pn_alloc_size(r->ahead.links)+pn_alloc_size(r->behind.nodes)+pn_alloc_size(r->behind.images)+pn_alloc_size(r->behind.links)+pn_alloc_size(r->candidate.nodes)+pn_alloc_size(r->candidate.images)+pn_alloc_size(r->candidate.links);}
@@ -169,8 +169,14 @@ void pn_epub_reader_close(pn_epub_reader_t *handle){if(handle && handle->impl){r
 /// 邻页基准：待确认页（面板扫描期间）优先，否则已显示页；只读，不改提交状态。
 /// Neighbor base: the pending page (during a panel scan) first, else the visible page; read-only, never changing committed state.
 static const pn_epub_reader_anchor_t *neighbor_base(const reader_t *r){return r->preparing?&r->pending.anchor:r->has_visible?&r->visible:NULL;}
+bool pn_epub_reader_has_successor(const pn_epub_reader_t *handle){
+    const reader_t *r=handle?handle->impl:NULL;
+    const pn_epub_reader_anchor_t *base=r?neighbor_base(r):NULL;
+    return base && base->has_next;
+}
 bool pn_epub_reader_next_ready(const pn_epub_reader_t *handle){const reader_t *r=handle?handle->impl:NULL;const pn_epub_reader_anchor_t *base=r?neighbor_base(r):NULL;return base && base->has_next && r->ahead.valid && same_location(&r->ahead_target,&base->next);}
-bool pn_epub_reader_next_pending(const pn_epub_reader_t *handle){const reader_t *r=handle?handle->impl:NULL;const pn_epub_reader_anchor_t *base=r?neighbor_base(r):NULL;return base && base->has_next && !r->prefetch_failed && !pn_epub_reader_next_ready(handle);}
+bool pn_epub_reader_next_pending(const pn_epub_reader_t *handle){const reader_t *r=handle?handle->impl:NULL;const pn_epub_reader_anchor_t *base=r?neighbor_base(r):NULL;return base && base->has_next && (!r->prefetch_failed || !same_location(&r->candidate_target,&base->next) ||
+    (pn_pool_available(r->pool)>r->failed_free && pn_pool_available(r->pool)-r->failed_free>=65536)) && !pn_epub_reader_next_ready(handle);}
 pn_status_t pn_epub_reader_visit_next(pn_epub_reader_t *handle,pn_epub_next_fn visit,void *ctx){
     if(!handle || !handle->impl || !visit)return PN_INVALID;
     reader_t *r=handle->impl;const pn_epub_reader_anchor_t *base=neighbor_base(r);
@@ -184,7 +190,11 @@ static pn_status_t pn_epub_reader_prefetch_impl(pn_epub_reader_t *handle){
     reader_t *r=handle->impl;const pn_epub_reader_anchor_t *base=neighbor_base(r);if(!base || !base->has_next)return PN_EMPTY;
     if(r->ahead.valid && same_location(&r->ahead_target,&base->next))return PN_EMPTY;
     if(!same_location(&r->candidate_target,&base->next)){prefetch_abort(r);r->prefetch_failed=false;r->candidate_target=base->next;r->candidate_at=base->next;}
-    if(r->prefetch_failed)return PN_EMPTY;
+    if(r->prefetch_failed){
+        // 空闲调用方先查 pending；显式调用仍可在一次性失败后重试。/ Idle callers gate on pending, explicit requests may retry transient failures.
+        if(r->failed_free==SIZE_MAX)return PN_EMPTY;
+        r->prefetch_failed=false;
+    }
     // 邻页优先；连续编译可能仍pin同一模型，开始实际预排前先归还，避免互等。/ Neighbors take priority: release a continuous compiler's model pin before actual prefetch work to avoid mutual waiting.
     pn_epub_reader_index_abort(handle);
     pn_status_t status;
@@ -210,8 +220,8 @@ static pn_status_t pn_epub_reader_prefetch_impl(pn_epub_reader_t *handle){
     if(status==PN_OK)status=anchor_page(r,r->candidate_at.path,&r->candidate,&prepared);
     if(status==PN_OK)status=pn_cancel_checkpoint();
     if(status==PN_OK){cached_free(&r->ahead);r->ahead=r->candidate;r->ahead.candidate_limit=0;r->candidate=(pn_epub_page_t){0};r->ahead_anchor=prepared;r->ahead_target=r->candidate_target;r->ahead_warm=0;}
-    else r->prefetch_failed=status!=PN_NO_MEMORY && status!=PN_CANCELLED && status!=PN_BUSY;
-    prefetch_abort(r);return status;
+    else r->prefetch_failed=status!=PN_CANCELLED && status!=PN_BUSY;
+    prefetch_abort(r);r->failed_free=status==PN_NO_MEMORY?pn_pool_available(r->pool):SIZE_MAX;return status;
 }
 typedef enum { PREFETCH_IDLE, PREFETCH_NEXT } prefetch_caller_t;
 static pn_status_t prefetch_step(pn_epub_reader_t *handle,prefetch_caller_t caller){
@@ -249,13 +259,15 @@ pn_status_t pn_epub_reader_warm_next(pn_epub_reader_t *handle,pn_epub_warm_fn wa
     for(size_t i=0;i<budget && r->ahead_warm<r->ahead.count;i++){
         s=pn_cancel_checkpoint();if(s==PN_OK)s=pn_epub_spine_find(r->epub,r->ahead_anchor.begin.path,&ordinal);if(s!=PN_OK)break;
         s=warm(ctx,&r->ahead.nodes[r->ahead_warm]);
-        if(s==PN_NO_MEMORY){r->ahead_warm=r->ahead.count;s=PN_EMPTY;break;}if(s!=PN_OK && s!=PN_EMPTY)break;r->ahead_warm++;
+        if(s==PN_NO_MEMORY){r->ahead_warm=r->ahead.count;s=PN_EMPTY;break;}if(s!=PN_OK && s!=PN_EMPTY){if(s!=PN_CANCELLED)r->ahead_warm=r->ahead.count;break;}r->ahead_warm++;
     }
     pn_cache_unpin(&r->cache);return s;
 }
 static pn_status_t prepare_impl(pn_epub_reader_t *handle,pn_read_intent_t intent,const pn_epub_location_t *jump,pn_epub_reader_receipt_t *out,bool yielding){
     if(!handle || !handle->impl || !out || intent<PN_READ_FIRST || intent>PN_READ_JUMP)return PN_INVALID;
     reader_t *r=handle->impl;if(r->preparing)return PN_BUSY;if(!r->next_ticket)return PN_LIMIT;
+    // 后台 OOM 只抑制重复投机，显式 NEXT 必须能用前台保留量。/ Background OOM suppresses speculation only, never foreground NEXT with its reserve.
+    if(intent==PN_READ_NEXT && r->prefetch_failed && r->failed_free!=SIZE_MAX)r->prefetch_failed=false;
     // 同目标NEXT接续已完成的校验工作，避免新输入丢弃候选后整章重读；取消仍不提交页面。/ A matching NEXT continues validated work instead of discarding and rereading the chapter; cancellation still commits no page.
     if(intent==PN_READ_NEXT && r->has_visible && ((yielding && r->visible.has_next && !r->prefetch_failed) || ((r->prefetch.impl || r->candidate.valid) && same_location(&r->candidate_target,&r->visible.next)))){
         pn_status_t s;do{s=prefetch_step(handle,PREFETCH_NEXT);}while(!yielding && s==PN_BUSY);
@@ -402,7 +414,7 @@ pn_status_t pn_epub_reader_complete(pn_epub_reader_t *handle,const pn_epub_reade
     pn_cancel_scope_t shield;pn_cancel_enter(&shield,NULL,NULL);
     pn_status_t status=complete_impl(handle,receipt,success,now);pn_cancel_leave(&shield);return status;
 }
-void pn_epub_reader_trim(pn_epub_reader_t *handle){if(handle && handle->impl){reader_t *r=handle->impl;prefetch_abort(r);cached_free(&r->ahead);cached_free(&r->behind);}}
+void pn_epub_reader_trim(pn_epub_reader_t *handle){if(handle && handle->impl){reader_t *r=handle->impl;if(pn_cache_owner_protected(r->pool,&r->cache))return;prefetch_abort(r);cached_free(&r->ahead);cached_free(&r->behind);}}
 void pn_epub_reader_index(pn_epub_reader_t *handle,pn_page_index_t *index){if(handle && handle->impl)((reader_t *)handle->impl)->index=index;}
 
 void pn_epub_reader_index_abort(pn_epub_reader_t *handle){

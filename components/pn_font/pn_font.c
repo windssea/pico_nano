@@ -6,6 +6,7 @@
  * 冻结：字体源保持有效；owner串行使用；不写设置或硬件。
  * Frozen: font source remains valid; serialized owner calls; no settings or hardware writes.
  */
+#include "pn_dual_trace.h"
 #include "pn_profile.h"
 #include "pn_mem_attr.h"
 #include "pn_font.h"
@@ -80,9 +81,12 @@ static pn_status_t builtin_read(void *,uint64_t,uint8_t *,size_t,size_t *);
 #define BMP_BUDGET (704u*1024u)
 #define BMP_ENTRY_MAX (64u*1024u)
 typedef struct {uint32_t cp;uint16_t pixels;uint8_t state;int32_t advance;} adv_t; ///< state 0空槽 1有字 2缺字 / 0 empty slot, 1 present, 2 missing
-typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width,rows;uint32_t age;uint16_t older,newer;uint8_t data[];} bmp_t;
+typedef struct {uint32_t cp;uint8_t pixels,clarity;int8_t delta,weight;int left,top;uint16_t width:14,format:2;uint16_t rows;uint32_t age;uint16_t older,newer;uint8_t data[];} bmp_t;
 typedef struct {
     pn_pool_t *pool;
+#if PN_DUAL_DIAG
+    unsigned face_id; ///< 会话匿名引擎号 / Anonymous session engine number
+#endif
     pn_cache_owner_t cache; ///< 字形借用保护 / Glyph borrowing protection
     struct FT_MemoryRec_ memory;
     FT_Library library;
@@ -177,7 +181,9 @@ static pn_status_t result(engine_t *e,FT_Error error) {
 /// 仅回收本face的可重建字形；回退引擎独立注册。/ Reclaim only this face's rebuildable glyphs; fallback engines register independently.
 static size_t glyph_bytes(void *ctx){return ((engine_t *)ctx)->cache_bytes;}
 static void *glyph_alloc(engine_t *e,size_t bytes){void *p=pn_cache_alloc(e->pool,PN_CACHE_GLYPH,PN_MEM_FONT,bytes);e->cache_bytes+=pn_alloc_size(p);return p;}
-static void glyph_drop(void *ctx){engine_t *e=ctx;if(e->bmp){for(unsigned i=0;i<e->bmp_slots;i++)pn_free(e->bmp[i]);pn_free(e->bmp);e->bmp=NULL;e->bmp_slots=0;}pn_free(e->adv);e->adv=NULL;e->adv_slots=0;e->bmp_bytes=0;e->cache_bytes=0;e->oldest=e->newest=0;}
+static void glyph_drop(void *ctx){engine_t *e=ctx;
+    PN_TRACE("PNDROP %u reclaimed\n",e->face_id);
+    if(e->bmp){for(unsigned i=0;i<e->bmp_slots;i++)pn_free(e->bmp[i]);pn_free(e->bmp);e->bmp=NULL;e->bmp_slots=0;}pn_free(e->adv);e->adv=NULL;e->adv_slots=0;e->bmp_bytes=0;e->cache_bytes=0;e->oldest=e->newest=0;}
 /// 八路组相联LRU时间戳，回绕时清零年龄。/ Eight-way set-associative LRU stamp, clearing ages on wrap.
 static uint32_t bitmap_stamp(engine_t *e){if(++e->bmp_clock)return e->bmp_clock;if(e->bmp)for(unsigned i=0;i<e->bmp_slots;i++)if(e->bmp[i])e->bmp[i]->age=0;return ++e->bmp_clock;}
 // 八路查找不变，跨组按使用顺序回收，避免字节预算先于槽位耗尽后永久拒绝新字。
@@ -206,7 +212,10 @@ static size_t glyph_trim(void *ctx,size_t target){
     if(pn_cache_owner_protected(e->pool,&e->cache))return 0;
     if(!target)return e->bmp_bytes;
     size_t before=e->bmp_bytes;
-    while(e->oldest && before-e->bmp_bytes<target)bitmap_remove(e,&e->bmp[e->oldest-1]);
+    while(e->oldest && before-e->bmp_bytes<target){
+        PN_TRACE("PNEVICT %u %u reclaimed\n",e->face_id,(unsigned)e->oldest-1);
+        bitmap_remove(e,&e->bmp[e->oldest-1]);
+    }
     return before-e->bmp_bytes;
 }
 static void bitmap_room(engine_t *e,size_t bytes){
@@ -238,6 +247,7 @@ static void bitmap_room(engine_t *e,size_t bytes){
         if(!victim->oldest)break;
         bmp_t **slot=&victim->bmp[victim->oldest-1];
         used-=pn_alloc_size(*slot);
+        PN_TRACE("PNEVICT %u %u %s\n",victim->face_id,(unsigned)(slot-victim->bmp),victim==e?"self_lru":"cross_face_lru");
         bitmap_remove(victim,slot);
     }
 }
@@ -263,7 +273,9 @@ pn_status_t pn_font_clarity(pn_font_t *font,int level){
 int pn_font_clarity_level(const pn_font_t *font){return font && font->impl?((const engine_t *)font->impl)->clarity:0;}
 void pn_font_close(pn_font_t *font) {
     if(!font || !font->impl)return;
-    engine_t *e=font->impl;pn_cache_detach(&e->cache);pn_font_trim(font);pn_font_close(&e->ui_fallback);
+    engine_t *e=font->impl;
+    PN_TRACE("PNFACE %u close\n",e->face_id);
+    pn_cache_detach(&e->cache);pn_font_trim(font);pn_font_close(&e->ui_fallback);
     if(e->face)FT_Done_Face(e->face);
     if(e->library)FT_Done_Library(e->library);
     pn_free(e);font->impl=NULL;font->pixels=0;
@@ -283,7 +295,13 @@ static pn_status_t pn_font_open_impl(pn_font_t *font,pn_pool_t *pool,const pn_te
     if(source->validate){pn_status_t s=source->validate(source->ctx);if(s!=PN_OK)return s;}
     // 所有文件字体共用源端缓存；未知/跨池源保留原读取路径。/ All file fonts share their source cache; unknown or cross-pool sources retain their existing read path.
     (void)pn_text_file_cache_font(source,pool);
-    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;e->resident_ui=!direct && (source->read_at==harmony_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at));
+    engine_t *e=pn_alloc_tagged(pool,PN_MEM_FONT,sizeof *e);if(!e)return PN_NO_MEMORY;memset(e,0,sizeof *e);e->pool=pool;e->source=*source;
+#if PN_DUAL_DIAG
+    static atomic_uint sequence;
+    e->face_id=atomic_fetch_add(&sequence,1)+1;
+    PN_TRACE("PNFACE %u open size=%llu direct=%d\n",e->face_id,(unsigned long long)source->size,direct);
+#endif
+    e->resident_ui=!direct && (source->read_at==harmony_ui_read || (system_source.ctx && source->ctx==system_source.ctx && source->read_at==system_source.read_at));
     e->bmp_budget=BMP_BUDGET;
     e->memory=(struct FT_MemoryRec_){e,allocate,release,resize};
     e->stream.size=(unsigned long)source->size;e->stream.descriptor.pointer=e;e->stream.read=stream_read;
@@ -348,6 +366,12 @@ static pn_status_t load(pn_font_t *font,uint32_t cp,bool render){
     if(s==PN_OK && render && e->adv){FT_Pos value=e->face->glyph->advance.x;if(value>=0 && value<=INT32_MAX){adv_t *set=e->adv+hash_key(cp,font->pixels,0)%(e->adv_slots/ADV_WAYS)*ADV_WAYS;unsigned i=0;for(;i<ADV_WAYS;i++)if(set[i].state && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels)break;advance_promote(set,i<ADV_WAYS?i:ADV_WAYS-1,(adv_t){cp,(uint16_t)font->pixels,1,(int32_t)value});}}
     pn_profile_observe(e?e->pool:NULL,render?"font.raster-load":"font.measure-load",s,end>=begin?end-begin:0,NULL);return s;
 }
+#ifndef PN_FONT_PACK
+#define PN_FONT_PACK 1
+#endif
+#ifndef PN_FONT_QUANT4
+#define PN_FONT_QUANT4 1
+#endif
 /// 墨水屏清晰度曲线：去掉覆盖率低于约6%的浅灰晕，部分覆盖的细笔画（楷体、宋体横画）按1-(1-t)²为主加深，满覆盖不变；只作用于新光栅，缓存保存曲线后的值。
 /// E-ink clarity curve: drop faint halos below about 6% coverage and darken partially covered thin strokes (Kai/Song hairlines) mainly by 1-(1-t)²; full coverage is unchanged. Applied to fresh rasters only, and caches hold the curved values.
 /// 0标准（上述）；1清晰：去晕门槛约9%，纯1-(1-t)²；2锐利：门槛约12%，1-(1-t)³；3黑白：覆盖约38%以上全黑，无灰边。
@@ -356,14 +380,21 @@ static uint8_t clarity_curve(unsigned level,unsigned c){
     if(level==3)return c>=96u?255u:0u;
     unsigned cut=level==0?16u:level==1?24u:32u;if(c<cut)return 0;
     unsigned t=(c-cut)*255u/(255u-cut),inverse=255u-t,curve=level==2?255u-inverse*inverse/255u*inverse/255u:255u-inverse*inverse/255u;
-    return (uint8_t)(level==0?(curve*3u+t)/4u:curve);
+    unsigned v=level==0?(curve*3u+t)/4u:curve;
+#if PN_FONT_PACK && PN_FONT_QUANT4
+    // 16阶精确4bpp量化：白底黑字/黑底白字/二值模式与原8位逐像素等价，灰字或非白底至多±1阶，缓存容量翻倍。
+    // Exact 16-level 4bpp quantization: bit-exact on black-on-white, white-on-black and binary modes; at most +-1 shade on gray ink or non-white backgrounds, doubling glyph cache capacity.
+    return (uint8_t)(((v+8u)/17u)*17u);
+#else
+    return (uint8_t)v;
+#endif
 }
 static void clarity(FT_Bitmap *b,unsigned level){
     static uint8_t tables[4][256] PN_EXT_BSS_ATTR;static bool ready_table;
     if(!ready_table){for(unsigned l=0;l<4u;l++)for(unsigned i=0;i<256u;i++)tables[l][i]=clarity_curve(l,i);ready_table=true;}
     const uint8_t *table=tables[level<4u?level:0u];
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || !b->buffer)return;
-    size_t pitch=(size_t)(b->pitch<0?-b->pitch:b->pitch);
+    size_t pitch=(size_t)(b->pitch<0?-(int64_t)b->pitch:b->pitch);
     for(unsigned y=0;y<b->rows;y++){uint8_t *row=b->buffer+(size_t)y*pitch;for(unsigned x=0;x<b->width;x++)row[x]=table[row[x]];}
 }
 /// 同一组按最近使用排列，复用原1024项内存，不增加时间戳。/ Keep each set in recency order within the original 1024 entries, without timestamps.
@@ -397,7 +428,13 @@ static pn_status_t advance_impl(void *ctx,uint32_t cp,int32_t *advance) {
     // 预取阶段或外置 CFF 界面字体（pn_widgets 量宽后随即按 delta=0 绘制）：单次轮廓加载同时填满字宽与零相位位图缓存，避免同一字形从 TF 卡重复读两次。
     // During prefetch or external CFF UI faces (pn_widgets draws immediately at delta=0 after measuring): one outline load populates both advance and delta=0 bitmap caches, halving TF font I/O.
     if((e->pool->speculative || (e->resident_ui && e->deep)) && e->adv && !e->warming && !tab){
+#if PN_DUAL_DIAG
+        const char *previous=pn_origin;pn_origin="width_warm";
+#endif
         pn_status_t warmed=pn_font_warm(font,cp,0);
+#if PN_DUAL_DIAG
+        pn_origin=previous;
+#endif
         if(warmed==PN_CANCELLED || warmed==PN_STALE_MEDIA || warmed==PN_STALE_JOB || warmed==PN_IO)return warmed;
         if(warmed==PN_OK || warmed==PN_EMPTY)for(unsigned i=0;i<ADV_WAYS;i++)if(set[i].state==1 && set[i].cp==cp && set[i].pixels==(uint16_t)font->pixels){adv_t value=set[i];advance_promote(set,i,value);*advance=value.advance;return PN_OK;}
     }
@@ -445,6 +482,39 @@ static int cell_baseline(const pn_font_t *font,int baseline,int bearing,int rows
     int y=baseline-bearing;
     return (y<top?top:y>bottom?bottom:y)+bearing;
 }
+enum { RAW8,DIRECT4,LUT4 };
+/// 第十七种覆盖值立即回退；启用16阶量化时曲线已保证17的倍数，直接走DIRECT4。
+/// Bail out on the seventeenth distinct coverage; when 16-level quantization is enabled, clarity() already emits multiples of 17 so take DIRECT4 directly.
+static unsigned packing(const FT_Bitmap *b,size_t pitch,uint8_t lut[16],uint8_t map[256]){
+    if(!PN_FONT_PACK)return RAW8;
+#if PN_FONT_QUANT4
+    (void)b;(void)pitch;(void)lut;(void)map;
+    return DIRECT4;
+#else
+    memset(map,255,256);unsigned n=0;bool direct=true;
+    for(unsigned y=0;y<b->rows;y++)for(unsigned x=0;x<b->width;x++){
+        unsigned c=b->buffer[y*pitch+x];
+        if(map[c]!=255)continue;
+        if(n==16)return RAW8;
+        if(c%17)direct=false;
+        lut[n]=(uint8_t)c;map[c]=(uint8_t)n++;
+    }
+    return direct?DIRECT4:(b->width/2*b->rows>16?LUT4:RAW8);
+#endif
+}
+static void cached_draw(pn_frame_t *frame,int64_t left,int64_t top,const bmp_t *b,pn_font_render_t mode,unsigned ink,bool slant,int baseline){
+    if(!b->format){composite(frame,left,top,b->width,b->rows,b->data,b->width,mode,ink,slant,baseline);return;}
+    size_t stride=(b->width+1u)/2;
+    const uint8_t *lut=b->format==LUT4?b->data:NULL,*src=b->data+(lut?16:0);
+    if(!slant)pn_font_composite_4bpp(frame,left,top,b->width,b->rows,src,stride,lut,mode==PN_FONT_BINARY,ink);
+    else for(unsigned y=0;y<b->rows;y++)
+        pn_font_composite_4bpp(frame,left+(baseline-top-y)/5,top+y,b->width,1,src+y*stride,stride,lut,mode==PN_FONT_BINARY,ink);
+}
+// 请求、实际槽号和计费可离线重放。/ Requests, physical slots and charges for offline replay.
+#define TRACE_GLYPH(result,b,index) PN_TRACE("PNGLYPH %s %llu %u %u %d %d %d %d %s %u %u %u %u %zu %zu\n", \
+    pn_origin?pn_origin:warm?"explicit_warm":"foreground",(unsigned long long)pn_anchor,e->face_id,(unsigned)cp, \
+    (int)font->pixels,(int)e->weight,(int)e->clarity,offset,result,(unsigned)(index),(unsigned)(b)->width, \
+    (unsigned)(b)->rows,(unsigned)(b)->format,pn_alloc_size(b),sizeof(bmp_t)+pn_alloc_overhead())
 static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32_t x_64,int baseline,pn_font_render_t mode,bool warm,bool slant) {
     pn_status_t cancel=pn_cancel_checkpoint();if(cancel!=PN_OK)return cancel;
     if(!font || !font->impl || (!warm && (!frame || !frame->pixels)) || (mode!=PN_FONT_GRAY && mode!=PN_FONT_BINARY))return PN_INVALID;
@@ -462,15 +532,21 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
             if(entry && entry->cp==cp && entry->pixels==font->pixels && entry->delta==offset && entry->weight==e->weight && entry->clarity==e->clarity){
                 pn_status_t checked=ready(e);if(checked!=PN_OK)return checked;
                 pn_cache_observe(e->pool,PN_CACHE_GLYPH,true);entry->age=bitmap_stamp(e);bitmap_touch(e,candidate);
+                TRACE_GLYPH("hit",entry,candidate-e->bmp);
                 baseline=cell_baseline(font,baseline,entry->top,entry->rows);
-                if(!warm)composite(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
+                if(!warm)cached_draw(frame,(int64_t)x_64/64+entry->left,(int64_t)baseline-entry->top,entry,mode,font->ink>15?15u:font->ink,slant,baseline);
                 return PN_OK;
             }
             if(!slot || (!entry && *slot) || (entry && *slot && entry->age<(*slot)->age))slot=candidate;
         }}
     pn_cache_observe(e->pool,PN_CACHE_GLYPH,false);
     // 连最小缓存头也容纳不了时不加载轮廓，避免低预算下反复做无用光栅。 / Avoid loading outlines when even a minimal cache header cannot fit, preventing futile low-budget rasterization.
-    if(warm && (!slot || !cache_allowed(e,sizeof(bmp_t))))return PN_EMPTY;
+    if(warm && (!slot || !cache_allowed(e,sizeof(bmp_t)))){
+        PN_TRACE("PNGLYPH %s %llu %u %u %d %d %d %d not_inserted 0 0 0 0 0 %zu\n",
+            pn_origin?pn_origin:"explicit_warm",(unsigned long long)pn_anchor,e->face_id,(unsigned)cp,
+            (int)font->pixels,(int)e->weight,(int)e->clarity,offset,sizeof(bmp_t)+pn_alloc_overhead());
+        return PN_EMPTY;
+    }
     FT_Vector delta={offset,0};FT_Set_Transform(e->face,NULL,&delta);
     pn_status_t s=load(font,cp,true);FT_Set_Transform(e->face,NULL,NULL);
     if(s==PN_EMPTY){pn_font_t *fallback;s=ui_fallback(font,&fallback);if(s!=PN_OK)return s;fallback->ink=font->ink;return warm?pn_font_warm(fallback,cp,x_64):slant?pn_font_draw_slanted(fallback,frame,cp,x_64,baseline,mode,e->warming):pn_font_draw(fallback,frame,cp,x_64,baseline,mode);}
@@ -479,17 +555,20 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     if(!b->width || !b->rows){
         // 空白字形也记住，免得再加载一遍。/ Remember blank glyphs too so they are not loaded again.
         bmp_t *blank=slot && cache_allowed(e,sizeof *blank)?glyph_alloc(e,sizeof *blank):NULL;
-        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};bitmap_remove(e,slot);*slot=blank;e->bmp_bytes+=pn_alloc_size(blank);bitmap_touch(e,slot);}
+        if(blank){*blank=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.age=bitmap_stamp(e)};TRACE_GLYPH(*slot?"set_conflict":"insert",blank,slot-e->bmp);bitmap_remove(e,slot);*slot=blank;e->bmp_bytes+=pn_alloc_size(blank);bitmap_touch(e,slot);}
         return PN_OK;
     }
     if(b->pixel_mode!=FT_PIXEL_MODE_GRAY || b->num_grays!=256 || b->width>512 || b->rows>512 || !b->buffer)return PN_LIMIT;
     int64_t pitch=b->pitch;if(pitch<0)pitch=-pitch;
-    if(pitch<b->width)return PN_CORRUPT;
+    if(pitch<b->width || (uint64_t)pitch>SIZE_MAX/b->rows)return PN_CORRUPT;
     clarity(b,(unsigned)e->clarity);
     baseline=cell_baseline(font,baseline,glyph->bitmap_top,(int)b->rows);
     int64_t left=(int64_t)x_64/64+glyph->bitmap_left,top=(int64_t)baseline-glyph->bitmap_top;
     // 先画再缓存；缓存失败（预算或内存）只是下次重新渲染，不影响本次结果。/ Draw first, then cache; a failed insert only means re-rendering next time and never changes this result.
-    size_t bytes=(size_t)b->width*b->rows;
+    uint8_t lut[16]={0},map[256];
+    unsigned format=slot?packing(b,(size_t)pitch,lut,map):RAW8;
+    size_t stride=format?(b->width+1u)/2:b->width,palette=format==LUT4?16:0;
+    size_t bytes=stride*b->rows+palette;
     bmp_t *entry=NULL;
     if(slot && bytes<=BMP_ENTRY_MAX){
         size_t charge=bytes+sizeof *entry+pn_alloc_overhead();
@@ -499,11 +578,26 @@ static pn_status_t draw_impl(pn_font_t *font,pn_frame_t *frame,uint32_t cp,int32
     }
     if(entry){
         *entry=(bmp_t){.cp=cp,.pixels=font->pixels,.clarity=e->clarity,.delta=offset,.weight=e->weight,.left=glyph->bitmap_left,.top=glyph->bitmap_top,.width=b->width,.rows=b->rows,.age=bitmap_stamp(e)};
-        for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;memcpy(entry->data+(size_t)y*b->width,b->buffer+row*(size_t)pitch,b->width);}
+        entry->format=format;
+        if(palette)memcpy(entry->data,lut,palette);
+        for(unsigned y=0;y<b->rows;y++){
+            const uint8_t *src=b->buffer+(b->pitch>=0?y:b->rows-1-y)*(size_t)pitch;
+            uint8_t *dst=entry->data+palette+y*stride;
+            if(!format){memcpy(dst,src,stride);continue;}
+            for(unsigned x=0;x<b->width;x+=2){
+                unsigned lo=format==DIRECT4?src[x]/17:map[src[x]];
+                unsigned hi=x+1==b->width?0:format==DIRECT4?src[x+1]/17:map[src[x+1]];
+                dst[x/2]=(uint8_t)(lo|(hi<<4));
+            }
+        }
+        TRACE_GLYPH(*slot?"set_conflict":"insert",entry,slot-e->bmp);
         bitmap_remove(e,slot);
         *slot=entry;e->bmp_bytes+=pn_alloc_size(entry);bitmap_touch(e,slot);
-        if(!warm)composite(frame,left,top,entry->width,entry->rows,entry->data,entry->width,mode,font->ink>15?15u:font->ink,slant,baseline);
+        if(!warm)cached_draw(frame,left,top,entry,mode,font->ink>15?15u:font->ink,slant,baseline);
     }else{
+        PN_TRACE("PNGLYPH %s %llu %u %u %d %d %d %d not_inserted 0 %u %u %u 0 %zu\n",
+            pn_origin?pn_origin:warm?"explicit_warm":"foreground",(unsigned long long)pn_anchor,e->face_id,(unsigned)cp,
+            (int)font->pixels,(int)e->weight,(int)e->clarity,offset,b->width,b->rows,format,sizeof(bmp_t)+pn_alloc_overhead());
         if(warm)return PN_EMPTY;
         // 不入缓存：按FreeType位图直接叠加（行序按pitch符号处理）。/ Not cached: composite straight from the FreeType bitmap, honoring the sign of the pitch.
         for(unsigned y=0;y<b->rows;y++){size_t row=b->pitch>=0?y:b->rows-1-y;composite(frame,left,top+y,b->width,1,b->buffer+row*(size_t)pitch,(size_t)pitch,mode,font->ink>15?15u:font->ink,slant,baseline);}

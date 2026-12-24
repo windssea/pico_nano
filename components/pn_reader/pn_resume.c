@@ -2,6 +2,7 @@
  * 中文：无损逐行续读包与内部可信摘要；缓存不是用户进度。/ English: lossless row-wise resume packets and internal trusted digests;
  * caches never own user progress. */
 #define _POSIX_C_SOURCE 200809L
+#include "pn_body_render.h"
 #include "pn_resume.h"
 #include "pn_epub_progress.h"
 #include "pn_cache_file.h"
@@ -29,6 +30,12 @@
 #else
 #define rstat stat
 #endif
+#ifndef PN_FONT_PACK
+#define PN_FONT_PACK 1
+#endif
+#ifndef PN_FONT_QUANT4
+#define PN_FONT_QUANT4 1
+#endif
 typedef struct {
     pn_pool_t *pool;
     pn_media_t *media, *state;
@@ -36,6 +43,10 @@ typedef struct {
     pn_book_id_t book, key, hash, old;
     char directory[384], roots[384], path[384], tmp[384], bak[384], root[384], rtmp[384], rbak[384];
     FILE *file;
+    uint8_t *buffer; ///< 写入与读回复用 / Shared by staging and readback
+    uint32_t stored_tag,stored_format; ///< 待提交位置 / Pending position
+    size_t buffered; ///< 尚未提交的尾段 / Unflushed tail
+    struct exclusion *negative; ///< 按需两个槽 / Two slots on demand
     pn_identity_job_t digest;
     pn_cache_commit_t commit;
     pn_reading_admission_t admission; ///< 分步计费与清理，提交前必须完成 / Stepped accounting and cleanup required before writing
@@ -49,7 +60,7 @@ typedef struct {
     uint32_t decoded_crc;
     size_t decoded_size;
     uint8_t previous[ROW_MAX];
-    bool owned, root_owned;
+    bool owned, root_owned, resume_writer_held;
     uint8_t write_slot; ///< 取消时还原对应待写资格，不改变磁盘格式 / Restore the matching dirty flag on cancellation, without changing disk format
 } resume_t;
 void pn_resume_space_ports(pn_resume_space_fn tf,pn_resume_space_fn state,void *ctx) {
@@ -173,7 +184,11 @@ pn_status_t pn_resume_bind(pn_resume_t *h, pn_pool_t *pool, pn_media_t *media, c
         return PN_EMPTY;
     uint8_t key[324] = {0};
     memcpy(key, layout->sha256, 32);
-    memcpy(key + 32, "PN-resume-render-2", 18);
+    // 区分整像素对齐与16阶4bpp量化的绘制键，防止跨模式命中旧像素帧。/ Separate render keys across snap and 16-level 4bpp quantization so stale frames safely miss.
+    const char *render_tag=(PN_FONT_PACK && PN_FONT_QUANT4)
+        ?(PN_BODY_SNAP?"PN-resume-render-5":"PN-resume-render-6")
+        :(PN_BODY_SNAP?"PN-resume-render-3":"PN-resume-render-4");
+    memcpy(key + 32, render_tag, 18);
     // 含图片策略、去上下栏及四周边距/背景边距的完整绘制键；启用标题样式时跳过标题阅读线。
     // Complete render key covering image policy, bar visibility, body/background margins, and heading guide suppression.
     key[50] = (style->vertical?224u:0u) | style->hide_images | (style->hide_bars ? 2u : 0u) | ((style->reading_line && style->chapter_style) ? 4u : 0u);
@@ -376,6 +391,34 @@ static pn_status_t decode(resume_t *r, pn_frame_t *out, uint32_t *checksum) {
     *checksum = r->decoded_crc;
     return checked(r);
 }
+/// 绑定对象独占 book/key/双卷租约，摘要碰撞只会回退完整读取。/ Binding owns book/key and both leases. Digest collisions only force a full read.
+typedef struct exclusion {
+    uint64_t tf,state; ///< 双卷变更序号 / Both mutation serials
+    uint32_t tags[2]; ///< 主备位置，仅用于排除 / Primary and backup positions, exclusion only
+    unsigned count,format; ///< 已知位置数与格式 / Known positions and format
+} exclusion_t;
+static uint32_t position_tag(const pn_resume_page_t *p){
+    if(p->format==1)return pn_crc32_update(0,(const uint8_t *)&p->text.begin,sizeof p->text.begin);
+    const pn_epub_location_t *v=&p->epub.begin;
+    uint32_t c=pn_crc32_update(0,(const uint8_t *)v->path,strlen(v->path));
+    c=pn_crc32_update(c,(const uint8_t *)&v->position.element,sizeof v->position.element);
+    c=pn_crc32_update(c,(const uint8_t *)&v->position.offset,sizeof v->position.offset);
+    return pn_crc32_update(c,(const uint8_t *)&v->position.run,sizeof v->position.run);
+}
+static bool unchanged(resume_t *r,const exclusion_t *e){
+    if(!e || e->tf==UINT64_MAX || e->state==UINT64_MAX || e->tf!=r->media->resume_serial || e->state!=r->state->resume_serial)return false;
+    if(r->media->resume_writers || r->state->resume_writers)return false;
+    return true;
+}
+static void publish(resume_t *r,unsigned slot,exclusion_t e){
+    if(!unchanged(r,&e) || checked(r)!=PN_OK)return;
+    if(!r->negative){
+        r->negative=pn_alloc_optional(r->pool,PN_MEM_INDEX,2*sizeof e);
+        if(!r->negative)return;
+        memset(r->negative,0,2*sizeof e);
+    }
+    r->negative[slot]=e;
+}
 pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t *wanted, pn_frame_t *out, pn_resume_page_t *page,
                            pn_status_t (*verify)(void *), void *ctx) {
     if (!h || !wanted || !page || slot > 1 || !frame_valid(out))
@@ -390,13 +433,21 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
         return s;
     if (!paths(r, slot))
         return PN_EMPTY;
+    exclusion_t *old=r->negative?r->negative+slot:NULL;
+    if(unchanged(r,old) && old->format==wanted->format){
+        bool possible=false;
+        for(unsigned i=0;i<old->count;i++)if(old->tags[i]==position_tag(wanted))possible=true;
+        if(!possible){pn_profile_observe(r->pool,"resume.miss.excluded",PN_EMPTY,0,NULL);return PN_EMPTY;}
+    }
+    exclusion_t evidence={.tf=r->media->resume_serial,.state=r->state->resume_serial,.format=wanted->format};
     if(wanted->format==2)pn_epub_progress_trace(r->pool,"resume.position.wanted",PN_OK,&r->book,&wanted->epub.begin,(int)slot,-1);
     pn_book_id_t roots[4];
     unsigned count = 0;
-    if (pn_reading_root_load(r->root,"PNRR",roots,r->pool,"resume.root")==PN_OK)
-        count = 2;
-    if (pn_reading_root_load(r->rbak,"PNRR",roots+count,r->pool,"resume.root")==PN_OK)
-        count += 2;
+    pn_status_t root=pn_reading_root_load(r->root,"PNRR",roots,r->pool,"resume.root");
+    if(root==PN_OK)count=2;
+    pn_status_t backup=pn_reading_root_load(r->rbak,"PNRR",roots+count,r->pool,"resume.root");
+    if(backup==PN_OK)count+=2;
+    bool complete=(root==PN_OK || root==PN_EMPTY) && (backup==PN_OK || backup==PN_EMPTY);
     if (!count) {
         pn_profile_observe(r->pool,"resume.miss.root-unavailable",PN_EMPTY,0,NULL);
         return PN_EMPTY;
@@ -406,11 +457,11 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
     const char *files[] = {r->path, r->bak};
     for (unsigned attempt = 0; attempt < 2; attempt++) {
         struct stat st;
-        if (rstat(files[attempt], &st) || !S_ISREG(st.st_mode) || st.st_size < RH || st.st_size > LIMIT)
-            continue;
+        if(rstat(files[attempt],&st)){if(errno!=ENOENT)complete=false;continue;}
+        if(!S_ISREG(st.st_mode) || st.st_size<RH || st.st_size>LIMIT){complete=false;continue;}
         r->file = fopen(files[attempt], "rb");
         if (!r->file) {
-            miss="resume.miss.packet-io";
+            complete=false;miss="resume.miss.packet-io";
             continue;
         }
         // 两字节行头与短行共享可选4KiB缓冲，避免TF逐行小读；失败保留原stdio路径，仍完整SHA/解码CRC。/ Share an optional 4 KiB buffer across short row headers/data, avoiding tiny TF reads; denial keeps stdio fallback with full SHA/decoded CRC.
@@ -425,8 +476,10 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
         bool valid = fread(r->header, 1, RH, r->file) == RH && !memcmp(r->header, "PNRS", 4) && get(r->header + 4, 4) == 1 &&
                      get(r->header + RH - 4, 4) == pn_crc32_update(0, r->header, RH - 4) && page_get(r, &candidate);
         miss="resume.miss.header";
+        if(!valid || !read_buffer)complete=false;
         if(valid){miss="resume.miss.layout";valid=!memcmp(r->header+8,r->book.sha256,32) && !memcmp(r->header+40,r->key.sha256,32) && candidate.format==wanted->format;}
         if (valid) {
+            evidence.tags[evidence.count++]=position_tag(&candidate);
             miss="resume.miss.position";
             valid = candidate.format == 1 ? candidate.text.begin == wanted->text.begin
                                           : pn_resume_location_equal(&candidate.epub.begin, &wanted->epub.begin);
@@ -434,7 +487,7 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
             if(candidate.format==2)pn_epub_progress_trace(r->pool,"resume.position.candidate",valid?PN_OK:PN_EMPTY,&r->book,&candidate.epub.begin,(int)slot,(int)attempt);
         }
         if (valid) {
-            miss="resume.miss.integrity";
+            complete=false;miss="resume.miss.integrity";
             pn_book_id_t hash = {0};
             // EPUB双锚点调用链较深，摘要工作区留在原池，申请失败只作未命中。/ Keep SHA workspace in the existing pool on the deep
             // EPUB-anchor call chain; allocation failure is a cache miss.
@@ -474,8 +527,7 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
             valid = s == PN_OK && crc == get(r->header + RH - 8, 4);
             pn_profile_observe(r->pool, "resume.decode", valid ? PN_OK : s == PN_OK ? PN_CORRUPT : s, pn_profile_time() - began, NULL);
         }
-        if (fclose(r->file))
-            valid = false;
+        if (fclose(r->file)){complete=false;valid=false;}
         r->file = NULL;
         pn_free(read_buffer);
         if (s == PN_CANCELLED || s == PN_STALE_MEDIA)
@@ -487,6 +539,7 @@ pn_status_t pn_resume_load(pn_resume_t *h, unsigned slot, const pn_resume_page_t
             return PN_OK;
         }
     }
+    if(complete)publish(r,slot,evidence);
     pn_profile_observe(r->pool,miss,PN_EMPTY,0,NULL);
     return PN_EMPTY;
 }
@@ -494,12 +547,17 @@ void pn_resume_abort(pn_resume_t *h) {
     if (!h || !h->impl)
         return;
     resume_t *r = h->impl;
-    if(r->phase)trace_write(r,"resume.write.aborted",PN_EMPTY);
+    if(r->phase){
+        pn_media_cache_changed(r->state);
+        pn_media_resume_changed(r->state);
+        trace_write(r,"resume.write.aborted",PN_EMPTY);
+    }
     pn_reading_store_admit_abort(&r->admission);
     pn_identity_job_close(&r->digest);
     if (r->file)
         fclose(r->file);
     r->file = NULL;
+    pn_free(r->buffer);r->buffer=NULL;r->buffered=0;
     pn_cache_commit_abort(&r->commit);
     if (r->owned && pn_media_validate(r->media, &r->writer) == PN_OK)
         (void)remove(r->tmp);
@@ -507,6 +565,11 @@ void pn_resume_abort(pn_resume_t *h) {
         (void)remove(r->rtmp);
     if (r->writer.ticket)
         (void)pn_media_release(r->media, &r->writer);
+    if (r->resume_writer_held) {
+        pn_media_resume_writer(r->media, false);
+        pn_media_resume_writer(r->state, false);
+        r->resume_writer_held = false;
+    }
     if (r->borrow)
         pn_cache_unpin(r->borrow);
     r->borrow = NULL;
@@ -518,6 +581,7 @@ void pn_resume_abort(pn_resume_t *h) {
 void pn_resume_close(pn_resume_t *h) {
     if (h) {
         pn_resume_abort(h);
+        if(h->impl)pn_free(((resume_t *)h->impl)->negative);
         pn_free(h->impl);
         h->impl = NULL;
     }
@@ -554,6 +618,10 @@ pn_status_t pn_resume_begin(pn_resume_t *h, unsigned slot, const pn_resume_page_
     // 临时写冲突仍可重试，不能误记为当前页已处理。/ A transient writer conflict remains retryable, never a completed current-page attempt.
     if (s != PN_OK)
         return s==PN_BUSY?PN_BUSY:PN_EMPTY;
+    pn_media_cache_changed(r->state);
+    pn_media_resume_writer(r->media, true);
+    pn_media_resume_writer(r->state, true);
+    r->resume_writer_held = true;
     memset(r->header, 0, RH);
     memcpy(r->header, "PNRS", 4);
     put(r->header + 4, 1, 4);
@@ -568,6 +636,7 @@ pn_status_t pn_resume_begin(pn_resume_t *h, unsigned slot, const pn_resume_page_
     r->size = RH;
     r->crc = 0;
     r->phase = 1;
+    r->stored_tag=position_tag(page);r->stored_format=page->format;
     r->write_slot = (uint8_t)slot;
     if(page->format==2)pn_epub_progress_trace(r->pool,"resume.write.begin",PN_OK,&r->book,&page->epub.begin,(int)slot,-1);
     r->old = (pn_book_id_t){0};
@@ -575,6 +644,18 @@ pn_status_t pn_resume_begin(pn_resume_t *h, unsigned slot, const pn_resume_page_
     if (trust_read(r, r->root, roots) || trust_read(r, r->rbak, roots))
         r->old = roots[0];
     return PN_OK;
+}
+static bool write_rows(resume_t *r,const uint8_t *src,size_t size){
+    if(!r->buffer)return fwrite(src,1,size,r->file)==size;
+    while(size){
+        size_t n=4096-r->buffered;if(n>size)n=size;
+        memcpy(r->buffer+r->buffered,src,n);r->buffered+=n;src+=n;size-=n;
+        if(r->buffered==4096){
+            if(fwrite(r->buffer,1,4096,r->file)!=4096)return false;
+            r->buffered=0;
+        }
+    }
+    return true;
 }
 pn_status_t pn_resume_step(pn_resume_t *h) {
     if (!pn_resume_pending(h))
@@ -608,6 +689,7 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
             break;
         }
         r->owned = true;
+        r->buffer=pn_alloc_optional(r->pool,PN_MEM_INDEX,4096);
         if (setvbuf(r->file, NULL, _IONBF, 0) || fwrite(r->header, 1, RH, r->file) != RH) {
             s = PN_IO;
             break;
@@ -633,7 +715,7 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
             used += n;
             r->crc = pn_crc32_update(r->crc, pixels, rb);
         }
-        if (fwrite(output, 1, used, r->file) != used)
+        if (!write_rows(r,output,used))
             s = PN_IO;
         else {
             r->size += used;
@@ -643,6 +725,8 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
         break;
     }
     case 4:
+        if(r->buffered && fwrite(r->buffer,1,r->buffered,r->file)!=r->buffered){s=PN_IO;break;}
+        r->buffered=0;
         r->expected = r->crc;
         put(r->header + RH - 8, r->crc, 4);
         put(r->header + RH - 4, pn_crc32_update(0, r->header, RH - 4), 4);
@@ -666,6 +750,7 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
             if (!r->file)
                 s = PN_IO;
             else {
+                if(r->buffer && setvbuf(r->file,(char *)r->buffer,_IOFBF,4096)){pn_free(r->buffer);r->buffer=NULL;}
                 r->offset = SIZE_MAX;
                 s = pn_identity_job_begin(&r->digest, r->pool, r, r->size, hash_read);
                 if (s == PN_OK)
@@ -767,6 +852,9 @@ pn_status_t pn_resume_step(pn_resume_t *h) {
             pn_profile_observe(r->pool, "resume.stored", PN_OK, 0, NULL);
             r->phase=0;
             pn_resume_abort(h);
+            struct stat st;
+            if(rstat(r->bak,&st) && errno==ENOENT && rstat(r->rbak,&st) && errno==ENOENT)
+                publish(r,r->write_slot,(exclusion_t){r->media->resume_serial,r->state->resume_serial,{r->stored_tag},1,r->stored_format});
             return PN_OK;
         }
         break;

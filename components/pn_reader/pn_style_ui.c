@@ -870,7 +870,12 @@ pn_status_t pn_style_ui_event(pn_style_ui_t *u,int command,uint64_t now,pn_reade
         }else if(pick==PN_STYLE_FONT_PREVIOUS || pick==PN_STYLE_FONT_NEXT){
             status=pn_style_font_picker_page(&u->font_picker,pick);
         }else if(pick>=PN_STYLE_FONT_BODY && pick<PN_STYLE_FONT_ROW+6){
-            status=pn_style_font_picker_select(&u->font_picker,&u->draft,u->quote_page,pick);
+            status=PN_OK;
+            for(unsigned attempt=0;attempt<2;attempt++){
+                if(pick>=PN_STYLE_FONT_ROW)status=u->epub?pn_epub_app_font_room(u->epub,attempt!=0):pn_reader_app_font_room(u->reader,attempt!=0);
+                if(status==PN_OK)status=pn_style_font_picker_select(&u->font_picker,&u->draft,u->quote_page,pick);
+                if(status!=PN_NO_MEMORY || pick<PN_STYLE_FONT_ROW)break;
+            }
             if(status==PN_OK){
                 pn_style_font_picker_labels(&u->font_picker,&u->draft);
                 pn_style_font_picker_close(&u->font_picker);u->font_picking=false;u->notice=NULL;
