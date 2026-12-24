@@ -629,13 +629,17 @@ int pn_w_segments_hit(unsigned count,int y,int height,int x,int hit_y){
     int fw=pn_ui_width();
     return pn_w_segments_hit_in(count,PN_UI_MARGIN,y,fw-2*PN_UI_MARGIN,height,x,hit_y);
 }
-pn_status_t pn_w_form_choice(pn_font_t *font,pn_frame_t *frame,pn_w_form_row_t row,const char *label,
-                            const char *const *choices,unsigned count,int selected){
+pn_status_t pn_w_form_choice_ex(pn_font_t *font,pn_frame_t *frame,pn_w_form_row_t row,const char *label,
+                               const char *const *choices,unsigned count,int selected,bool disabled){
     int original=font->pixels;
     pn_status_t s=pn_font_size(font,24);
-    if(s==PN_OK)s=pn_w_text_ex(font,frame,label,row.x,row.y+row.h/2+9,row.label_w-12,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(s==PN_OK)s=pn_w_segments_in(font,frame,choices,NULL,count,selected,row.x+row.label_w,row.y,row.w-row.label_w,row.h,false);
+    if(s==PN_OK)s=pn_w_text_ex(font,frame,label,row.x,row.y+row.h/2+9,row.label_w-12,PN_ALIGN_LEFT,disabled?PN_UI_DISABLED:PN_UI_INK,!disabled);
+    if(s==PN_OK)s=pn_w_segments_in(font,frame,choices,NULL,count,selected,row.x+row.label_w,row.y,row.w-row.label_w,row.h,disabled);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
+}
+pn_status_t pn_w_form_choice(pn_font_t *font,pn_frame_t *frame,pn_w_form_row_t row,const char *label,
+                            const char *const *choices,unsigned count,int selected){
+    return pn_w_form_choice_ex(font,frame,row,label,choices,count,selected,false);
 }
 int pn_w_form_choice_hit(pn_w_form_row_t row,unsigned count,int x,int y){
     return pn_w_segments_hit_in(count,row.x+row.label_w,row.y,row.w-row.label_w,row.h,x,y);

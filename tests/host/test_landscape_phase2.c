@@ -1017,7 +1017,13 @@ static void test_landscape_gestures_topbar_and_all_settings(pn_pool_t *pool, pn_
     assert(pn_settings_ui_hit(&sui,100,140)==-1 && pn_settings_ui_hit(&sui,888,140)==-1);
     assert(pn_settings_ui_hit(&sui,910,140)==PN_SETUI_FULL_REFRESH);
     assert(pn_settings_ui_hit(&sui,300,140)==PN_SETUI_LEVEL+1);
-    assert(pn_settings_ui_hit(&sui,1120,434)==PN_SETUI_ORIENT_LAND_L);
+    assert(pn_settings_ui_hit(&sui,310,280)==PN_SETUI_SAME_PAGE_PUSH && pn_settings_ui_hit(&sui,440,280)==PN_SETUI_SAME_PAGE_PUSH+1);
+    assert(pn_settings_ui_hit(&sui,340,354)==PN_SETUI_PUSH && pn_settings_ui_hit(&sui,720,354)==PN_SETUI_PUSH+2);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_SAME_PAGE_PUSH+1,noop_present,NULL)==PN_OK && pn_settings_same_page_push());
+    assert(pn_settings_ui_hit(&sui,340,354)==-1);
+    assert(pn_settings_ui_event(&sui,PN_SETUI_SAME_PAGE_PUSH,noop_present,NULL)==PN_OK && !pn_settings_same_page_push());
+    assert(pn_settings_ui_hit(&sui,340,354)==PN_SETUI_PUSH);
+    assert(pn_settings_ui_hit(&sui,1120,502)==PN_SETUI_ORIENT_LAND_L);
     assert(pn_settings_ui_event(&sui,PN_SETUI_BACK,noop_present,NULL)==PN_OK);
     assert(pn_settings_ui_event(&sui, PN_SETUI_LOCK, noop_present, NULL) == PN_OK);
     assert(pn_settings_ui_hit(&sui, 800, 370) == PN_SETUI_DOUBLE_TAP_WAKE);

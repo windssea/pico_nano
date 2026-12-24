@@ -764,7 +764,7 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     unsigned purpose=atomic_load(&turn_scope);
     if(lab)pn_device_ripple_scope(0x10000u+session);
     else if(!known || fast_turn || reading_exit || !atomic_load(&keep_candidates) || root_direction || atomic_load(&shelf_flip))pn_device_ripple_scope(0);
-    else if(purpose)pn_device_ripple_scope(purpose+pn_settings_white_push());
+    else if(purpose)pn_device_ripple_scope((purpose+pn_settings_white_push())|(pn_settings_same_page_push()?0x80000000u:0u));
 #endif
     if(profile==PN_REFRESH_GL16 && known && !changed.width && !atomic_load(&deep_clean_pending))return PN_OK;
     enum EpdDrawMode mode=(reading_exit || profile==PN_REFRESH_GC16)?MODE_GC16:MODE_GL16;
@@ -839,7 +839,9 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
     if(lab)ESP_LOGI(TAG,"lab group=%u rotation=%u stage=%u source=%s phases=%d skip=0",group,rotation,(unsigned)stage,lab_gc?"GC16":tick_group?"unaligned-37":"aligned",lab_gc?48:rippling?pn_device_ripple_ticks():0);
 #endif
     const bool body_push=body_refresh && !lab && rippling && white_push;
-    const bool body_follow=body_push && panel_deep_write;
+    // 直接/水波纹/扫描开启「当页补白」时每页追加；关闭时维持全刷/高清深墨后的首翻追加。
+    // Direct/ripple/scan append every turn when same-page push is on; when off, keep post-deep-write first-turn follow only.
+    const bool body_follow=body_push && (panel_deep_write || (!crisp_turn && pn_settings_same_page_push()));
     unsigned push=pn_settings_white_push();
     if(body_push){
         pn_device_ripple_body_push(push);
@@ -887,22 +889,39 @@ static pn_status_t present_panel(void *ctx,const pn_frame_t *frame,pn_refresh_t 
             uint64_t gl_end=now_ms();
 #endif
             bool needed=result==EPD_DRAW_SUCCESS && lab_valid && pn_device_ripple_follow_needed();
+            unsigned follow_frames=0;
             if(needed){
-                if(pn_device_ripple_follow_begin()){
-                    follow_ran=true;
-                    hardware.hl.waveform=&E0470_FOLLOW_WAVEFORM;
-                    read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);
-                    result=epd_hl_update_screen_full(&hardware.hl,MODE_DU,25);
-                    read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
-                }else if(lab_follow)lab_valid=false;
+                if(lab_follow){
+                    if(pn_device_ripple_follow_begin()){
+                        follow_ran=true;follow_frames=E0470_FOLLOW_FRAMES;
+                        hardware.hl.waveform=&E0470_FOLLOW_WAVEFORM;
+                        read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);
+                        result=epd_hl_update_screen_full(&hardware.hl,MODE_DU,25);
+                        read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
+                    }else lab_valid=false;
+                }else{
+                    // 正文跳过重复整屏差分与回写：单遍写有效行差分并直驱 4 相（3W+1H）原厂 FOLLOW 视图。
+                    // Skip redundant full-screen diff/memcpy for body turns: fill dirty rows directly and drive the borrowed 4-phase (3W+1H) factory FOLLOW view.
+                    const EpdWaveform *follow_wave=NULL;
+                    if(pn_device_ripple_follow_prepare(&E0470_FOLLOW_WAVEFORM,hardware.hl.difference_fb,
+                            hardware.hl.dirty_lines,hardware.hl.dirty_columns,&follow_wave)){
+                        follow_ran=true;follow_frames=PN_DEVICE_FOLLOW_BODY_PHASES;
+                        read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FAST);
+                        result=epd_draw_base(epd_full_screen(),hardware.hl.difference_fb,epd_full_screen(),
+                            MODE_PACKING_1PPB_DIFFERENCE|MODE_DU,25,
+                            hardware.hl.dirty_lines,hardware.hl.dirty_columns,follow_wave);
+                        read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
+                    }
+                }
             }else if(lab_follow && result!=EPD_DRAW_SUCCESS)lab_valid=false;
+            (void)follow_frames;
 #ifdef CONFIG_PN_TEST_CONSOLE
             if(lab_follow)ESP_LOGI(TAG,"lab group=%u gl37_ms=%llu follow_ms=%llu frames=%u status=%u",group,
                      (unsigned long long)(gl_end-gl_start),(unsigned long long)(follow_ran?now_ms()-gl_end:0),
-                     follow_ran?8u:0u,(unsigned)result);
-            else ESP_LOGI(TAG,"body_follow gl_ms=%llu follow_ms=%llu ran=%d status=%u",
+                     follow_frames,(unsigned)result);
+            else ESP_LOGI(TAG,"body_follow gl_ms=%llu follow_ms=%llu ran=%d frames=%u status=%u",
                      (unsigned long long)(gl_end-gl_start),(unsigned long long)(follow_ran?now_ms()-gl_end:0),
-                     (int)follow_ran,(unsigned)result);
+                     (int)follow_ran,follow_frames,(unsigned)result);
 #endif
         }
         (void)follow_ran;

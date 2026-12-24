@@ -5,6 +5,7 @@
 #include "sdkconfig.h"
 #endif
 #include "device_ripple.h"
+#include "e0470_epaper_waveform.h"
 #include <string.h>
 #include <stdatomic.h>
 #if defined(ESP_PLATFORM)
@@ -27,6 +28,7 @@ static struct {
     bool full,tick; ///< 全覆盖与原厂白拍 / Full coverage and factory white tick
     bool follow; ///< 本次首擦暂借候选位图 / Borrow the candidate bitmap for this first erase
     bool follow_any; ///< 本次首擦实际捕获到深墨转白像素 / Deep-ink erasures actually captured on this first erase
+    bool follow_direct; ///< 已由单遍掩码直填差分，选表时跳过整屏 follow_prepare / Diff already populated directly from push_pending; skip full follow_prepare on select
     bool lab,split_rows,descending; ///< 物理坐标递增时档位递减 / Levels decrease along the physical axis
     const EpdWaveformPhases *source;
     const pn_ripple_row_t *rows;
@@ -41,6 +43,12 @@ static const EpdWaveformPhases *carrier_ranges[1];
 static EpdWaveformMode carrier_mode;
 static const EpdWaveformMode *carrier_modes[1];
 static EpdWaveform carrier_wave;
+/// 只读借用原厂 FOLLOW 前 4 相（3W+1H）的轻量包装，不改写原厂表。/ Read-only 4-phase (3W+1H) wrapper borrowing vendor FOLLOW LUTs without mutation.
+static EpdWaveformPhases follow_phases;
+static const EpdWaveformPhases *follow_ranges[1];
+static EpdWaveformMode follow_mode;
+static const EpdWaveformMode *follow_modes[1];
+static EpdWaveform follow_wave;
 /// 残影账本：每像素1bit，按差分缓冲物理布局（行×列）。/ Ghost ledger: one bit per pixel in the difference buffer's physical layout (rows × columns).
 static uint8_t ghost[PN_RIPPLE_ROWS*PN_RIPPLE_COLUMNS/8] PN_EXT_BSS;
 /// 保留下一次扫描的补白候选，独立于维护账本。/ Next-scan candidates, separate from maintenance history.
@@ -232,6 +240,64 @@ bool pn_device_ripple_follow_begin(void){
     if(!pn_device_ripple_follow_needed())return false;
     active.mode=DU_TYPE;
     active.selected=false;
+    active.follow_direct=false;
+    return true;
+}
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "follow_nibble assumes little-endian byte order"
+#endif
+/// 4 位掩码展开为 4 个差分字节：0 -> 0xFF（保持），1 -> 0xFA（+3W 白推）。
+/// Expand 4 mask bits into 4 diff bytes: 0 -> 0xFF (hold), 1 -> 0xFA (+3W white push).
+static const uint32_t follow_nibble[16]={
+    0xFFFFFFFFu,0xFFFFFFFAu,0xFFFFFAFFu,0xFFFFFAFAu,
+    0xFFFAFFFFu,0xFFFAFFFAu,0xFFFAFAFFu,0xFFFAFAFAu,
+    0xFAFFFFFFu,0xFAFFFFFAu,0xFAFFFAFFu,0xFAFFFAFAu,
+    0xFAFAFFFFu,0xFAFAFFFAu,0xFAFAFAFFu,0xFAFAFAFAu,
+};
+bool pn_device_ripple_follow_prepare(const EpdWaveform *original,uint8_t *difference,bool *dirty_lines,uint8_t *dirty_columns,const EpdWaveform **waveform){
+    if(!pn_device_ripple_follow_needed() || active.lab || !original || !difference || !dirty_lines || !dirty_columns || !waveform)return false;
+    if(difference!=active.difference || ((uintptr_t)difference&15u))return false;
+    if(original->num_temp_ranges!=1 || !original->temp_intervals)return false;
+    const EpdWaveformPhases *src=e0470_waveform_phases(original,DU_TYPE);
+    if(!src || !src->luts || src->phase_times || src->phases<(int)PN_DEVICE_FOLLOW_BODY_PHASES)return false;
+    // 只读核验原厂表：0xFA 前 3 相推白(2)、第 3 相起全保持(0)，0xFF 前 4 相全保持(0)。
+    // Read-only verification of factory FOLLOW: 0xFA pushes white (2) on phases 0..2 and holds (0) thereafter; 0xFF holds (0) on phases 0..3.
+    for(int f=0;f<src->phases;f++){
+        int want=f<3?2:0;
+        if(e0470_phase_action(src,f,15,10)!=want)return false;
+    }
+    for(int f=0;f<(int)PN_DEVICE_FOLLOW_BODY_PHASES;f++){
+        if(e0470_phase_action(src,f,15,15)!=0)return false;
+    }
+    follow_phases=(EpdWaveformPhases){.phases=(int)PN_DEVICE_FOLLOW_BODY_PHASES,.luts=src->luts,.phase_times=src->phase_times};
+    follow_ranges[0]=&follow_phases;
+    follow_mode=(EpdWaveformMode){.type=DU_TYPE,.temp_ranges=1,.range_data=follow_ranges};
+    follow_modes[0]=&follow_mode;
+    follow_wave=(EpdWaveform){.num_modes=1,.num_temp_ranges=1,.mode_data=follow_modes,.temp_intervals=original->temp_intervals};
+    active.mode=DU_TYPE;
+    active.selected=false;
+    active.follow_direct=true;
+    enum { MASK_ROW_BYTES=PN_RIPPLE_COLUMNS/8u };
+    _Static_assert(MASK_ROW_BYTES%4u==0u,"row mask must be 32-bit aligned");
+    for(unsigned r=0;r<PN_RIPPLE_ROWS;r++){
+        const uint8_t *mask_row=push_pending+(size_t)r*MASK_ROW_BYTES;
+        uint32_t any=0;
+        for(unsigned w=0;w<MASK_ROW_BYTES/4u;w++){
+            uint32_t chunk;
+            memcpy(&chunk,mask_row+w*4u,sizeof chunk);
+            any|=chunk;
+        }
+        if(!any){dirty_lines[r]=false;continue;}
+        dirty_lines[r]=true;
+        uint32_t *dst=(uint32_t *)(difference+(size_t)r*PN_RIPPLE_COLUMNS);
+        for(unsigned b=0;b<MASK_ROW_BYTES;b++){
+            uint8_t m=mask_row[b];
+            dst[b*2u]=follow_nibble[m&15u];
+            dst[b*2u+1u]=follow_nibble[m>>4];
+        }
+    }
+    memset(dirty_columns,0xFF,PN_RIPPLE_COLUMNS/2u);
+    *waveform=&follow_wave;
     return true;
 }
 /// 同图重扫只改候选 FF，异常非对角项保持并判本轮无效；产品固定使用原厂 FOLLOW 0xFA(+3W)，实验室 B/C/D 分别使用 0xFC(2W)/0xFA(3W)/0xF8(4W)。
@@ -312,7 +378,7 @@ bool pn_device_ripple_begin_motion(unsigned motion,pn_device_ripple_memory_t *me
     bool changed_only=mode==GL16_TYPE || !ghost_all;
     if(changed_only)for(int f=0;f<source->phases;f++)for(int v=0;v<16;v++)carrier_luts[f][v][v/4]&=(uint8_t)~(3u<<(6-2*(v%4)));
     carrier_wave=(EpdWaveform){.num_modes=1,.num_temp_ranges=1,.mode_data=carrier_modes,.temp_intervals=original->temp_intervals};
-    active.lab=false;active.tick=false;active.follow=false;active.follow_any=false;active.rotation=0;active.full=false;active.flat=flat;active.white_push=white_push;
+    active.lab=false;active.tick=false;active.follow=false;active.follow_any=false;active.follow_direct=false;active.rotation=0;active.full=false;active.flat=flat;active.white_push=white_push;
     body_policy=0;
     active.source=source;active.rows=flat?NULL:memory->rows[direction];active.tables=memory->tables;active.difference=difference;
     active.selected=false;active.invalid=false;active.build=NULL;active.lookup=NULL;active.mode=mode;active.changed_only=changed_only;active.armed=true;
@@ -322,7 +388,7 @@ bool pn_device_ripple_select(int mode,pn_ripple_build_fn *build,pn_ripple_lookup
     if(!active.armed || active.selected || !build || !lookup || !*build || !*lookup || !(mode&PACKING_1PPB_DIFFERENCE) || (mode&0x3f)!=active.mode)return false;
     active.build=*build;active.lookup=*lookup;active.selected=true;
     if(active.mode==DU_TYPE){
-        follow_prepare((uint8_t *)active.difference);
+        if(!active.follow_direct)follow_prepare((uint8_t *)active.difference);
         *lookup=pn_device_pack_line;
         return true;
     }
@@ -334,7 +400,7 @@ bool pn_device_ripple_end(void){
     bool ok=active.armed && active.selected && !active.invalid && (!active.follow || !active.follow_any || active.mode==DU_TYPE);
     // 清残影成功清空账本；失败的扫描状态未知，下一次清整页。/ A successful clean empties the ledger; a failed scan leaves unknown state, so the next clean covers the page.
     if(ok && active.mode==GC16_TYPE)pn_device_ripple_ghost_clear();else if(!ok)pn_device_ripple_ghost_forget();
-    active.flat=false;active.white_push=false;active.follow=false;active.follow_any=false;active.tables=NULL;active.source=NULL;
+    active.flat=false;active.white_push=false;active.follow=false;active.follow_any=false;active.follow_direct=false;active.tables=NULL;active.source=NULL;
     active.armed=false;active.selected=false;active.build=NULL;active.lookup=NULL;active.rows=NULL;active.difference=NULL;
     return ok;
 }

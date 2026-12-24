@@ -24,10 +24,14 @@
 #define PN_SETUI_QUICK_OPEN 1200 ///< 首页配置 / Home shortcuts
 #define PN_SETUI_SCAN 1310 ///< 竖带扫描 / Vertical scan
 #define PN_SETUI_PUSH 1312 ///< 1312..1314 推荐、全白、自适应 / Recommended, full, adaptive
+#define PN_SETUI_SAME_PAGE_PUSH 1315 ///< 1315 关、1316 开：直接/水波纹/扫描每页当页补白 / 1315 off, 1316 on: same-page white-push for direct/ripple/scan
 /// 扫描覆盖：0 沿用原有翻页方式，1 扫描。/ Use the stored turn mode unless scan is selected.
 unsigned pn_settings_scan_enabled(void);
-/// 正文补白：0 推荐，1 全白，2 自适应。/ Reading push: recommended, full, adaptive.
+/// 正文次翻补白比例：0 推荐，1 全白，2 自适应。/ Reading next-turn push ratio: recommended, full, adaptive.
 unsigned pn_settings_white_push(void);
+/// 当页补白开关（直接/水波纹/扫描生效）：false 仅全刷后首翻当页补白，true 每页当页补白。
+/// Same-page white-push toggle (direct/ripple/scan): false for post-clean first turn only, true for every turn.
+bool pn_settings_same_page_push(void);
 #define PN_SETUI_LAB 1300 ///< 打开刷新实验室 / Open refresh lab
 #define PN_SETUI_LAB_MODE 1301 ///< 1301..1303 四档、文字、错行 / Four levels, text, staggered text
 #define PN_SETUI_LAB_GROUP 1308 ///< 切换实验 / Cycle experiments

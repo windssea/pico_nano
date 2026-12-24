@@ -67,7 +67,11 @@ with tempfile.TemporaryDirectory() as folder:
     out=run('settings,tap:100:230,tap:500:420,tap:180:560,tap:496:162,back,back,back,quit','--font-dir',str(fonts))
     assert 'settings closed request=527' in out and 'font_manage command=11' not in out and 'font_manage command=1 status=0' in out,out
     assert out.split('font_manage command=1 ')[1].count('settings command=1 status=0')==2,out
-    # 验证刷新周期、锁屏恢复和从持久配置读取新档位。/ Verify refresh policies, lock/wake and persisted levels.
+    # 验证刷新周期、当页补白与次翻补白联动、锁屏恢复和从持久配置读取新档位。/ Verify refresh policies, same-page push linkage, lock/wake and persisted levels.
+    out=run('settings,tap:100:726,tap:500:502,tap:340:658,back,back')
+    assert 'settings command=1316 status=0' in out and 'settings command=1313' not in out,out
+    out=run('settings,tap:100:726,tap:180:502,tap:340:658,back,back')
+    assert 'settings command=1315 status=0' in out and 'settings command=1313 status=0' in out,out
     out=run('settings,tap:100:726,tap:100:278,back,back,library,enter,next,previous,lock,lock,back')
     assert 'settings command=13 status=0 flags=208' in out and 'lock_preview wake status=0' in out,out
     out=run('settings,tap:100:726,tap:560:278,back,back')
@@ -139,9 +143,9 @@ with tempfile.TemporaryDirectory() as folder:
             return log
         port=b'684 1216'
         land=b'1216 684'
-        log=restart('tap:100:726,tap:342:850,tap:80:90,tap:180:686',port)
+        log=restart('tap:100:726,tap:342:904,tap:80:90,tap:180:686',port)
         assert 'settings command=1063 status=0' in log and not list(state.glob('display_orient.*')),log
-        restart('tap:100:726,tap:342:850,tap:480:686',port,1)
+        restart('tap:100:726,tap:342:904,tap:480:686',port,1)
         restart('tap:1076:476,tap:748:422',land,2)
         restart('tap:730:476,tap:748:422',land,0)
         log=restart('tap:100:407,tap:95:196,back,tap:80:20,tap:80:90',port)

@@ -12,8 +12,14 @@
 void pn_device_ripple_lab_columns(pn_orientation_t orientation,unsigned rotation,bool full,bool tick,bool follow);
 /// 本次首擦是否捕获到需当页轻补白的深墨像素。/ Whether this first erase captured deep-ink pixels needing same-turn follow push.
 bool pn_device_ripple_follow_needed(void);
+/// 正文当页轻补白借用的原厂 FOLLOW 相数：前 3 相白推 + 1 相归零保持，跳过余下 4 个冗余零相。
+/// Borrowed factory FOLLOW phases for body follow push: 3 white pulses + 1 zero-hold frame, skipping 4 redundant zero phases.
+#define PN_DEVICE_FOLLOW_BODY_PHASES 4u
 /// 首擦成功后切到同一事务的原厂 DU，结束时仍须调用 end。/ Switch to factory DU after successful erase, then end the same transaction.
 bool pn_device_ripple_follow_begin(void);
+/// 正文直接当页轻补白：单遍从候选位图填充差分缓冲与脏行标记，并借用原厂 FOLLOW 前 4 相只读波形（不改原表）。
+/// Direct body same-turn follow push: populate difference_fb and dirty_lines in one pass from push_pending and borrow a 4-phase read-only view of E0470_FOLLOW_WAVEFORM without modifying vendor tables.
+bool pn_device_ripple_follow_prepare(const EpdWaveform *original,uint8_t *difference,bool *dirty_lines,uint8_t *dirty_columns,const EpdWaveform **waveform);
 /// 实验室旧入口，等价于 pn_device_ripple_follow_begin。/ Legacy lab alias for pn_device_ripple_follow_begin.
 bool pn_device_ripple_lab_follow_begin(void);
 /// 正文使用推荐、全白或自适应。/ Recommended, full or adaptive reading push.

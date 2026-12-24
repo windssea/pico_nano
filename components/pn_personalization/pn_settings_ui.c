@@ -34,10 +34,15 @@
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
-/// 低两位选扫描，高位选补白，保留旧版 DREF 格式。/ Keep the DREF scan and white-push bit layout.
+/// 低两位选扫描，位 2..3 选次翻补白比例，位 4 选当页补白开关，沿用旧版 DREF 格式。
+/// Keep DREF layout: bits 0..1 scan, bits 2..3 next-turn push ratio, bit 4 same-page push toggle.
 static atomic_uchar refresh_options;
+static inline unsigned pack_refresh_options(unsigned scan,unsigned push,bool same_page){
+    return (scan&3u)|((push&3u)<<2)|(same_page?16u:0u);
+}
 unsigned pn_settings_scan_enabled(void){return atomic_load(&refresh_options)&3u;}
-unsigned pn_settings_white_push(void){return atomic_load(&refresh_options)>>2;}
+unsigned pn_settings_white_push(void){return (atomic_load(&refresh_options)>>2)&3u;}
+bool pn_settings_same_page_push(void){return (atomic_load(&refresh_options)&16u)!=0u;}
 /// 主题与刷新选项使用独立的双槽记录。/ Keep theme and refresh options in separate two-slot journals.
 static pn_status_t option_record(pn_media_t *state,const char *dir,bool save,unsigned value,bool theme){
     if(!state || !dir)return PN_UNSUPPORTED;
@@ -68,9 +73,9 @@ static pn_status_t option_record(pn_media_t *state,const char *dir,bool save,uns
         if(s==PN_OK)pn_w_set_theme((pn_theme_t)value);
         return s;
     }
-    if(s==PN_OK && ((value&3u)>2 || value>10))s=PN_CORRUPT;
-    // 旧诊断档 2 回退到扫描，保留高位补白偏好，读取不写盘。
-    // Map retired diagnostic mode 2 to scan without modifying push bits or writing on read.
+    if(s==PN_OK && ((value&3u)>2u || ((value>>2)&3u)>2u || (value&~0x1Fu)!=0u))s=PN_CORRUPT;
+    // 旧诊断档 2 回退到扫描，保留补白偏好与当页补白开关，读取不写盘。
+    // Map retired diagnostic mode 2 to scan while preserving push ratio and same-page toggle without writing on read.
     if(s==PN_OK && (value&3u)==2u)value=(value&~3u)|1u;
     if(s==PN_OK)atomic_store(&refresh_options,(unsigned char)value);
     return s;
@@ -180,18 +185,23 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
 #define FULL_X 456
 #define FULL_Y 144
 #define FULL_W (PN_UI_WIDTH-PN_UI_MARGIN-FULL_X)
-#define FULL_H 56
-#define LEVEL_Y 212
-#define LEVEL_H 92
-#define TURN_Y 368
-#define TURN_H 92
-#define EFFECT_Y 524
-#define EFFECT_H 76
-#define REF_TIP_Y 638
-#define REF_TIP_H 132
-#define ORIENT_GROUP_Y 808
-#define ORIENT_SEG_Y 822
-#define ORIENT_SEG_H 76
+#define FULL_H 52
+#define LEVEL_Y 208
+#define LEVEL_H 84
+#define TURN_Y 346
+#define TURN_H 76
+#define SAME_PUSH_GROUP_Y 458
+#define SAME_PUSH_Y 470
+#define SAME_PUSH_H 64
+#define SAME_PUSH_NOTE_Y 560
+#define PUSH_GROUP_Y 612
+#define PUSH_Y 624
+#define PUSH_H 68
+#define EFFECT_Y 746
+#define EFFECT_H 68
+#define ORIENT_GROUP_Y 856
+#define ORIENT_SEG_Y 870
+#define ORIENT_SEG_H 68
 /* 横屏设置一级页与屏幕刷新与方向页双栏坐标。/ Landscape Settings root and Screen Refresh & Orientation two-column coordinates. */
 #define LM_LEFT_X 32
 #define LM_RIGHT_X 620
@@ -202,9 +212,9 @@ uint64_t pn_settings_auto_lock_ms(uint16_t minutes){
 #define LM_BOT_GROUP_Y 410
 #define LM_BOT_CARD_Y 426
 #define LM_BOT_ROW_H 76
-enum { LR_FULL_X=900, LR_FULL_Y=116, LR_FULL_W=284, LR_FULL_H=64 };
+enum { LR_FULL_X=900, LR_FULL_Y=104, LR_FULL_W=284, LR_FULL_H=56, LR_SAME_SEG_W=260, LR_PUSH_SEG_W=572 };
 static pn_w_form_row_t refresh_row(int i){
-    return (pn_w_form_row_t){32,116+i*98,i==0?844:1152,64,216};
+    return (pn_w_form_row_t){32,104+i*74,i==0?844:1152,56,216};
 }
 /* 锁屏与唤醒页坐标（Tab 0：自动锁屏 + 唤醒开关 + 统一引导条）。/ Lock & Wake page coordinates (Tab 0). */
 #define LOCK_Y 266
@@ -536,7 +546,29 @@ static pn_status_t draw_levels(pn_settings_ui_t *ui,su_t *u){
 /// Four turn refresh modes: 0 direct (anti-ghost), 1 crisp (48-phase GL16), 2 fast (DU binary), 3 ripple; segment order: direct/crisp/ripple/fast.
 static unsigned turn_style_of(uint8_t flags){return (unsigned)((flags&PN_INPUT_TURN_MASK)>>6);}
 static const char *const push_labels[]={"推荐 87.5%","全白 100%","自适应"};
+static const char *const same_push_labels[]={"关闭","开启"};
 static int turn_segment_of(uint8_t flags){if(pn_settings_scan_enabled())return 4;unsigned s=turn_style_of(flags);return s==1u?1:s==3u?2:s==2u?3:0;}
+/// 仅直接、水波纹、扫描允许切换「当页补白」；高清固定内置，极速不支持。
+/// Only direct, ripple and scan allow toggling same-page white-push; crisp has it built-in and fast disables it.
+static bool refresh_mode_allows_same_page(uint8_t flags){
+    if(pn_settings_scan_enabled())return true;
+    unsigned s=turn_style_of(flags);
+    return s==0u || s==3u;
+}
+static bool refresh_mode_is_crisp(uint8_t flags){return !pn_settings_scan_enabled() && turn_style_of(flags)==1u;}
+static int refresh_push_mode_class(uint8_t flags){return refresh_mode_allows_same_page(flags)?0:refresh_mode_is_crisp(flags)?1:2;}
+/// 次翻补白比例仅在直接/水波纹/扫描且关闭当页补白时生效。
+/// Next-turn white-push ratio applies only to direct/ripple/scan with same-page push off.
+static bool refresh_next_push_active(uint8_t flags){return refresh_mode_allows_same_page(flags) && !pn_settings_same_page_push();}
+static int same_page_selected_of(uint8_t flags){
+    if(refresh_mode_allows_same_page(flags))return pn_settings_same_page_push()?1:0;
+    return refresh_mode_is_crisp(flags)?1:0;
+}
+static const char *same_page_hint_of(uint8_t flags){
+    if(refresh_mode_allows_same_page(flags))return "开启后每页立即补白，底色更净，但会增加翻页耗时";
+    if(refresh_mode_is_crisp(flags))return "高清模式已自带当页补白，无需单独开启";
+    return "极速模式以速度优先，不支持当页补白";
+}
 static const char *const turn_modes[]={"直接","高清","水波纹","极速","扫描"};
 static pn_status_t draw_turns(pn_settings_ui_t *ui,su_t *u){
     return pn_w_segments(&u->font,&u->canvas,turn_modes,NULL,5,turn_segment_of(ui->flags),TURN_Y,TURN_H);
@@ -546,9 +578,23 @@ static pn_status_t draw_auto_lock(pn_settings_ui_t *ui,su_t *u){
     static const char *const labels[5]={"1","5","10","30","从不"},*const notes[5]={"分钟","分钟","分钟","分钟","不锁屏"};
     return pn_w_segments(&u->font,&u->canvas,labels,notes,5,auto_lock_slot_of(ui->auto_lock_minutes),LOCK_Y,LOCK_H);
 }
-static pn_status_t draw_white_push(su_t *u){
-    pn_status_t s=pn_w_group(&u->font,&u->canvas,"正文补白比例",666);
-    return s==PN_OK?pn_w_segments(&u->font,&u->canvas,push_labels,NULL,3,(int)pn_settings_white_push(),680,80):s;
+static pn_status_t draw_same_page_push_ctrl(pn_settings_ui_t *ui,su_t *u){
+    bool disabled=!refresh_mode_allows_same_page(ui->flags);
+    pn_status_t s=pn_w_segments_ex(&u->font,&u->canvas,same_push_labels,NULL,2,same_page_selected_of(ui->flags),SAME_PUSH_Y,SAME_PUSH_H,disabled);
+    if(s==PN_OK){
+        int orig=u->font.pixels;
+        s=pn_font_size(&u->font,20);
+        if(s==PN_OK)s=pn_w_text_ex(&u->font,&u->canvas,same_page_hint_of(ui->flags),PN_UI_MARGIN+4,SAME_PUSH_NOTE_Y,W-2*PN_UI_MARGIN-8,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        pn_status_t restored=pn_font_size(&u->font,orig);if(s==PN_OK)s=restored;
+    }
+    return s;
+}
+static pn_status_t draw_white_push_ctrl(pn_settings_ui_t *ui,su_t *u){
+    return pn_w_segments_ex(&u->font,&u->canvas,push_labels,NULL,3,(int)pn_settings_white_push(),PUSH_Y,PUSH_H,!refresh_next_push_active(ui->flags));
+}
+static pn_status_t draw_white_push(pn_settings_ui_t *ui,su_t *u){
+    pn_status_t s=pn_w_group(&u->font,&u->canvas,"正文补白比例（关闭当页补白时生效）",PUSH_GROUP_Y);
+    return s==PN_OK?draw_white_push_ctrl(ui,u):s;
 }
 static pn_status_t draw_root_effect(pn_settings_ui_t *ui,su_t *u){
     static const char *const options[]={"直接","柔和水波纹"};
@@ -571,11 +617,22 @@ static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
         if(s==PN_OK)s=pn_font_size(font,24);
         if(s==PN_OK)s=pn_w_button(font,f,"立即整屏刷新",LR_FULL_X,LR_FULL_Y,LR_FULL_W,LR_FULL_H,0);
         if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(1),"阅读翻页刷新",turn_modes,5,turn_segment_of(ui->flags));
-        if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(2),"主界面切换",effects,2,ui->gestures.root_ripple);
-        if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(3),"屏幕方向",orient_opts,3,cur_orient);
-        pn_frame_rect(f,32,510,1152,1,PN_UI_RULE);
+        pn_w_form_row_t r_same=refresh_row(2);
+        bool same_dis=!refresh_mode_allows_same_page(ui->flags);
+        pn_w_form_row_t same_ctrl={r_same.x,r_same.y,r_same.label_w+LR_SAME_SEG_W,r_same.h,r_same.label_w};
+        if(s==PN_OK)s=pn_w_form_choice_ex(font,f,same_ctrl,"翻页当页补白",same_push_labels,2,same_page_selected_of(ui->flags),same_dis);
+        if(s==PN_OK)s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,same_page_hint_of(ui->flags),same_ctrl.x+same_ctrl.w+20,r_same.y+r_same.h/2+8,r_same.w-same_ctrl.w-20,PN_ALIGN_LEFT,PN_UI_MUTED,false);
+        pn_w_form_row_t r_push=refresh_row(3);
+        bool push_dis=!refresh_next_push_active(ui->flags);
+        pn_w_form_row_t push_ctrl={r_push.x,r_push.y,r_push.label_w+LR_PUSH_SEG_W,r_push.h,r_push.label_w};
+        if(s==PN_OK)s=pn_w_form_choice_ex(font,f,push_ctrl,"正文补白比例",push_labels,3,(int)pn_settings_white_push(),push_dis);
+        if(s==PN_OK)s=pn_font_size(font,20);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"关闭当页补白时生效",push_ctrl.x+push_ctrl.w+20,r_push.y+r_push.h/2+8,r_push.w-push_ctrl.w-20,PN_ALIGN_LEFT,push_dis?PN_UI_DISABLED:PN_UI_MUTED,false);
+        if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(4),"主界面切换",effects,2,ui->gestures.root_ripple);
+        if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(5),"屏幕方向",orient_opts,3,cur_orient);
+        pn_frame_rect(f,32,556,1152,1,PN_UI_RULE);
         if(s==PN_OK)s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_form_choice(font,f,refresh_row(4),"正文补白比例",push_labels,3,(int)pn_settings_white_push());
         if(s==PN_OK)s=pn_w_text_ex(font,f,*u->message?u->message:"确认切换方向后，设备会自动重启。",32,632,850,PN_ALIGN_LEFT,PN_UI_MUTED,false);
         if(s==PN_OK)s=lab_entry(u);
         pn_status_t restored=pn_font_size(font,orig);if(s==PN_OK)s=restored;
@@ -592,12 +649,14 @@ static pn_status_t draw_refresh(pn_settings_ui_t *ui,su_t *u){
     if(s==PN_OK)s=draw_levels(ui,u);
     if(s==PN_OK)s=pn_w_group(font,f,"阅读翻页刷新方式",TURN_Y-14);
     if(s==PN_OK)s=draw_turns(ui,u);
+    if(s==PN_OK)s=pn_w_group(font,f,"翻页当页补白",SAME_PUSH_GROUP_Y);
+    if(s==PN_OK)s=draw_same_page_push_ctrl(ui,u);
+    if(s==PN_OK)s=draw_white_push(ui,u);
     if(s==PN_OK)s=draw_root_effect(ui,u);
-    if(s==PN_OK)s=draw_white_push(u);
     if(s==PN_OK)s=pn_w_group(font,f,"屏幕方向（切换将自动重启）",ORIENT_GROUP_Y);
     if(s==PN_OK)s=pn_w_segments(font,f,orient_opts,NULL,3u,cur_orient,ORIENT_SEG_Y,ORIENT_SEG_H);
     if(s==PN_OK)s=lab_entry(u);
-    if(s==PN_OK && *u->message)s=note(u,u->message,ORIENT_SEG_Y+ORIENT_SEG_H+42);
+    if(s==PN_OK && *u->message)s=note(u,u->message,PN_LAB_AVAILABLE?1102:ORIENT_SEG_Y+ORIENT_SEG_H+42);
     if(s==PN_OK && u->orient_modal)s=draw_orient_modal(u);
     return s;
 }
@@ -2246,7 +2305,14 @@ static pn_status_t show_controls(pn_settings_ui_t *ui,su_t *u,uint8_t old_flags,
         if(changed){
             pn_frame_rect(&u->canvas,30,TURN_Y-2,624,TURN_H+4,PN_UI_PAPER);
             s=draw_turns(ui,u);
-            if(s==PN_OK){pn_frame_rect(&u->canvas,30,REF_TIP_Y-2,624,REF_TIP_H+4,PN_UI_PAPER);s=draw_white_push(u);}
+            if(s==PN_OK && refresh_push_mode_class(old_flags)!=refresh_push_mode_class(ui->flags)){
+                pn_frame_rect(&u->canvas,30,SAME_PUSH_Y-2,624,SAME_PUSH_NOTE_Y+14-(SAME_PUSH_Y-2),PN_UI_PAPER);
+                s=draw_same_page_push_ctrl(ui,u);
+                if(s==PN_OK){
+                    pn_frame_rect(&u->canvas,30,PUSH_Y-2,624,PUSH_H+4,PN_UI_PAPER);
+                    s=draw_white_push_ctrl(ui,u);
+                }
+            }
         }
     }else if(u->screen==SCREEN_REFRESH && command>=PN_SETUI_LEVEL && command<PN_SETUI_LEVEL+3){
         changed=old_flags!=ui->flags;if(changed){pn_frame_rect(&u->canvas,30,LEVEL_Y-2,624,LEVEL_H+4,PN_UI_PAPER);s=draw_levels(ui,u);}
@@ -3441,9 +3507,13 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         status=commit_gestures(ui,u,&next);
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
     }
-    if(u->screen==SCREEN_REFRESH && (command==PN_SETUI_SCAN || (command>=PN_SETUI_PUSH && command<=PN_SETUI_PUSH+2))){
-        unsigned value=command==PN_SETUI_SCAN?1u+4*pn_settings_white_push()
-            :pn_settings_scan_enabled()+4u*(unsigned)(command-PN_SETUI_PUSH);
+    if(u->screen==SCREEN_REFRESH && (command==PN_SETUI_SCAN || (command>=PN_SETUI_PUSH && command<=PN_SETUI_PUSH+2) || command==PN_SETUI_SAME_PAGE_PUSH || command==PN_SETUI_SAME_PAGE_PUSH+1)){
+        if(command>=PN_SETUI_PUSH && command<=PN_SETUI_PUSH+2 && !refresh_next_push_active(ui->flags))return PN_EMPTY;
+        if((command==PN_SETUI_SAME_PAGE_PUSH || command==PN_SETUI_SAME_PAGE_PUSH+1) && !refresh_mode_allows_same_page(ui->flags))return PN_EMPTY;
+        unsigned scan=command==PN_SETUI_SCAN?1u:pn_settings_scan_enabled();
+        unsigned push=(command>=PN_SETUI_PUSH && command<=PN_SETUI_PUSH+2)?(unsigned)(command-PN_SETUI_PUSH):pn_settings_white_push();
+        bool same_page=(command==PN_SETUI_SAME_PAGE_PUSH || command==PN_SETUI_SAME_PAGE_PUSH+1)?(command==PN_SETUI_SAME_PAGE_PUSH+1):pn_settings_same_page_push();
+        unsigned value=pack_refresh_options(scan,push,same_page);
         status=refresh_record(u->state,u->dir,true,value);
         snprintf(u->message,sizeof u->message,"%s",status==PN_OK?"":"保存失败，请重试");
         pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
@@ -3454,7 +3524,7 @@ pn_status_t pn_settings_ui_event(pn_settings_ui_t *ui,int command,pn_settings_pr
         if(next==ui->flags && !pn_settings_scan_enabled())return PN_EMPTY;
         status=next==ui->flags?PN_OK:commit(ui,u,next);
         if(status==PN_OK && pn_settings_scan_enabled()){
-            status=refresh_record(u->state,u->dir,true,4*pn_settings_white_push());
+            status=refresh_record(u->state,u->dir,true,pack_refresh_options(0u,pn_settings_white_push(),pn_settings_same_page_push()));
             snprintf(u->message,sizeof u->message,"%s",status==PN_OK?"":"保存失败，请重试");
             pn_status_t shown=show(ui,present,ctx);return status==PN_OK?shown:status;
         }
@@ -3995,25 +4065,41 @@ int pn_settings_ui_hit(const pn_settings_ui_t *ui,int x,int y){
     if(u->screen==SCREEN_REFRESH){
         static const int order[3]={1,0,2};
         static const int turn_cmds[]={PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,PN_SETUI_SCAN};
-        {
-            int push=pn_ui_landscape()?pn_w_form_choice_hit(refresh_row(4),3,x,y):pn_w_segments_hit(3,680,80,x,y);
-            if(push>=0)return PN_SETUI_PUSH+push;
-        }
         if(pn_ui_landscape()){
             if(x>=LR_FULL_X && x<LR_FULL_X+LR_FULL_W && y>=LR_FULL_Y && y<LR_FULL_Y+LR_FULL_H)return PN_SETUI_FULL_REFRESH;
             int cell=pn_w_form_choice_hit(refresh_row(0),3,x,y);
             if(cell>=0)return PN_SETUI_LEVEL+order[cell];
             cell=pn_w_form_choice_hit(refresh_row(1),5,x,y);
             if(cell>=0)return turn_cmds[cell];
-            cell=pn_w_form_choice_hit(refresh_row(2),2,x,y);
+            if(refresh_mode_allows_same_page(ui->flags)){
+                pn_w_form_row_t r_same=refresh_row(2);
+                pn_w_form_row_t same_ctrl={r_same.x,r_same.y,r_same.label_w+LR_SAME_SEG_W,r_same.h,r_same.label_w};
+                cell=pn_w_form_choice_hit(same_ctrl,2,x,y);
+                if(cell>=0)return PN_SETUI_SAME_PAGE_PUSH+cell;
+            }
+            if(refresh_next_push_active(ui->flags)){
+                pn_w_form_row_t r_push=refresh_row(3);
+                pn_w_form_row_t push_ctrl={r_push.x,r_push.y,r_push.label_w+LR_PUSH_SEG_W,r_push.h,r_push.label_w};
+                cell=pn_w_form_choice_hit(push_ctrl,3,x,y);
+                if(cell>=0)return PN_SETUI_PUSH+cell;
+            }
+            cell=pn_w_form_choice_hit(refresh_row(4),2,x,y);
             if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
-            cell=pn_w_form_choice_hit(refresh_row(3),3,x,y);
+            cell=pn_w_form_choice_hit(refresh_row(5),3,x,y);
             if(cell>=0)return cell==0?PN_SETUI_ORIENT_PORTRAIT:cell==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
             return -1;
         }
         int cell=pn_w_segments_hit(3,LEVEL_Y,LEVEL_H,x,y);if(cell>=0)return PN_SETUI_LEVEL+order[cell];
         if(x>=FULL_X && x<FULL_X+FULL_W && y>=FULL_Y && y<FULL_Y+FULL_H)return PN_SETUI_FULL_REFRESH;
         cell=pn_w_segments_hit(5,TURN_Y,TURN_H,x,y);if(cell>=0)return turn_cmds[cell];
+        if(refresh_mode_allows_same_page(ui->flags)){
+            cell=pn_w_segments_hit(2,SAME_PUSH_Y,SAME_PUSH_H,x,y);
+            if(cell>=0)return PN_SETUI_SAME_PAGE_PUSH+cell;
+        }
+        if(refresh_next_push_active(ui->flags)){
+            cell=pn_w_segments_hit(3,PUSH_Y,PUSH_H,x,y);
+            if(cell>=0)return PN_SETUI_PUSH+cell;
+        }
         cell=pn_w_segments_hit(2,EFFECT_Y,EFFECT_H,x,y);if(cell>=0)return PN_SETUI_ROOT_EFFECT+cell;
         cell=pn_w_segments_hit(3,ORIENT_SEG_Y,ORIENT_SEG_H,x,y);if(cell>=0)return cell==0?PN_SETUI_ORIENT_PORTRAIT:cell==1?PN_SETUI_ORIENT_LAND_R:PN_SETUI_ORIENT_LAND_L;
         return -1;

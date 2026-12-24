@@ -551,7 +551,9 @@ int main(int argc,char **argv){
         static const int refresh_cmds[]={
             PN_SETUI_BACK,PN_SETUI_FULL_REFRESH,PN_SETUI_LAB,
             PN_SETUI_LEVEL+1,PN_SETUI_LEVEL,PN_SETUI_LEVEL+2,
-            PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,PN_SETUI_SCAN,PN_SETUI_PUSH,PN_SETUI_PUSH+1,PN_SETUI_PUSH+2,
+            PN_SETUI_TURN,PN_SETUI_TURN_CRISP,PN_SETUI_TURN+1,PN_SETUI_TURN_FAST,PN_SETUI_SCAN,
+            PN_SETUI_SAME_PAGE_PUSH,PN_SETUI_SAME_PAGE_PUSH+1,
+            PN_SETUI_PUSH,PN_SETUI_PUSH+1,PN_SETUI_PUSH+2,
             PN_SETUI_ROOT_EFFECT,PN_SETUI_ROOT_EFFECT+1,
             PN_SETUI_ORIENT_PORTRAIT,PN_SETUI_ORIENT_LAND_R,PN_SETUI_ORIENT_LAND_L
         };
@@ -638,44 +640,67 @@ int main(int argc,char **argv){
     assert(!pn_settings_ui_event(&ui,PN_SETUI_LAB_REF,present,NULL));
     assert(pn_settings_ui_tick(&ui,lab_present,NULL)==PN_EMPTY);
     assert(!pn_settings_ui_event(&ui,PN_SETUI_BACK,present,NULL));
-    assert(pn_settings_ui_hit(&ui,100,170)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,665)<0);
-    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,562)==PN_SETUI_ROOT_EFFECT+1);
+    assert(pn_settings_ui_hit(&ui,100,170)!=PN_SETUI_FULL_REFRESH && pn_settings_ui_hit(&ui,420,600)<0);
+    assert(!ui.gestures.root_ripple && pn_settings_ui_hit(&ui,500,780)==PN_SETUI_ROOT_EFFECT+1);
     assert(pn_settings_ui_event(&ui,PN_SETUI_ROOT_EFFECT+1,present,NULL)==PN_OK && ui.gestures.root_ripple);
 
     assert(pn_settings_ui_hit(&ui,100,256)==PN_SETUI_LEVEL+1 && pn_settings_ui_hit(&ui,340,256)==PN_SETUI_LEVEL && pn_settings_ui_hit(&ui,560,256)==PN_SETUI_LEVEL+2 && pn_settings_ui_hit(&ui,550,170)==PN_SETUI_FULL_REFRESH);
     assert(pn_settings_ui_event(&ui,PN_SETUI_LEVEL+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_REFRESH_MASK)==0x10 && pn_settings_refresh_pages(ui.flags)==6);
     assert(pn_settings_ui_event(&ui,PN_SETUI_FULL_REFRESH,present,NULL)==PN_OK && pn_settings_ui_event(&ui,PN_SETUI_LEVEL,present,NULL)==PN_OK && pn_settings_refresh_pages(ui.flags)==14);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+2,present,NULL)==PN_EMPTY && !(ui.flags&PN_INPUT_TURN_MASK));
-    // 五种翻页与三档补白独立保存。/ Five turn choices and three independent push levels.
-    assert(pn_settings_ui_hit(&ui,80,412)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,215,412)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,340,412)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,465,412)==PN_SETUI_TURN_FAST);
-    assert(pn_settings_ui_hit(&ui,590,412)==PN_SETUI_SCAN);
-    assert(!pn_settings_scan_enabled() && pn_settings_white_push()==0);
-    // 旧诊断配置只迁移模式，保留自适应补白。/ Migrate only the old mode and preserve adaptive push.
+    // 五种翻页、当页补白开关与三档次翻补白独立保存并按模式联动禁用。
+    // Five turn modes, same-page push toggle, and three next-turn push ratios persist independently and dim/disable per mode.
+    assert(pn_settings_ui_hit(&ui,80,384)==PN_SETUI_TURN && pn_settings_ui_hit(&ui,215,384)==PN_SETUI_TURN_CRISP && pn_settings_ui_hit(&ui,340,384)==PN_SETUI_TURN+1 && pn_settings_ui_hit(&ui,465,384)==PN_SETUI_TURN_FAST);
+    assert(pn_settings_ui_hit(&ui,590,384)==PN_SETUI_SCAN);
+    assert(pn_settings_ui_hit(&ui,180,502)==PN_SETUI_SAME_PAGE_PUSH && pn_settings_ui_hit(&ui,500,502)==PN_SETUI_SAME_PAGE_PUSH+1);
+    assert(!pn_settings_scan_enabled() && pn_settings_white_push()==0 && !pn_settings_same_page_push());
+    // 旧诊断配置只迁移模式，保留自适应补白与当页补白位；非法位值回退默认。
+    // Migrate retired mode 2 while preserving push ratio and bit 4; reject out-of-range DREF bytes.
     {
         pn_media_lease_t dl;pn_journal_files_t df;pn_journal_io_t dio;
         char da[128],db[128];
         snprintf(da,sizeof da,"%s/drefresh.a",root);snprintf(db,sizeof db,"%s/drefresh.b",root);
         assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&dl)==PN_OK);
         assert(pn_journal_files_init(&df,&media,&dl,da,db,&dio)==PN_OK);
+        const uint8_t bad_diag[]={'D','R','E','F',1,32};
+        assert(pn_journal_save(&dio,bad_diag,sizeof bad_diag)==PN_OK);
+        (void)pn_media_release(&media,&dl);
+        assert(pn_settings_load_flags(&media,root,&flags)==PN_OK);
+        assert(!pn_settings_scan_enabled() && pn_settings_white_push()==0 && !pn_settings_same_page_push());
+        assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&dl)==PN_OK);
+        assert(pn_journal_files_init(&df,&media,&dl,da,db,&dio)==PN_OK);
         const uint8_t old_diag[]={'D','R','E','F',1,10};
         assert(pn_journal_save(&dio,old_diag,sizeof old_diag)==PN_OK);
         (void)pn_media_release(&media,&dl);
         assert(pn_settings_load_flags(&media,root,&flags)==PN_OK);
-        assert(pn_settings_scan_enabled()==1 && pn_settings_white_push()==2);
+        assert(pn_settings_scan_enabled()==1 && pn_settings_white_push()==2 && !pn_settings_same_page_push());
         assert(pn_settings_ui_event(&ui,1311,present,NULL)==PN_EMPTY);
     }
     for(int i=0;i<3;i++){
-        assert(pn_settings_ui_hit(&ui,120+i*210,720)==PN_SETUI_PUSH+i);
+        assert(pn_settings_ui_hit(&ui,120+i*210,658)==PN_SETUI_PUSH+i);
         assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH+i,present,NULL)==PN_OK);
         assert(pn_settings_ui_event(&ui,PN_SETUI_SCAN,present,NULL)==PN_OK);
         assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
-        assert(pn_settings_scan_enabled()==1u && pn_settings_white_push()==(unsigned)i);
+        assert(pn_settings_scan_enabled()==1u && pn_settings_white_push()==(unsigned)i && !pn_settings_same_page_push());
     }
-    assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !pn_settings_scan_enabled());
-    assert(pn_settings_ui_event(&ui,PN_SETUI_PUSH,present,NULL)==PN_OK);
+    // 开启当页补白：DREF bit 4 持久化，white_push 掩码不越界，次翻补白比例置灰且拒点。
+    // Enabling same-page push persists DREF bit 4, keeps white_push masked, and disables next-turn push ratio.
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SAME_PAGE_PUSH+1,present,NULL)==PN_OK);
+    assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && pn_settings_scan_enabled()==1u && pn_settings_white_push()==2u && pn_settings_same_page_push());
+    assert(pn_settings_ui_hit(&ui,120,658)==-1 && pn_settings_ui_event(&ui,PN_SETUI_PUSH+1,present,NULL)==PN_EMPTY);
+    // 切离扫描到直接，保留当页补白与比例；切到高清/极速时当页补白与次翻比例均禁用，回切水波纹后恢复。
+    // Leaving scan preserves bit 4 and ratio; crisp/fast disable both controls; returning to ripple restores them.
+    assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !pn_settings_scan_enabled() && pn_settings_same_page_push() && pn_settings_white_push()==2u);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_CRISP,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==1u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
+    assert(pn_settings_ui_hit(&ui,500,502)==-1 && pn_settings_ui_hit(&ui,120,658)==-1);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SAME_PAGE_PUSH,present,NULL)==PN_EMPTY && pn_settings_ui_event(&ui,PN_SETUI_PUSH,present,NULL)==PN_EMPTY && pn_settings_same_page_push());
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN_FAST,present,NULL)==PN_OK && ((ui.flags&PN_INPUT_TURN_MASK)>>6)==2u && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
+    assert(pn_settings_ui_hit(&ui,500,502)==-1 && pn_settings_ui_hit(&ui,120,658)==-1 && pn_settings_ui_event(&ui,PN_SETUI_SAME_PAGE_PUSH,present,NULL)==PN_EMPTY);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+1,present,NULL)==PN_OK && (ui.flags&PN_INPUT_TURN_MASK)==PN_INPUT_TURN_MASK && pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
+    assert(pn_settings_same_page_push() && pn_settings_ui_hit(&ui,180,502)==PN_SETUI_SAME_PAGE_PUSH && pn_settings_ui_hit(&ui,120,658)==-1);
+    assert(pn_settings_ui_event(&ui,PN_SETUI_SAME_PAGE_PUSH,present,NULL)==PN_OK && !pn_settings_same_page_push());
+    assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && !pn_settings_same_page_push() && pn_settings_white_push()==2u);
+    assert(pn_settings_ui_hit(&ui,120,658)==PN_SETUI_PUSH && pn_settings_ui_event(&ui,PN_SETUI_PUSH,present,NULL)==PN_OK && pn_settings_white_push()==0u);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN+1,present,NULL)==PN_EMPTY && pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_OK && !(ui.flags&PN_INPUT_TURN_MASK));
     assert(pn_settings_load_flags(&media,root,&flags)==PN_OK && flags==ui.flags);
     assert(pn_settings_ui_event(&ui,PN_SETUI_TURN,present,NULL)==PN_EMPTY && !(ui.flags&PN_INPUT_TURN_MASK));

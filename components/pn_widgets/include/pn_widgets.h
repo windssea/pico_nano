@@ -204,6 +204,9 @@ typedef struct {
     int x,y,w,h; ///< 表单行矩形 / Form row rectangle
     int label_w; ///< 左侧标签列宽 / Left label column width
 } pn_w_form_row_t;
+/// 绘制单行标签和分段选项，文字基线居中；disabled 为真时标签与选项统一置灰弱化。
+/// Draw a form label and segmented choice on one centered baseline; dims label and segments when disabled.
+pn_status_t pn_w_form_choice_ex(pn_font_t *,pn_frame_t *,pn_w_form_row_t,const char *,const char *const *,unsigned,int,bool disabled);
 /// 绘制单行标签和分段选项，文字基线居中。/ Draw a form label and segmented choice on one centered baseline.
 pn_status_t pn_w_form_choice(pn_font_t *,pn_frame_t *,pn_w_form_row_t,const char *,const char *const *,unsigned,int);
 /// 仅控制区接受点按，按绘制边界分段。/ Accept taps inside the control using the drawn segment boundaries.
