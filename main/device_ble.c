@@ -114,6 +114,8 @@ typedef struct {
     bool storage_loaded;
 
     bool stack_initialized;
+    bool stop_sent; ///< 主机已接受停止 / Host accepted stop
+    bool host_joined; ///< 已收到退出确认 / Host exit confirmed
     bool deferred_start;
     bool synced;
     uint8_t own_addr_type;
@@ -1090,7 +1092,7 @@ static int ble_start_stack_locked(uint32_t radio_epoch) {
     if (s_ble.stack_initialized) {
         return 0;
     }
-    if (!ble_check_memory_gate_locked()) {
+    if (!s_ble.host_done_sem || !ble_check_memory_gate_locked()) {
         return -2; /* 内存门禁拒绝 / Memory gate refused */
     }
     ble_clear_queues();
@@ -1156,43 +1158,50 @@ static int ble_start_stack_locked(uint32_t radio_epoch) {
     return 0;
 }
 
-static void ble_stop_stack_locked(uint32_t timeout_ms) {
+static bool ble_stop_stack_locked(uint32_t timeout_ms) {
     s_ble.deferred_start = false;
     if (!s_ble.stack_initialized) {
         ble_clear_queues();
-        return;
+        return true;
     }
-    (void)ble_gap_disc_cancel();
-    (void)ble_gap_conn_cancel();
-    uint16_t ch;
-    TaskHandle_t htask;
-    portENTER_CRITICAL(&s_ble.q_mux);
-    ch = s_ble.conn_handle;
-    htask = s_ble.host_task;
-    portEXIT_CRITICAL(&s_ble.q_mux);
+    if (!s_ble.stop_sent) {
+        (void)ble_gap_disc_cancel();
+        (void)ble_gap_conn_cancel();
+        uint16_t ch;
+        TaskHandle_t htask;
+        portENTER_CRITICAL(&s_ble.q_mux);
+        ch = s_ble.conn_handle;
+        htask = s_ble.host_task;
+        portEXIT_CRITICAL(&s_ble.q_mux);
 
-    if (ch != BLE_HS_CONN_HANDLE_NONE) {
-        (void)ble_gap_terminate(ch, BLE_ERR_REM_USER_CONN_TERM);
-        vTaskDelay(pdMS_TO_TICKS(25));
-    }
-    if (htask) {
-        s_ble.host_stack_hwm = (uint32_t)uxTaskGetStackHighWaterMark(htask);
-    }
-
-    int rc = nimble_port_stop();
-    if (rc != 0) {
-        ESP_LOGW(BLE_TAG, "nimble_port_stop rc=%d", rc);
-    }
-    uint32_t wait_ms = timeout_ms > 0u ? timeout_ms : 2500u;
-    if (s_ble.host_done_sem) {
-        if (xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
-            ESP_LOGW(BLE_TAG, "Timed out waiting for nimble_host exit (%u ms)", (unsigned)wait_ms);
+        if (ch != BLE_HS_CONN_HANDLE_NONE) {
+            (void)ble_gap_terminate(ch, BLE_ERR_REM_USER_CONN_TERM);
+            vTaskDelay(pdMS_TO_TICKS(25));
         }
+        if (htask) {
+            s_ble.host_stack_hwm = (uint32_t)uxTaskGetStackHighWaterMark(htask);
+        }
+
+        int rc = nimble_port_stop();
+        if (rc != 0) {
+            ESP_LOGW(BLE_TAG, "nimble_port_stop rc=%d", rc);
+            return false;
+        }
+        s_ble.stop_sent = true;
     }
-    ble_npl_callout_deinit(&security_check);
+    if (!s_ble.host_joined) {
+        uint32_t wait_ms = timeout_ms ? timeout_ms : 2500u;
+        if (!s_ble.host_done_sem || xSemaphoreTake(s_ble.host_done_sem, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+            ESP_LOGW(BLE_TAG, "Missing nimble_host exit confirmation (%u ms)", (unsigned)wait_ms);
+            return false;
+        }
+        s_ble.host_joined = true;
+        ble_npl_callout_deinit(&security_check);
+    }
     esp_err_t derr = nimble_port_deinit();
     if (derr != ESP_OK) {
         ESP_LOGW(BLE_TAG, "nimble_port_deinit err=%s", esp_err_to_name(derr));
+        return false;
     }
 
     portENTER_CRITICAL(&s_ble.q_mux);
@@ -1203,10 +1212,12 @@ static void ble_stop_stack_locked(uint32_t timeout_ms) {
     portEXIT_CRITICAL(&s_ble.q_mux);
     s_ble.disc.active = false;
     s_ble.stack_initialized = false;
+    s_ble.stop_sent = s_ble.host_joined = false;
     s_ble.stop_count++;
     ble_clear_queues();
     ESP_LOGI(BLE_TAG, "NimBLE stack stopped (stops=%lu host_hwm=%lu)",
              (unsigned long)s_ble.stop_count, (unsigned long)s_ble.host_stack_hwm);
+    return true;
 }
 
 /* =========================================================================
@@ -1261,7 +1272,7 @@ static void ble_apply_effects_locked(pn_media_t *media, const char *dir,
 
         case PN_BT_EFF_STOP_STACK: {
             uint32_t r_epoch = e->radio_epoch;
-            ble_stop_stack_locked(2500u);
+            if (!ble_stop_stack_locked(2500u)) break;
             pn_bt_event_t sev;
             memset(&sev, 0, sizeof(sev));
             sev.kind = PN_BT_EV_STACK_STOPPED;
@@ -1856,16 +1867,17 @@ void pn_device_ble_wifi_release(void) {
     ble_wake_product();
 }
 
-void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
-    if (!s_ble.inited) return;
+bool pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
+    if (!s_ble.inited) return true;
     uint32_t wait = timeout_ms > 0u ? timeout_ms : 2500u;
     if (xSemaphoreTake(s_ble.mutex, pdMS_TO_TICKS(wait)) != pdTRUE) {
         ESP_LOGW(BLE_TAG, "prepare_sleep mutex timeout (%u ms)", (unsigned)wait);
-        return;
+        return false;
     }
     uint64_t now = ble_now_ms();
     s_ble.deferred_start = false;
     pn_bt_effects_t eff;
+    bool stopping = s_ble.sm.state == PN_BT_STOPPING;
     bool ready = pn_bt_prepare_sleep(&s_ble.sm, now, &eff);
     if (!ready) {
         ble_apply_effects_locked(NULL, NULL, &eff, false, false, now, NULL);
@@ -1873,8 +1885,9 @@ void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
     /* 兜底保障：即使进入时处于 STOPPING 或 deferred_start，也确保 NimBLE 与控制器彻底关闭且状态机归位。
      * Safeguard: guarantee full NimBLE/controller teardown and SM settlement even if entered from STOPPING or deferred_start. */
     s_ble.deferred_start = false;
-    if (s_ble.stack_initialized) {
-        ble_stop_stack_locked(wait);
+    if (s_ble.stack_initialized && ((!ready && !stopping) || !ble_stop_stack_locked(wait))) {
+        xSemaphoreGive(s_ble.mutex);
+        return false;
     }
     if (s_ble.sm.live_bt) {
         pn_bt_event_t sev;
@@ -1888,7 +1901,9 @@ void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
     ESP_LOGI(BLE_TAG, "Lock BLE shutdown done: stack=%d live_bt=%d state=%d block=%d",
              (int)s_ble.stack_initialized, (int)s_ble.sm.live_bt,
              (int)s_ble.sm.state, (int)s_ble.sm.block_reason);
+    bool stopped = !s_ble.stack_initialized && !s_ble.sm.live_bt;
     xSemaphoreGive(s_ble.mutex);
+    return stopped;
 }
 
 void pn_device_ble_resume_from_sleep(bool in_reading_body, uint64_t now_ms) {

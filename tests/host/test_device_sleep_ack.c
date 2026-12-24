@@ -29,9 +29,10 @@ static bool gpio_armed,timer_armed;
 static int64_t clock_ms=1000,release_at;
 static uint64_t timer_us;
 static unsigned sleeps,main_reads,followups,acks,delays,failed_reads,presses;
-static unsigned planned_sleeps;
+static unsigned planned_sleeps,round_polls,round_takes;
+static const char *fault;
 static esp_sleep_wakeup_cause_t cause;
-static pmu_snapshot_t snapshot;
+static pmu_snapshot_t snapshot={.present=true,.identity_ok=true,.boot_id=7,.power_state=PMU_PWR_RUNNING};
 /// 中断取决于真实输入与上次读比较值，不由测试步骤直接清空。/ IRQ depends on live inputs versus the last read comparison, not a scripted clear.
 static bool irq_low(void){return forced_low || ((pins^compared)&(CW|PGOOD|CARD))!=0;}
 static void update(void){
@@ -57,7 +58,19 @@ pn_status_t pn_device_card_inputs(uint8_t *out){
     if(inject && scenario==KEY_AFTER_READ)notify(true);
     return PN_OK;
 }
-esp_err_t read_pico_pmu_poll(void){update();return ESP_OK;}
+esp_err_t read_pico_pmu_poll(void){
+    update();snapshot.flags=0;snapshot.boot_id=7;snapshot.pending_events=event;snapshot.event_ok=event;
+    snapshot.event.type=key_event?PMU_EVT_KEY_DOWN:0;
+    if(timer_armed && ++round_polls==1 && sleeps==1 && fault){
+        if(!strcmp(fault,"bad"))snapshot.status_ok=false;
+        else if(!strcmp(fault,"boot"))snapshot.boot_id++;
+        else if(!strcmp(fault,"flag"))snapshot.flags=PMU_STATUS_CW_INT_ASSERTED;
+        else if(!strcmp(fault,"event")){snapshot.event_ok=true;snapshot.event.type=PMU_EVT_KEY_SHORT;}
+        else if(!strcmp(fault,"level")){snapshot.key_state=1;snapshot.flags=PMU_STATUS_EVENT_PENDING;}
+        else assert(false);
+    }
+    return ESP_OK;
+}
 const pmu_snapshot_t *read_pico_pmu_get(void){return &snapshot;}
 static bool take(void){
     (void)read_pico_pmu_poll();bool key=key_event || short_event;
@@ -75,7 +88,7 @@ static bool take(void){
     }
     return key;
 }
-bool read_pico_pmu_take_key_wakeup(void){return take();}
+bool read_pico_pmu_take_key_wakeup(void){if(timer_armed)round_takes++;return take();}
 void read_pico_pmu_drain_events(void){(void)take();}
 #ifdef PN_SLEEP_POLL_TEST
 bool pn_device_test_console_take_power(void){return false;}
@@ -87,11 +100,19 @@ esp_err_t gpio_wakeup_disable(gpio_num_t pin){(void)pin;gpio_armed=false;return 
 esp_err_t esp_sleep_enable_gpio_wakeup(void){return ESP_OK;}
 esp_err_t esp_sleep_enable_timer_wakeup(uint64_t us){assert(us==500000);timer_us=us;timer_armed=true;return ESP_OK;}
 esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_wakeup_cause_t source){if(source==ESP_SLEEP_WAKEUP_TIMER)timer_armed=false;else assert(source==ESP_SLEEP_WAKEUP_GPIO);return ESP_OK;}
-esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause(void){return cause;}
+uint32_t esp_sleep_get_wakeup_causes(void){return 1u<<cause;}
 esp_err_t esp_light_sleep_start(void){
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE
     assert(guarded);
 #endif
+#ifndef PN_SLEEP_POLL_TEST
+    if(scenario==QUIET){
+        bool fast=sleeps && (!fault || sleeps>2);
+        assert(round_takes==!fast);
+        assert(round_polls==(fast?1u:fault && sleeps==1?3u:2u));
+    }
+#endif
+    round_polls=round_takes=0;
     assert(timer_armed && timer_us==500000 && ++sleeps<=planned_sleeps);
     // 若已知INT仍低必须使用定时兜底；不能增加零时长唤醒或清醒轮询。
     // A known low IRQ must use the timer fallback, never zero-duration wakeups or awake polling.
@@ -107,12 +128,21 @@ int main(int argc,char **argv){
     assert(argc==2 || argc==3);const char *names[]={"quiet","ack_gpio","ack_timer","ack_long","ack_entry","ack_card","ack_pgood","ack_read_fail","ack_stuck","unknown","key_card","key_during_read","key_after_read"};
     bool found=false;for(unsigned i=0;i<sizeof names/sizeof *names;i++)if(!strcmp(argv[1],names[i])){scenario=i;found=true;}assert(found);
     planned_sleeps=scenario==ACK_LONG?14400u:scenario==KEY_DURING_READ || scenario==KEY_AFTER_READ?2u:4u;
+    if(argc==3 && !strncmp(argv[2],"probe_",6)){fault=argv[2]+6;argc=2;}
     if(argc==3){
         pins|=PGOOD;assert(!pn_device_sleep_handoff_begin() && !strcmp(pn_device_sleep_media_reason(),"rails-pgood"));pins&=(uint8_t)~PGOOD;
         fail_next=true;assert(!pn_device_sleep_handoff_begin() && !strcmp(pn_device_sleep_media_reason(),"ioe-read"));
         assert(pn_device_sleep_handoff_begin());
     }
     bool ok=pn_device_sleep_until_key(NULL);pn_device_sleep_stats_t stats=pn_device_sleep_stats();
+    if(fault && (!strcmp(fault,"level") || !strcmp(fault,"event"))){
+        assert(ok && sleeps==1 && round_polls==3 && round_takes==1 && !stats.single_polls);return 0;
+    }
+#ifndef PN_SLEEP_POLL_TEST
+    if(scenario==QUIET)assert(stats.single_polls==(fault?1u:3u));
+#else
+    assert(!stats.single_polls);
+#endif
     assert(ok && sleeps==planned_sleeps && presses==1 && released && !key_down && !event && !key_event && !short_event);
     assert(!timer_armed && !gpio_armed && clock_ms>=release_at+150 && delays<=40);
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE

@@ -18,7 +18,7 @@
 #undef read_pico_pmu_ready
 #undef read_pico_pmu_poll
 #undef read_pico_pmu_get
-static pmu_snapshot_t charge_snapshot={.qb_soc=873,.qb_flags=2,.status_ok=true};
+static pmu_snapshot_t charge_snapshot={.qb_soc=450,.qb_flags=2,.status_ok=true,.present=true,.identity_ok=true,.flags=PMU_STATUS_BATTERY_VALID,.soc_permille=873};
 static bool charge_ready=true;static esp_err_t charge_error=ESP_OK;
 bool read_pico_pmu_ready(void){return charge_ready;}
 esp_err_t read_pico_pmu_poll(void){return charge_error;}
@@ -170,11 +170,30 @@ static void observe_repaint(void *ctx,const pn_profile_event_t *event){
 }
 int main(void){
     // 真实PMU状态映射：正在充电才显示闪电，满电/未知/错误不得沿用旧标记。/ Actual PMU mapping: only active charging gets a bolt; full/unknown/errors never retain it.
-    for(unsigned state=0;state<=4;state++){charge_snapshot.charge_state=(uint8_t)state;assert(battery_percent()==87 && pn_w_status_snapshot().charging==(state==2));}
-    charge_snapshot.charge_state=2;charge_snapshot.status_ok=false;assert(battery_percent()==87 && !pn_w_status_snapshot().charging);
-    charge_snapshot.status_ok=true;assert(battery_percent()==87 && pn_w_status_snapshot().charging);
-    charge_error=ESP_FAIL;assert(battery_percent()==-1 && !pn_w_status_snapshot().charging);charge_error=ESP_OK;
-    charge_ready=false;assert(battery_percent()==-1 && !pn_w_status_snapshot().charging);charge_ready=true;charge_snapshot.charge_state=1;
+    for(unsigned state=0;state<=4;state++){charge_snapshot.charge_state=(uint8_t)state;assert(battery_publish(pn_device_battery_sample())==87 && pn_w_status_snapshot().charging==(state==2));}
+    charge_snapshot.charge_state=2;charge_snapshot.status_ok=false;assert(battery_publish(pn_device_battery_sample())==-1 && !pn_w_status_snapshot().charging);
+    charge_snapshot.status_ok=true;assert(battery_publish(pn_device_battery_sample())==87 && pn_w_status_snapshot().charging);
+    charge_snapshot.charge_state=1;
+    assert(!pn_device_battery_sample().charging && pn_w_status_snapshot().charging);
+    pn_bookmark_lock_t bookmark={0};bookmark_lock_environment(&bookmark);
+    assert(bookmark.battery==87 && pn_w_status_snapshot().charging);
+    charge_snapshot.soc_permille=295;
+    assert(!pn_device_battery_allows_ota(pn_device_battery_sample()) && pn_w_status_snapshot().charging);
+    charge_snapshot.soc_permille=300;
+    assert(pn_device_battery_allows_ota(pn_device_battery_sample()) && pn_w_status_snapshot().charging);
+    charge_snapshot.soc_permille=873;
+    assert(battery_publish(pn_device_battery_sample())==87 && !pn_w_status_snapshot().charging);
+    last_input=100;touch_held=false;
+    pn_device_input_event_t packet={.kind=PN_DASYNC_TOUCH,.count=1};
+    for(packet.at=110;packet.at<=300110;packet.at+=10)record_input(&packet);
+    assert(last_input==100 && packet.at-last_input>=300000);
+    packet.valid=true;record_input(&packet);assert(last_input==packet.at);
+    packet.count=0;packet.at++;record_input(&packet);assert(last_input==packet.at-1);
+    packet.ending=true;record_input(&packet);assert(last_input==packet.at);
+    packet.kind=PN_DASYNC_POWER;packet.at++;record_input(&packet);assert(last_input==packet.at);
+    last_input=0;
+    charge_error=ESP_FAIL;assert(battery_publish(pn_device_battery_sample())==-1 && !pn_w_status_snapshot().charging);charge_error=ESP_OK;
+    charge_ready=false;assert(battery_publish(pn_device_battery_sample())==-1 && !pn_w_status_snapshot().charging);charge_ready=true;charge_snapshot.charge_state=1;
     wake_record_checks();
     /* 延后日志只重播唤醒快照，不改变输入/显示，也不跟随之后变化的介质标记。/ Deferred logs replay the wake snapshot without input/display effects or following later media-verdict changes. */
     wake_trace.lock_at=100;lock_slept=true;stub_media_unchanged=false;reader_suspended=true;wake_trace_capture(300);

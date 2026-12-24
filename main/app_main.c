@@ -121,7 +121,7 @@
 #endif
 #include "pn_transfer_view.h"
 #include "read_pico.h"
-#include "read_pico_pmu.h"
+#include "device_pmu.h"
 #include "esp_littlefs.h"
 #ifdef ESP_PLATFORM
 #include "pn_lfs_scan.h"
@@ -1713,9 +1713,10 @@ static void reading_stats_flush(void){
     pn_status_t status=pn_reading_stats_save(&reading_stats,now_ms(),true);if(status!=PN_OK)ESP_LOGW(TAG,"Reading statistics checkpoint failed: %d; pending counters retained",(int)status);
 }
 static void clock_read_boot(uint64_t now){
-    if(read_pico_pmu_cmd(PMU_CMD_TIME_GET,NULL,0)!=ESP_OK)return;
-    const pmu_snapshot_t *snapshot=read_pico_pmu_get();
-    if(!snapshot || !snapshot->time_ok || !snapshot->time_synced || snapshot->unix_sec<1700000000u)return;
+    pmu_snapshot_t value;
+    if(pn_device_pmu_cmd_copy(PMU_CMD_TIME_GET,NULL,0,&value)!=ESP_OK)return;
+    const pmu_snapshot_t *snapshot=&value;
+    if(!snapshot->time_ok || !snapshot->time_synced || snapshot->unix_sec<1700000000u)return;
     clock_base_sec=snapshot->unix_sec;clock_base_ms=now;clock_known=true;
 }
 static void clock_tick(uint64_t now){
@@ -1733,18 +1734,14 @@ static void update_time_ui(bool redraw){
     snprintf(value.message,sizeof value.message,"%s",time_notice);pn_settings_ui_set_time(&settings_ui,&value);
     if(redraw && pn_settings_ui_showing_time(&settings_ui))(void)pn_settings_ui_present(&settings_ui,present,NULL);
 }
-/// 从PMU快照读电量百分比；PMU未就绪、读失败或SOC无效时返回-1（书架不显示电量，不猜）。
-/// Battery percentage from the PMU quick snapshot; -1 when the PMU is not ready, the read fails or the SOC is invalid (the shelf then shows no battery rather than a guess).
-static int battery_percent(void){
-    pn_w_set_charging(false);
-    if(!read_pico_pmu_ready() || read_pico_pmu_poll()!=ESP_OK)return -1;
-    const pmu_snapshot_t *snapshot=read_pico_pmu_get();
-    if(snapshot && snapshot->status_ok)pn_w_set_charging(snapshot->charge_state==PMU_CHARGE_CHARGING);
-    if(!snapshot || !(snapshot->qb_flags&0x02u) || snapshot->qb_soc>1000u)return -1;
-    return (snapshot->qb_soc+5u)/10u;
+/// 仅自然呈现和定时检查发布状态。/ Publish only for natural presentation and periodic checks.
+static int battery_publish(pn_device_battery_t b){
+    pn_w_set_charging(b.charging);
+    pn_w_set_battery(b.percent);
+    return b.percent;
 }
 static void bookmark_lock_environment(pn_bookmark_lock_t *snapshot){
-    snapshot->battery=battery_percent();snapshot->date_known=false;
+    snapshot->battery=pn_device_battery_sample().percent;snapshot->date_known=false;
     if(clock_known){uint64_t ms=now_ms(),utc=(uint64_t)clock_base_sec+(ms>=clock_base_ms?(ms-clock_base_ms)/1000u:0);
         if(utc<=UINT32_MAX){snapshot->utc=(uint32_t)utc;snapshot->date_known=true;}}
     if(!reading_stats.media && data_ready)(void)reading_stats_bind();
@@ -1920,7 +1917,7 @@ static uint64_t shelf_render_key(void){
 }
 /// 动态带摘要：每槽单独保存，避免返回另一页时沿用上一页的时间/电量。/ Dynamic-band digest stored per slot so returning to another page never reuses the previous page's clock/battery.
 static uint64_t shelf_status_key(void){
-    pn_w_set_battery(battery_percent());pn_w_status_snapshot_t status=pn_w_status_snapshot();
+    battery_publish(pn_device_battery_sample());pn_w_status_snapshot_t status=pn_w_status_snapshot();
     uint64_t h=menu_hash(0,(uint64_t)(status.battery+1));h=menu_hash(h,status.wifi);h=menu_hash(h,status.charging);return menu_hash_text(h,status.clock);
 }
 static pn_status_t draw_shelf(pn_refresh_t profile){
@@ -1964,7 +1961,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
     pn_status_t status=pn_frame_acquire(&draw_bank,&pool,pn_ui_stride(),&draw) && pn_frame_write(&draw,&frame)?PN_OK:PN_NO_MEMORY;
     if(status==PN_OK)status=management_font_begin(&font,24);
     pn_profile_span_t span;pn_profile_begin(&span,NULL,"ui.shelf.render");
-    if(status==PN_OK){pn_w_set_battery(battery_percent());pn_shelf_options_t options=shelf_options();if(!options.entertainment && favorites_ensure()==PN_OK)options.favorite_items=favorites;if(!options.entertainment && read_marks_ensure()==PN_OK)options.read_marks=read_marks;status=pn_shelf_render_with_font_file_ex(shelf_page,&font,&frame,shelf_focus,recent_mode,true,shelf_covers,&pool,&sd_media,NULL,&options);}
+    if(status==PN_OK){battery_publish(pn_device_battery_sample());pn_shelf_options_t options=shelf_options();if(!options.entertainment && favorites_ensure()==PN_OK)options.favorite_items=favorites;if(!options.entertainment && read_marks_ensure()==PN_OK)options.read_marks=read_marks;status=pn_shelf_render_with_font_file_ex(shelf_page,&font,&frame,shelf_focus,recent_mode,true,shelf_covers,&pool,&sd_media,NULL,&options);}
     // 书籍操作面板叠在书架上（删除确认为整页）。/ The book actions sheet overlays the shelf (the delete confirmation is a full page).
     pn_profile_end(&span,status);
     if(status==PN_OK)status=pn_frame_seal(&draw)?present(NULL,&frame,profile):PN_INVALID;
@@ -1976,7 +1973,7 @@ static pn_status_t draw_shelf_focus(int before){
 #if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
     feedback_restore();
 #endif
-    pn_w_set_battery(battery_percent());pn_w_status_snapshot_t state=pn_w_status_snapshot();
+    battery_publish(pn_device_battery_sample());pn_w_status_snapshot_t state=pn_w_status_snapshot();
     if(!shelf_draw_valid || !panel_known || shelf_draw_revision!=async_port.revision || covers_dirty || actions_mode || state.battery!=shelf_draw_status.battery || state.charging!=shelf_draw_status.charging || state.wifi!=shelf_draw_status.wifi || strcmp(state.clock,shelf_draw_status.clock))return draw_shelf(PN_REFRESH_GL16);
     if(before==shelf_focus)return PN_OK;
     pn_frame_lease_t draw={0};pn_frame_t frame;pn_font_t font={0};pn_w_font_scope_t scope={0};pn_status_t s=pn_frame_acquire(&draw_bank,&pool,pn_ui_stride(),&draw) && pn_frame_write(&draw,&frame)?PN_OK:PN_NO_MEMORY;
@@ -3169,7 +3166,7 @@ static void update_ota_ui(bool paint){
 static void update_command(int command){
     if(command==PN_SETUI_UPDATE_CANCEL){(void)pn_device_ota_stop(&ota);snprintf(ota_notice,sizeof ota_notice,"正在结束升级，等待网络与写入任务退出…");update_ota_ui(true);return;}
     if(command==PN_SETUI_UPDATE_REBOOT){
-        if(battery_percent()<30){snprintf(ota_notice,sizeof ota_notice,"请充电至至少 30%% 后再完成升级。");update_ota_ui(true);return;}
+        if(!pn_device_battery_allows_ota(pn_device_battery_sample())){snprintf(ota_notice,sizeof ota_notice,"请充电至至少 30%% 后再完成升级。");update_ota_ui(true);return;}
         pn_status_t status=pn_device_ota_commit(&ota);
         if(status==PN_OK){
 #ifdef ESP_PLATFORM
@@ -3191,11 +3188,11 @@ static void update_command(int command){
         if(settimeofday(&now,NULL)!=0)status=PN_IO;
 #endif
         // 写入任务启动前确认静态提示，不在擦写中播放动画或刷新进度。/ Confirm static feedback before starting writes; never animate or redraw progress during flash operations.
-        if(status==PN_OK && command==PN_SETUI_UPDATE_INSTALL && battery_percent()>=30){
+        if(status==PN_OK && command==PN_SETUI_UPDATE_INSTALL && pn_device_battery_allows_ota(pn_device_battery_sample())){
             pn_settings_update_t busy={.running=true};snprintf(busy.message,sizeof busy.message,"正在下载、写入并完整校验固件。期间屏幕保持此画面，请保持供电；取消需等待任务退出。");
             pn_settings_ui_set_update(&settings_ui,&busy);status=pn_settings_ui_present(&settings_ui,present,NULL);
         }
-        if(status==PN_OK && command==PN_SETUI_UPDATE_INSTALL)status=pn_device_ota_install(&ota,&config,battery_percent()>=30);
+        if(status==PN_OK && command==PN_SETUI_UPDATE_INSTALL)status=pn_device_ota_install(&ota,&config,pn_device_battery_allows_ota(pn_device_battery_sample()));
         else if(status==PN_OK){
             if(!pn_scene_grant(&pool,&wireless_grant,0,256u*1024u,256u*1024u))status=PN_NO_MEMORY;
             else{
@@ -3634,6 +3631,7 @@ static bool prepare_lock(void){
     ESP_LOGE(TAG,"Warm save barrier failed: %d",(int)status);message("保存失败","当前位置仍保留，稍后重试");return false;
 }
 static bool lock_slept; ///< 最近一次锁屏进入过睡眠适配器，成功次数另记 / The latest lock entered the sleep adapter; successes are counted separately
+static bool lock_ble_pending; ///< 等待停栈 / Awaiting teardown
 static uint64_t lock_started_at,lock_retry_at; ///< 本轮锁屏起点与失败重试期限 / Current lock start and retry deadline
 static bool lock_peripherals_pending,lock_wake_pending; ///< 未完成外设恢复与已接受的解锁键 / Unfinished peripheral restore and an accepted unlock key
 static unsigned lock_failures; ///< 本轮失败数；重试不重画锁屏或保存进度 / Failures in this lock; retries do not redraw or resave progress
@@ -3714,7 +3712,7 @@ static void resume_reader_impl(void){
     if(minesweeper.active){locked=false;if(minesweeper_draw(false)!=PN_OK)locked=true;return;}
     if(sokoban.active){locked=false;if(sokoban_draw(false)!=PN_OK)locked=true;return;}
     if(sudoku.active){locked=false;if(sudoku_draw()!=PN_OK)locked=true;return;}
-    clock_tick(now_ms());pn_w_set_battery(battery_percent());
+    clock_tick(now_ms());battery_publish(pn_device_battery_sample());
     if(lock_return!=LOCK_RETURN_DEFAULT){
         bool settings=lock_return==LOCK_RETURN_SETTINGS;lock_return=LOCK_RETURN_DEFAULT;
         atomic_store(&deep_clean_pending,true);locked=false;
@@ -3811,11 +3809,13 @@ static void lock_sleep_retry(const char *reason,int error){
 /// USB晚接时仍可看到本轮真实调用统计，不在睡眠轮询中打印或写盘。/ Late USB reconnects still see real call statistics; no printing or writes in the sleep polling loop.
 static void lock_power_trace(void){
     if(!lock_started_at)return;
-    ESP_LOGI(TAG,"Lock power start=%llu failures=%u attempts=%u success=%u call_us=%llu wait_us=%llu timer=%u gpio=%u held=%u timer_only=%u irq_cooldowns=%u first_error=%d reason=%s retry=%u",(unsigned long long)lock_started_at,lock_failures,lock_sleep_totals.attempts,lock_sleep_totals.successes,(unsigned long long)lock_sleep_totals.sleep_call_us,(unsigned long long)lock_sleep_totals.elapsed_us,lock_sleep_totals.timer,lock_sleep_totals.gpio,lock_sleep_totals.held,lock_sleep_totals.timer_only,lock_sleep_totals.irq_cooldowns,lock_first_error,lock_failure_reason?lock_failure_reason:"none",(unsigned)(lock_retry_at!=0));
+    ESP_LOGI(TAG,"Lock power start=%llu failures=%u attempts=%u success=%u call_us=%llu wait_us=%llu timer=%u gpio=%u held=%u timer_only=%u irq_cooldowns=%u rejects=%u single=%u touch_fail=%u first_error=%d reason=%s retry=%u",(unsigned long long)lock_started_at,lock_failures,lock_sleep_totals.attempts,lock_sleep_totals.successes,(unsigned long long)lock_sleep_totals.sleep_call_us,(unsigned long long)lock_sleep_totals.elapsed_us,lock_sleep_totals.timer,lock_sleep_totals.gpio,lock_sleep_totals.held,lock_sleep_totals.timer_only,lock_sleep_totals.irq_cooldowns,lock_sleep_totals.rejects,lock_sleep_totals.single_polls,lock_sleep_totals.touch_irq_failures,lock_first_error,lock_failure_reason?lock_failure_reason:"none",(unsigned)(lock_retry_at!=0));
 }
 #endif
 /// 只重试已完成保存和锁页呈现后的硬件交接，不重复刷屏、保存或消费书源。/ Retry only hardware handoff after save and lock presentation, without redraw, resave or book I/O.
 static void lock_sleep_wait(void){
+    if(lock_ble_pending && !pn_device_ble_prepare_sleep(2500u)){lock_sleep_retry("ble-stop",0);return;}
+    lock_ble_pending=false;
     bool wake_pending=lock_wake_pending;
     // 先重试未完成恢复，不重复断轨/停车；已接受的按键保留到恢复成功。/ Retry unfinished restoration before rails-off/parking; retain accepted keys until recovery succeeds.
     if(lock_peripherals_pending){
@@ -3850,6 +3850,8 @@ static void lock_sleep_wait(void){
         lock_sleep_totals.timer+=sample.timer;lock_sleep_totals.gpio+=sample.gpio;lock_sleep_totals.other+=sample.other;
         lock_sleep_totals.pending+=sample.pending;lock_sleep_totals.held+=sample.held;lock_sleep_totals.timer_only+=sample.timer_only;
         lock_sleep_totals.irq_cooldowns+=sample.irq_cooldowns;
+        lock_sleep_totals.rejects+=sample.rejects;lock_sleep_totals.single_polls+=sample.single_polls;
+        lock_sleep_totals.touch_irq_failures+=sample.touch_irq_failures;
         if(!key)lock_sleep_retry(lock_media_reason(),sample.error);}
     if(lock_peripherals_pending){
         pn_status_t restored=pn_device_async_peripherals(&async_port,false);
@@ -3860,13 +3862,15 @@ static void lock_sleep_wait(void){
     lock_wake_pending=false;
     if(prepared!=PN_OK)lock_sleep_retry("peripherals-suspend",prepared);
     if(key){lock_retry_at=0;pn_device_power_busy(PN_POWER_PRODUCT,true);last_input=now_ms();unlocked_at=last_input;
-        ESP_LOGI(TAG,"Wake key accepted at %llu ms locked_ms=%llu slept=%u retained=%u continuity=%u reason=%s",(unsigned long long)last_input,(unsigned long long)(last_input-lock_started_at),(unsigned)lock_slept,(unsigned)reader_suspended,(unsigned)(!lock_slept || lock_media_unchanged()),lock_slept?lock_media_reason():"not-slept");resume_reader();}
+        ESP_LOGI(TAG,"Wake key accepted at %llu ms locked_ms=%llu slept=%u retained=%u continuity=%u reason=%s",(unsigned long long)last_input,(unsigned long long)(last_input-lock_started_at),(unsigned)lock_slept,(unsigned)reader_suspended,(unsigned)(!lock_slept || lock_media_unchanged()),lock_slept?lock_media_reason():"not-slept");resume_reader();
+        if(locked)lock_sleep_retry("resume-failed",0);
+    }
     if(!pn_device_async_pause(&async_port,false))ESP_LOGW(TAG,"Input resume acknowledgement timed out");
 }
 static void lock_and_sleep_impl(const char *hint){
     // 无论正常浅睡还是 PN_DIAG_NO_LOCK_SLEEP 诊断锁屏，锁屏前一律同步拆除 NimBLE 协议栈与蓝牙控制器并释放射频；蓝牙绝不作锁屏唤醒源。
     // Unconditionally tear down NimBLE and the BT controller before entering lock (normal light sleep or PN_DIAG_NO_LOCK_SLEEP); BLE never wakes lock.
-    pn_device_ble_prepare_sleep(2500u);
+    lock_ble_pending=!pn_device_ble_prepare_sleep(2500u);
     resource_previews_close();lock_started_at=now_ms();lock_retry_at=0;lock_failures=0;lock_failure_reason=NULL;lock_first_error=0;
     lock_slept=false;lock_sleep_totals=(pn_device_sleep_stats_t){0};
 #if defined(CONFIG_PN_WAKE_TRACE) && CONFIG_PN_WAKE_TRACE
@@ -3874,6 +3878,7 @@ static void lock_and_sleep_impl(const char *hint){
 #endif
     ESP_LOGI(TAG,"Locking; idle at %llu ms",(unsigned long long)last_input);
     locked=true;show_lock(hint);lock_from_body=false;if(reader_suspended)reader_checkpoint_current();if(!reader_suspended)pn_wallpaper_mask_close(&lock_mask);
+    if(lock_ble_pending){lock_sleep_retry("ble-stop",0);return;}
     lock_sleep_wait();
 }
 /// 不抢占已到输入；只在锁屏失败期限到达后重试原睡眠交接。/ Never preempt queued input; retry the original sleep handoff only when its deadline expires.
@@ -5471,6 +5476,10 @@ static bool observe_scene(void){
     if(!pn_scene_commit(&scene,b,&pool))return false;
     scene_released=false;return true;
 }
+/// 无效包仍进入取消流程，不延长自动锁屏期限。/ Invalid packets still cancel gestures without extending idle time.
+static void record_input(const pn_device_input_event_t *e){
+    if(e->kind!=PN_DASYNC_TOUCH || (e->valid && (e->count || e->ending || touch_held)))last_input=e->at;
+}
 static void device_task(void *arg){
 #if defined(ESP_PLATFORM)
     // IDF 为每个任务在栈上预留 TLS，仅产品任务需要完整的峰值表。
@@ -5493,7 +5502,7 @@ static void device_task(void *arg){
     {pn_device_wave_info_t full_wave;if(pn_device_wave_full_init(&E0470_FULL_WAVEFORM,E0470_TRIM_HOLD,&full_wave)){ESP_LOGI(TAG,"GL16 full start-aligned phases=%d/%d start=%d",full_wave.phases,full_wave.original_phases,full_wave.start);}
      else ESP_LOGW(TAG,"GL16 full start alignment unavailable; original full table kept");}
 #endif
-    int vcom=0;if(!hardware.pmu_ready || read_pico_pmu_vcom_get(&vcom)!=ESP_OK){ESP_LOGE(TAG,"Factory VCOM unavailable; display withheld");read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
+    int vcom=0;if(!hardware.pmu_ready || !pn_device_pmu_init() || pn_device_pmu_vcom_get(&vcom)!=ESP_OK){ESP_LOGE(TAG,"Factory VCOM unavailable; display withheld");read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
     epd_set_vcom((uint16_t)vcom);
     size_t available=heap_caps_get_free_size(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     size_t budget=available>PN_HW_PSRAM_RESERVE?available-PN_HW_PSRAM_RESERVE:0;if(budget>PN_HW_POOL_BYTES)budget=PN_HW_POOL_BYTES;
@@ -5504,8 +5513,8 @@ static void device_task(void *arg){
 #endif
     pn_pool_product_budget(&pool);
     pn_cache_attach(&pool,&cover_cache_owner,PN_CACHE_COVER,NULL,cover_bytes,cover_drop);
-    pn_media_init(&sd_media);pn_media_init(&data_media);pn_media_init(&wallpaper_media);read_pico_pmu_drain_events();esp_fill_random(cover_salt,sizeof cover_salt);
-    if(read_pico_pmu_report_ready()!=ESP_OK){ESP_LOGE(TAG,"PMU running handshake failed; display withheld");read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
+    pn_media_init(&sd_media);pn_media_init(&data_media);pn_media_init(&wallpaper_media);pn_device_pmu_drain_events();esp_fill_random(cover_salt,sizeof cover_salt);
+    if(pn_device_pmu_report_ready()!=ESP_OK){ESP_LOGE(TAG,"PMU running handshake failed; display withheld");read_pico_deinit(&hardware);vTaskDelete(NULL);return;}
     // 开机加载屏幕方向与横屏偏好，并应用至 epdiy 与运行时视口契约（不改动 vendor read_pico_init）。
     // Load persisted display orientation & landscape prefs at boot and apply to epdiy & UI viewport contract without modifying vendor read_pico_init.
     if(!data_ready){boot_data_tried=true;data_ready=mount_data();}
@@ -5615,7 +5624,7 @@ static void device_task(void *arg){
             feedback_restore();
 #endif
         }
-        if(available==PN_OK){last_input=queued.at;
+        if(available==PN_OK){record_input(&queued);
             if(queued.kind!=PN_DASYNC_TOUCH || queued.count>0)pn_auto_turn_stop(&auto_turn);
 #if defined(CONFIG_PN_UI_FEEDBACK) && CONFIG_PN_UI_FEEDBACK
             if(queued.kind!=PN_DASYNC_TOUCH)feedback_restore();
@@ -5652,7 +5661,7 @@ static void device_task(void *arg){
         // First-boot confirmation checks the firmware itself: readable internal records, live input/display tasks and one more frame after boot art; no card, bad books or notice pages are not failures.
         if(data_ready && shelf_prefs_loaded && input_flags_loaded && panel_known && async_port.input_active && async_port.display_active && presents_ok>=2u)(void)pn_device_ota_boot_confirm(true);
         if(!transfer.impl && !usb.open && !locked && sd_recovery.pending)tick_sd_recovery(now);
-        {static uint64_t last_battery,last_clock,date_minute;if(now-last_battery>=5000 || !last_battery){last_battery=now;bool charging=pn_w_status_snapshot().charging;pn_w_set_battery(battery_percent());battery_pending|=charging!=pn_w_status_snapshot().charging;}if(now-last_clock>=10000 || !last_clock){last_clock=now;clock_tick(now);if(settings_ui.impl && pn_settings_ui_showing_time(&settings_ui) && now/60000u!=date_minute){date_minute=now/60000u;update_time_ui(true);}}} // 清醒时每5秒读取电量/充电，只有充电状态变化请求补画；日期页仍按分钟推进。/ Poll battery/charge every 5 s while awake; only charge transitions request a patch, with the date page still advancing by minute.
+        {static uint64_t last_battery,last_clock,date_minute;if(now-last_battery>=5000 || !last_battery){last_battery=now;bool charging=pn_w_status_snapshot().charging;battery_publish(pn_device_battery_sample());battery_pending|=charging!=pn_w_status_snapshot().charging;}if(now-last_clock>=10000 || !last_clock){last_clock=now;clock_tick(now);if(settings_ui.impl && pn_settings_ui_showing_time(&settings_ui) && now/60000u!=date_minute){date_minute=now/60000u;update_time_ui(true);}}} // 清醒时每5秒读取电量/充电，只有充电状态变化请求补画；日期页仍按分钟推进。/ Poll battery/charge every 5 s while awake; only charge transitions request a patch, with the date page still advancing by minute.
         {static uint64_t prefs_retry;
          if(!opening && data_ready && (!shelf_prefs_loaded || !input_flags_loaded || !vertical_turn_loaded || !auto_lock_loaded || !status_bar_loaded || !gesture_prefs_loaded) && now>=prefs_retry){
             prefs_retry=now+3000;
@@ -5679,14 +5688,14 @@ static void device_task(void *arg){
                 selected_path[0]=0;message("卡已移除","保留上次阅读位置\n插卡后点下方重试");
             }
         }
-        if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || read_pico_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);
+        if((async_port.input_active && available==PN_OK && queued.kind==PN_DASYNC_POWER) || (!async_port.input_active && now-last_key>=100)){last_key=now;if((async_port.input_active || pn_device_pmu_take_key_short()) && now-boot>=1000){pn_reader_input_cancel(&input);
                 if(usb.open){usb_return=true;usb_lock=true;usb_home=false;pn_device_usb_request_stop(&usb);}
                 else if(transfer.impl){transfer_return=true;transfer_lock=true;(void)pn_device_transfer_request_stop(&transfer);}
                 else if(online_assets.impl){online_lock_pending=true;(void)pn_device_online_request_stop(&online_assets);}
                 else if(time_sync.impl){time_lock_pending=true;(void)pn_device_time_request_stop(&time_sync);}
                 else if(ota.impl){if(!ota_lock_pending){ota_lock_pending=true;update_command(PN_SETUI_UPDATE_CANCEL);}}
                 else if(wifi_probe.impl){probe_lock_pending=true;(void)pn_device_wifi_probe_stop(&wifi_probe);}
-                else if(locked){last_input=now;if(lock_peripherals_pending){lock_wake_pending=true;lock_sleep_wait();}else{resume_reader();unlocked_at=now_ms();}}
+                else if(locked){last_input=now;if(lock_peripherals_pending){lock_wake_pending=true;lock_sleep_wait();}else{resume_reader();if(locked)lock_sleep_retry("resume-failed",0);unlocked_at=now_ms();}}
                 else if(now>=unlocked_at && now-unlocked_at<1500){} // 解锁后紧接的连按不再锁屏 / Presses right after unlocking never relock
                 else if(prepare_lock())lock_and_sleep("");}}
         // 按键路径可能睡眠后更新last_input；重取当前时间，避免睡前时间减去唤醒时间下溢后立即锁屏。
@@ -5806,7 +5815,7 @@ static void device_task(void *arg){
         if(jump_ui.active && !locked && available==PN_EMPTY)(void)pn_jump_ui_preview_tick(&jump_ui,now,jump_preview_present,present,NULL);
         if(styles.request_fonts && !locked){styles.request_fonts=false;(void)pn_font_ui_open(&fonts,&pool,epub.impl?NULL:&reader,epub.impl?&epub:NULL,PN_SD_MOUNT "/" PN_SD_FONTS,present,NULL);pn_font_ui_return_to(&fonts,pn_style_ui_render,&styles);}
         if(fonts.active && !fonts.presented && !locked && now-last_ui_retry>=1000){last_ui_retry=now;(void)pn_font_ui_present(&fonts,present,NULL);}
-        if(!lock_peripherals_pending && hardware.touch_ready && (!async_port.input_active || (available==PN_OK && queued.kind==PN_DASYNC_TOUCH))){cst836u_touch_t touch={0};esp_err_t read;bool ending=false;uint64_t touch_at=now_ms();if(async_port.input_active){touch.count=queued.count;touch.x=queued.x;touch.y=queued.y;read=queued.valid?ESP_OK:ESP_FAIL;ending=queued.ending;touch_at=queued.at;}else{read=cst836u_read(hardware.touch,&touch);if(read==ESP_OK && pn_device_touch_normalize(&touch,&ending)!=PN_OK)read=ESP_FAIL;}pn_reader_action_t action;touch_held=read==ESP_OK && touch.count>0;if(touch_held)last_input=now_ms();
+        if(!lock_peripherals_pending && hardware.touch_ready && (!async_port.input_active || (available==PN_OK && queued.kind==PN_DASYNC_TOUCH))){cst836u_touch_t touch={0};esp_err_t read;bool ending=false;uint64_t touch_at=now_ms();if(async_port.input_active){touch.count=queued.count;touch.x=queued.x;touch.y=queued.y;read=queued.valid?ESP_OK:ESP_FAIL;ending=queued.ending;touch_at=queued.at;}else{read=cst836u_read(hardware.touch,&touch);if(read==ESP_OK && pn_device_touch_normalize(&touch,&ending)!=PN_OK)read=ESP_FAIL;}pn_reader_action_t action;if(!async_port.input_active && read==ESP_OK && (touch.count || ending || touch_held))last_input=touch_at;touch_held=read==ESP_OK && touch.count>0;
             if(!async_port.input_active && (read!=ESP_OK || touch.count)){
                 if(shelf_mode && !covers_inactive && pool.used<=pool.limit && pool.limit-pool.used>=512u*1024u)pn_cover_write_abort(&cover_work.writer);else pn_cover_work_abort(&cover_work);
                 pn_epub_app_cache_activity(&epub,now_ms());pn_reader_app_cache_activity(&reader,now_ms());}

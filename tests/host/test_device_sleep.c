@@ -30,17 +30,19 @@ static unsigned pmu_edges;
 static bool sample_failed;
 static enum {NORMAL,NONKEY,BEFORE_SLEEP,MISSED_EDGE,TIMER_FAILURE,SLEEP_FAILURE,HELD_ENTRY,EARLY_KEY,LEVEL_ONLY,PMU_FAILURE,SHARED_IRQ,LONG_TIMER,PMU_PENDING,PMU_GPIO,PMU_LONG,CARD_SWAP,PMU_CARD,IOE_FAILURE,UNKNOWN_PENDING,PGOOD_CHANGE,KEY_CARD,STUCK_IRQ,IRQ_CLEARS,IRQ_STORM,AUTO_TIMER,TOUCH_PAIR,TOUCH_POWER,TOUCH_MIDDLE} scenario;
 static bool touch_down,touch_armed;
-static bool repeat_release;
+static bool repeat_release,reject,pulse,empty,ioe_held,flaky,unknown_key,global_gpio,no_source;
+static unsigned causes,irq_calls,samples,offset;
+
 static unsigned touch_arms;
 static int sample_touch(void *ctx,int *x,int *y,bool *ending){
-    (void)ctx;*x=scenario==TOUCH_MIDDLE?PN_KEY_PITCH+PN_KEY_PITCH/2:200;*y=scenario==TOUCH_MIDDLE?1310:300;*ending=repeat_release && !touch_down;return touch_down?1:0;
+    samples++;(void)ctx;*x=scenario==TOUCH_MIDDLE?PN_KEY_PITCH+PN_KEY_PITCH/2:200;*y=scenario==TOUCH_MIDDLE?1310:300;*ending=repeat_release && !touch_down;return touch_down?1:0;
 }
-static bool touch_irq(bool armed){touch_armed=armed;if(armed)touch_arms++;return true;}
-static bool touch_low(void){return touch_down;}
+static bool touch_irq(bool armed){if(armed && ++irq_calls==1 && flaky)return false;touch_armed=armed;if(armed)touch_arms++;return true;}
+static bool touch_low(void){return touch_down && !pulse;}
 static esp_sleep_wakeup_cause_t cause;
-static pmu_snapshot_t snapshot;
+static pmu_snapshot_t snapshot={.present=true,.identity_ok=true,.boot_id=7,.power_state=PMU_PWR_RUNNING};
 static void update(void){if(waking && clock_ms>=release_at && !release_sent){short_pending=true;release_sent=true;}snapshot.key_state=scenario==HELD_ENTRY || (waking && clock_ms<release_at);}
-static void press(void){waking=key_pending=line_low=true;release_at=clock_ms+200;}
+static void press(void){if(!unknown_key)inputs^=1u<<2;waking=key_pending=line_low=true;release_at=clock_ms+200;}
 int64_t esp_timer_get_time(void){return clock_ms*1000;}
 void vTaskDelay(unsigned ms){
 #ifdef PN_SLEEP_POLL_TEST
@@ -52,7 +54,7 @@ void vTaskDelay(unsigned ms){
 #ifdef PN_SLEEP_POLL_TEST
 bool pn_device_test_console_take_power(void){return false;}
 #endif
-void read_pico_clear_ioe_int(void){clears++;line_low=(scenario==SHARED_IRQ && waking) || (!waking && sleeps>=1 && (scenario==STUCK_IRQ || (scenario==IRQ_CLEARS && sleeps<2)));}
+void read_pico_clear_ioe_int(void){clears++;line_low=ioe_held || no_source || (scenario==SHARED_IRQ && waking) || (!waking && sleeps>=1 && (scenario==STUCK_IRQ || (scenario==IRQ_CLEARS && sleeps<2)));}
 pn_status_t pn_device_card_inputs(uint8_t *out){
     // 读原始输入同时清INT；在PMU应答前保留卡位与PMU位的独立变化。/ Reading raw inputs also clears INT; preserve independent card/PMU changes before PMU ACK.
     if(scenario==IOE_FAILURE && sleeps==1 && !sample_failed){sample_failed=true;return PN_IO;}
@@ -60,7 +62,7 @@ pn_status_t pn_device_card_inputs(uint8_t *out){
 }
 void read_pico_pmu_drain_events(void){drains++;update();short_pending=key_pending=false;}
 // 正常场景在准备睡眠时插入一次读错；无效快照不能冒充新按键。/ Inject a transient entry read failure in the normal case; an invalid snapshot must never impersonate a new key.
-esp_err_t read_pico_pmu_poll(void){update();polls++;snapshot.status_ok=!(scenario==PMU_FAILURE && gpio_armed) && !(scenario==NORMAL && polls==2);return snapshot.status_ok?ESP_OK:ESP_FAIL;}
+esp_err_t read_pico_pmu_poll(void){update();polls++;snapshot.pending_events=short_pending || key_pending;snapshot.status_ok=!(scenario==PMU_FAILURE && gpio_armed) && !(scenario==NORMAL && polls==2);return snapshot.status_ok?ESP_OK:ESP_FAIL;}
 const pmu_snapshot_t *read_pico_pmu_get(void){return &snapshot;}
 bool read_pico_pmu_take_key_wakeup(void){
     // 读清扩展器后仍须读PMU队列；只消费事件，不伪造中断电平。/ Read the PMU queue even after clearing the expander; consume events without inventing an IRQ level.
@@ -70,23 +72,29 @@ esp_err_t gpio_config(const gpio_config_t *c){assert(c->mode==GPIO_MODE_INPUT);i
 int gpio_get_level(gpio_num_t pin){(void)pin;return line_low?0:1;}
 esp_err_t gpio_wakeup_enable(gpio_num_t pin,int level){(void)pin;assert(level==GPIO_INTR_LOW_LEVEL);gpio_armed=true;return ESP_OK;}
 esp_err_t gpio_wakeup_disable(gpio_num_t pin){(void)pin;gpio_armed=false;gpio_off++;return ESP_OK;}
-esp_err_t esp_sleep_enable_gpio_wakeup(void){return ESP_OK;}
+esp_err_t esp_sleep_enable_gpio_wakeup(void){global_gpio=true;return ESP_OK;}
 esp_err_t esp_sleep_enable_timer_wakeup(uint64_t us){assert(us==500000 || (scenario>=TOUCH_PAIR && us==20000));if(scenario==TIMER_FAILURE)return ESP_FAIL;timer_armed=true;armed_timer_us=us;return ESP_OK;}
-esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_wakeup_cause_t source){assert(source==ESP_SLEEP_WAKEUP_TIMER || source==ESP_SLEEP_WAKEUP_GPIO);if(source==ESP_SLEEP_WAKEUP_TIMER){timer_armed=false;timer_off++;}return ESP_OK;}
-esp_sleep_wakeup_cause_t esp_sleep_get_wakeup_cause(void){return cause;}
+esp_err_t esp_sleep_disable_wakeup_source(esp_sleep_wakeup_cause_t source){assert(source==ESP_SLEEP_WAKEUP_TIMER || source==ESP_SLEEP_WAKEUP_GPIO);if(source==ESP_SLEEP_WAKEUP_GPIO)global_gpio=false;if(source==ESP_SLEEP_WAKEUP_TIMER){timer_armed=false;timer_off++;}return ESP_OK;}
+uint32_t esp_sleep_get_wakeup_causes(void){causes++;return 1u<<cause;}
 esp_err_t esp_light_sleep_start(void){
 #if defined(CONFIG_PM_ENABLE) && CONFIG_PM_ENABLE
     assert(guard_held);
 #endif
+    if(no_source){assert(!gpio_armed && !touch_armed);sleeps++;return ESP_ERR_SLEEP_REJECT;}
+    if(empty){assert(touch_armed && ++sleeps<=4);return ESP_ERR_SLEEP_REJECT;}
+    if(flaky && !touch_armed && !sleeps){
+        assert(armed_timer_us==20000 && irq_calls==1 && ++offset<=25);cause=ESP_SLEEP_WAKEUP_TIMER;clock_ms+=20;return ESP_OK;
+    }
     assert(++sleeps<=(scenario==PMU_LONG?70000u:scenario==LONG_TIMER?28800u:scenario==TOUCH_MIDDLE?40u:scenario==IRQ_STORM?7u:6u));assert(scenario!=BEFORE_SLEEP && scenario!=HELD_ENTRY && scenario!=TIMER_FAILURE);
     if(scenario==TOUCH_MIDDLE){
         clock_ms+=armed_timer_us/1000;touch_down=sleeps>=2 && sleeps<=34;
+        if(reject && sleeps==2){assert(touch_armed);return ESP_ERR_SLEEP_REJECT;}
         cause=touch_armed && touch_down?ESP_SLEEP_WAKEUP_GPIO:ESP_SLEEP_WAKEUP_TIMER;return ESP_OK;
     }
     if(scenario>=TOUCH_PAIR){
         if(sleeps==1){
-            assert(touch_armed && armed_timer_us==500000);
-            clock_ms+=100;touch_down=true;cause=ESP_SLEEP_WAKEUP_GPIO;
+            assert(touch_armed && armed_timer_us==500000 && global_gpio && gpio_armed!=ioe_held);
+            clock_ms+=100;touch_down=true;if(reject)return ESP_ERR_SLEEP_REJECT;cause=ESP_SLEEP_WAKEUP_GPIO;
         }else{
             assert(!touch_armed && armed_timer_us==20000);
             clock_ms+=20;touch_down=sleeps==4;cause=ESP_SLEEP_WAKEUP_TIMER;
@@ -142,15 +150,25 @@ int main(int argc,char **argv){
     assert(argc==2);
     const char *names[]={"normal","nonkey","before_sleep","missed_edge","timer_failure","sleep_failure","held_entry","early_key","level_only","pmu_failure","shared_irq","long_timer","pmu_pending","pmu_gpio","pmu_long","card_swap","pmu_card","ioe_failure","unknown_pending","pgood_change","key_card","stuck_irq","irq_clears","irq_storm","auto_timer","touch_pair","touch_power","touch_middle"};
     repeat_release=!strcmp(argv[1],"touch_middle_up");
-    bool found=repeat_release;
+    reject=!strncmp(argv[1],"reject_",7);pulse=!strcmp(argv[1],"reject_pulse");empty=!strcmp(argv[1],"reject_empty");
+    ioe_held=!strcmp(argv[1],"touch_ioe");flaky=!strcmp(argv[1],"touch_flaky");
+    unknown_key=!strcmp(argv[1],"key_unknown");no_source=!strcmp(argv[1],"no_source");
+    bool found=repeat_release || reject || ioe_held || flaky || unknown_key || no_source;
+    if(reject || ioe_held || flaky)scenario=!strcmp(argv[1],"reject_middle")?TOUCH_MIDDLE:TOUCH_PAIR;
     if(repeat_release)scenario=TOUCH_MIDDLE;
     else for(unsigned i=0;i<sizeof names/sizeof *names;i++)if(!strcmp(argv[1],names[i])){scenario=i;found=true;}
     assert(found);
     const pn_device_sleep_touch_t touch={.double_tap=scenario!=TOUCH_MIDDLE,.middle_hold=scenario==TOUCH_MIDDLE,.sample=sample_touch,.irq=touch_irq,.low=touch_low};
     bool ok=pn_device_sleep_until_key(scenario>=TOUCH_PAIR?&touch:NULL);
+    if(no_source){assert(!ok && sleeps==1 && !causes && !pn_device_sleep_stats().rejects && pn_device_sleep_stats().error==ESP_ERR_INVALID_STATE && !strcmp(pn_device_sleep_media_reason(),"pending-irq"));return 0;}
+    if(unknown_key){assert(ok && !pn_device_sleep_media_unchanged() && !strcmp(pn_device_sleep_media_reason(),"nonkey-wake"));return 0;}
+    if(empty){assert(!ok && sleeps==4 && !causes && samples==5 && !touch_armed && pn_device_sleep_stats().rejects==4 && !pn_device_sleep_stats().successes);return 0;}
     if(scenario>=TOUCH_PAIR){
+        assert(samples==sleeps+offset+1 && causes==sleeps+offset-reject && causes==pn_device_sleep_stats().successes);
+        assert(pn_device_sleep_stats().rejects==(unsigned)reject && !pn_device_sleep_stats().single_polls);
+        if(flaky)assert(offset==25 && irq_calls==2 && pn_device_sleep_stats().touch_irq_failures==1);
         assert(ok && !touch_armed && !gpio_armed && !timer_armed && touch_arms==1);
-        assert(pn_device_sleep_media_unchanged());
+        assert(pn_device_sleep_media_unchanged()!=ioe_held);
         assert(sleeps==(scenario==TOUCH_MIDDLE?36u:scenario==TOUCH_PAIR?5u:4u));
         assert(!strcmp(pn_device_sleep_stats().outcome,scenario==TOUCH_MIDDLE?"middle-hold":scenario==TOUCH_PAIR?"double-tap":"key-after-sleep"));
         return 0;

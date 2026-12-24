@@ -114,7 +114,7 @@ void pn_device_ble_wifi_release(void);
 
 /// 锁屏前高优拆栈：屏蔽 BLE 输入、取消扫描/配对/学习并完成 NimBLE 完整停止与射频释放，蓝牙不作唤醒源。
 /// Pre-lock priority teardown: blocks BLE input, cancels scan/pair/learn and finishes full NimBLE deinit before light sleep.
-void pn_device_ble_prepare_sleep(uint32_t timeout_ms);
+bool pn_device_ble_prepare_sleep(uint32_t timeout_ms);
 
 /// 锁屏唤醒后调用：仅在回到无遮挡阅读正文、wanted=true 且存在已授权设备时启动有限回连。
 /// Post-wake hook: starts bounded reconnect only when back on unoccluded reading body with wanted=true and an authorized peer.
@@ -185,8 +185,8 @@ static inline bool pn_device_ble_wifi_acquire(uint32_t timeout_ms) {
 
 static inline void pn_device_ble_wifi_release(void) {}
 
-static inline void pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
-    (void)timeout_ms;
+static inline bool pn_device_ble_prepare_sleep(uint32_t timeout_ms) {
+    (void)timeout_ms;return true;
 }
 
 static inline void pn_device_ble_resume_from_sleep(bool in_reading_body, uint64_t now_ms) {

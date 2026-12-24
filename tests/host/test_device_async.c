@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
  * 中文：运行实际IDF端口分支，用线程替身验证显示借用、独立输入与停止屏障。/ English: run the actual IDF port branch with thread stand-ins to verify frame borrowing, independent input and stop barriers. */
 #include "device_power.h"
+#include "device_pmu.h"
+#include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "device_sleep_peripherals.h"
 #include "device_async.h"
@@ -46,11 +48,25 @@ void *xQueueCreate(unsigned length,size_t bytes){assert(length==1);return channe
 void *xSemaphoreCreateBinary(void){return channel(0);}
 int xQueueSend(void *ctx,const void *value,unsigned timeout){channel_t *c=ctx;uint64_t end=ms()+timeout;do{mtx_lock(&c->mutex);bool room=!c->ready;if(room){if(c->bytes)memcpy(c->data,value,c->bytes);c->ready=true;}mtx_unlock(&c->mutex);if(room)return 1;vTaskDelay(1);}while(ms()<end);return 0;}
 int xQueueReceive(void *ctx,void *out,unsigned timeout){channel_t *c=ctx;uint64_t end=ms()+timeout;do{mtx_lock(&c->mutex);bool have=c->ready;if(have){if(c->bytes)memcpy(out,c->data,c->bytes);c->ready=false;}mtx_unlock(&c->mutex);if(have)return 1;vTaskDelay(1);}while(ms()<end);return 0;}
-int xSemaphoreTake(void *ctx,unsigned timeout){return xQueueReceive(ctx,NULL,timeout);}
-int xSemaphoreGive(void *ctx){return xQueueSend(ctx,NULL,100);}
+static mtx_t *pmu_mutex;
+void *xSemaphoreCreateMutexStatic(mtx_t *m){
+    assert(!pmu_mutex && mtx_init(m,mtx_plain)==thrd_success);
+    return pmu_mutex=m;
+}
+int xSemaphoreTake(void *ctx,unsigned timeout){if(ctx==pmu_mutex)return mtx_lock(pmu_mutex)==thrd_success;return xQueueReceive(ctx,NULL,timeout);}
+int xSemaphoreGive(void *ctx){if(ctx==pmu_mutex)return mtx_unlock(pmu_mutex)==thrd_success;return xQueueSend(ctx,NULL,100);}
 void vQueueDelete(void *ctx){channel_t *c=ctx;mtx_destroy(&c->mutex);free(c);objects--;}
 void vSemaphoreDelete(void *ctx){vQueueDelete(ctx);}
-bool read_pico_pmu_take_key_short(void){return false;}
+// 取键可改写共享快照，在轮询与复制之间主动让出 CPU。/ Yield between poll and copy while key reads overwrite the snapshot.
+static pmu_snapshot_t shared;
+bool read_pico_pmu_take_key_short(void){shared.generation=0;return false;}
+esp_err_t read_pico_pmu_poll(void){shared.generation=123;thrd_yield();return ESP_OK;}
+const pmu_snapshot_t *read_pico_pmu_get(void){return &shared;}
+static int key_loop(void *unused){
+    (void)unused;
+    for(int i=0;i<5000;i++)assert(!pn_device_pmu_take_key_short());
+    return 0;
+}
 esp_err_t cst836u_read(void *ctx,cst836u_touch_t *touch){(void)ctx;atomic_fetch_add(&touch_reads,1);bool up=atomic_load(&touch_ending);*touch=(cst836u_touch_t){.count=atomic_load(&count),.x=atomic_load(&x),.y=atomic_load(&y)};
  for(unsigned i=0;i<touch->count && i<CST836U_MAX_POINTS;i++){touch->points[i]=(cst836u_point_t){.id=i,.event=up?1:2,.active=!up,.x=touch->x,.y=touch->y};}
  touch->touched=touch->count && !up;return ESP_OK;}
@@ -180,6 +196,13 @@ static void preview_back(void){
     pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
 }
 int main(void){
+    assert(pn_device_pmu_init());
+    thrd_t concurrent;assert(thrd_create(&concurrent,key_loop,NULL)==thrd_success);
+    for(int i=0;i<5000;i++){
+        pmu_snapshot_t snap;
+        assert(pn_device_pmu_poll_copy(&snap)==ESP_OK && snap.generation==123);
+    }
+    assert(thrd_join(concurrent,NULL)==thrd_success);
  preview_back();
  bool ending=false;cst836u_touch_t raw={.count=1,.x=550,.y=650,.points={{.id=0,.event=1,.x=150,.y=650}}};
  assert(pn_device_touch_normalize(&raw,&ending)==PN_OK && !raw.count && ending && raw.x==150 && raw.y==650 && !raw.touched);

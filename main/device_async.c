@@ -7,7 +7,7 @@
 #include "pn_shake_turn.h"
 #include "pn_profile.h"
 #include "pn_widgets.h"
-#include "read_pico_pmu.h"
+#include "device_pmu.h"
 #include "device_power.h"
 #include "device_touch_wake.h"
 #include <string.h>
@@ -148,7 +148,7 @@ static void input_task(void *ctx){
             if(!back_only)pn_key_cancel(&keys);
             pn_reader_input_cancel(&reader);old_view=view;empty=0;
         }
-        if(now-last_power>=100){last_power=now;bool power=read_pico_pmu_take_key_short();
+        if(now-last_power>=100){last_power=now;bool power=pn_device_pmu_take_key_short();
 #if PN_DEVICE_TEST_CONSOLE
             const pn_device_async_diag_t *power_diag=atomic_load(&p->diag);if(!power && power_diag && power_diag->power)power=power_diag->power(power_diag->ctx);
 #endif

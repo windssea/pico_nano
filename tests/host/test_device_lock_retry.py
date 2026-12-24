@@ -35,7 +35,8 @@ static unsigned suspends,restores;
 static bool off_failure,pause_failure,sleep_key,media_good=true,queued;
 static uint64_t queued_at;
 static unsigned sleeps,offs,pauses,resumes,shields;
-static bool resumed_continuity;
+static bool resumed_continuity,resume_failure,ble_failure;
+static bool pn_device_ble_prepare_sleep(unsigned wait){assert(wait==2500);return !ble_failure;}
 static int async_port;
 typedef struct {int kind;uint64_t at;} pn_device_input_event_t;
 typedef struct {int unused;} pn_cancel_scope_t;
@@ -54,10 +55,10 @@ bool pn_device_sleep_handoff_begin(void){return !rails_unquiet;}
 void pn_device_sleep_handoff_end(void){}
 bool pn_device_sleep_until_key(const pn_device_sleep_touch_t *touch){(void)touch;assert(!product_held && !session_held && paused);sleeps++;clock_ms+=600;return sleep_key;}
 pn_device_sleep_stats_t pn_device_sleep_stats(void){return (pn_device_sleep_stats_t){.elapsed_us=600000,.sleep_call_us=sleep_key?500000:0,.attempts=1,.successes=sleep_key?1:0,.error=sleep_key?0:123};}
-static void resume_reader(void){assert(product_held);resumes++;resumed_continuity=lock_media_unchanged();locked=false;reader_suspended=false;}
+static void resume_reader(void){assert(product_held);resumes++;resumed_continuity=lock_media_unchanged();if(!resume_failure){locked=false;reader_suspended=false;}}
 static void pn_cancel_enter(pn_cancel_scope_t *s,void *a,void *b){(void)s;(void)a;(void)b;shields++;}
 static void pn_cancel_leave(pn_cancel_scope_t *s){(void)s;assert(shields);shields--;}
-static void reset(void){lock_peripherals_pending=lock_wake_pending=false;rails_unquiet=suspend_failure=restore_failure=false;suspends=restores=0;locked=true;lock_slept=false;lock_started_at=clock_ms;lock_retry_at=0;lock_failures=0;lock_failure_reason=NULL;lock_first_error=0;lock_sleep_totals=(pn_device_sleep_stats_t){0};product_held=session_held=true;off_failure=pause_failure=sleep_key=queued=paused=false;media_good=true;sleeps=offs=pauses=resumes=0;}
+static void reset(void){resume_failure=ble_failure=lock_ble_pending=false;lock_peripherals_pending=lock_wake_pending=false;rails_unquiet=suspend_failure=restore_failure=false;suspends=restores=0;locked=true;lock_slept=false;lock_started_at=clock_ms;lock_retry_at=0;lock_failures=0;lock_failure_reason=NULL;lock_first_error=0;lock_sleep_totals=(pn_device_sleep_stats_t){0};product_held=session_held=true;off_failure=pause_failure=sleep_key=queued=paused=false;media_good=true;sleeps=offs=pauses=resumes=0;}
 '''
 cases = r'''
 int main(void){
@@ -89,6 +90,67 @@ int main(void){
     restore_failure=false;clock_ms=lock_retry_at;lock_sleep_retry_tick(clock_ms,true);assert(!locked && !paused && resumes==1 && sleeps==1 && !lock_wake_pending && !lock_peripherals_pending);
     reset();suspend_failure=restore_failure=true;lock_sleep_wait();assert(!sleeps && locked && paused && lock_peripherals_pending && !lock_wake_pending);
     suspend_failure=restore_failure=false;sleep_key=true;clock_ms=lock_retry_at;lock_sleep_retry_tick(clock_ms,true);assert(sleeps==1 && resumes==1 && !paused && !lock_peripherals_pending);
+    reset();sleep_key=resume_failure=true;lock_sleep_wait();
+    assert(locked && resumes==1 && sleeps==1 && !paused && !product_held && lock_retry_at==clock_ms+500);
+    assert(!strcmp(lock_failure_reason,"resume-failed"));
+    clock_ms=lock_retry_at;resume_failure=false;lock_sleep_retry_tick(clock_ms,true);
+    assert(!locked && sleeps==2 && resumes==2 && !lock_retry_at);
+    reset();ble_failure=lock_ble_pending=true;lock_sleep_wait();
+    assert(!sleeps && !pauses && !paused && locked && !product_held && lock_retry_at==clock_ms+500);
+    assert(!strcmp(lock_failure_reason,"ble-stop"));
+    clock_ms=lock_retry_at;lock_sleep_retry_tick(clock_ms,true);assert(!sleeps && lock_retry_at==clock_ms+1000);
+    clock_ms=lock_retry_at;ble_failure=false;sleep_key=true;lock_sleep_retry_tick(clock_ms,true);
+    assert(!locked && sleeps==1 && !lock_ble_pending && resumes==1);
+    return 0;
+}
+'''
+# 直接执行停栈分支，验证重试不会再次停止已退出的主机。/ Ensure retries never stop an exited host twice.
+ble = (root / "main/device_ble.c").read_text(encoding="utf-8")
+start = ble.index("static bool ble_stop_stack_locked(")
+stop = ble[start:ble.index("\n}", start) + 2]
+ble_fixture = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+typedef int esp_err_t;
+typedef void *TaskHandle_t;
+#define ESP_OK 0
+#define ESP_LOGI(...) ((void)0)
+#define ESP_LOGW(...) ((void)0)
+#define portENTER_CRITICAL(x) ((void)0)
+#define portEXIT_CRITICAL(x) ((void)0)
+#define BLE_HS_CONN_HANDLE_NONE 65535
+#define pdTRUE 1
+#define pdMS_TO_TICKS(ms) (ms)
+#define ble_gap_disc_cancel() 0
+#define ble_gap_conn_cancel() 0
+#define ble_gap_terminate(ch,why) 0
+#define vTaskDelay(ms) ((void)0)
+#define uxTaskGetStackHighWaterMark(task) 0
+#define ble_clear_queues() ((void)0)
+static struct {
+    bool stack_initialized,stop_sent,host_joined,deferred_start;
+    bool synced,pair_confirmed,enc_deferred,host_done_sem;
+    uint16_t conn_handle;
+    TaskHandle_t host_task;
+    unsigned host_stack_hwm,stop_count;
+    struct {bool active;} disc;
+} s_ble;
+static unsigned stops,waits,deinits,callouts;
+static int security_check;
+static int nimble_port_stop(void){return ++stops==1;}
+static int xSemaphoreTake(bool sem,unsigned wait){assert(sem && wait==2500);return ++waits!=1;}
+static void ble_npl_callout_deinit(int *p){assert(p==&security_check);callouts++;}
+static int nimble_port_deinit(void){return ++deinits==1;}
+'''
+ble_cases = r'''
+int main(void){
+    s_ble.stack_initialized=s_ble.host_done_sem=true;
+    assert(!ble_stop_stack_locked(2500) && s_ble.stack_initialized && !waits && !deinits);
+    assert(!ble_stop_stack_locked(2500) && s_ble.stack_initialized && stops==2 && waits==1 && !deinits);
+    assert(!ble_stop_stack_locked(2500) && s_ble.stack_initialized && stops==2 && waits==2 && deinits==1);
+    assert(ble_stop_stack_locked(2500) && !s_ble.stack_initialized && s_ble.stop_count==1);
+    assert(ble_stop_stack_locked(2500) && stops==2 && waits==2 && deinits==2 && callouts==1);
     return 0;
 }
 '''
@@ -97,6 +159,11 @@ with tempfile.TemporaryDirectory() as directory:
     test = folder / "retry.c"
     test.write_text(prefix + state + ports + "\n".join(function(name) for name in ["lock_sleep_retry", "lock_sleep_wait", "lock_sleep_retry_tick"]) + cases, encoding="utf-8")
     binary = folder / "retry"
-    subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-I", str(root / "main"), str(test), "-o", str(binary)], check=True)
+    command = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+               "-fno-omit-frame-pointer", "-I", str(root / "main"), str(test), "-o", str(binary)]
+    subprocess.run(command, check=True)
+    subprocess.run([str(binary)], check=True)
+    test.write_text(ble_fixture + stop + ble_cases, encoding="utf-8")
+    subprocess.run(command, check=True)
     subprocess.run([str(binary)], check=True)
 print("sleep failure retries, bounded backoff, power locks, queued keys, barriers and continuity latch passed")

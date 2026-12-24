@@ -16,6 +16,9 @@ typedef struct {
     unsigned attempts,successes; ///< 真实SDK调用与成功数；轮询诊断均为0 / Actual SDK calls and successes; both zero in polling diagnostics
     unsigned timer,gpio,other; ///< 成功调用的唤醒原因 / Wake causes of successful calls
     unsigned pending,held,timer_only; ///< 挂起输入、持续低与仅定时器睡眠轮次 / Pending inputs, held-low samples and timer-only sleep rounds
+    unsigned rejects; ///< 电平拒睡数 / Level wake rejections
+    unsigned single_polls; ///< 稳态单读数 / Steady single polls
+    unsigned touch_irq_failures; ///< 触控中断配置失败 / Touch IRQ setup failures
     unsigned irq_cooldowns; ///< 连续快速GPIO唤醒触发的冷却次数 / Cooldowns triggered by consecutive fast GPIO wakes
     int error; ///< 最近SDK失败码，0表示没有SDK错误 / Latest SDK error, zero if none
     const char *outcome; ///< 静态结果说明，不能充当介质证明 / Static outcome text, never media proof

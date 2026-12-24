@@ -112,7 +112,7 @@ esp_err_t esp_vfs_fat_info(const char *root,uint64_t *total,uint64_t *free_bytes
 const esp_app_desc_t *esp_app_get_description(void){static const esp_app_desc_t app={"0.0.57"};return &app;}
 esp_err_t read_pico_pmu_cmd(uint16_t code,const uint8_t *payload,uint8_t plen){(void)code;(void)payload;(void)plen;return ESP_OK;}
 esp_err_t read_pico_pmu_poll(void){return ESP_OK;}
-const pmu_snapshot_t *read_pico_pmu_get(void){static const pmu_snapshot_t snapshot={.qb_soc=873,.qb_flags=2};return &snapshot;}
+const pmu_snapshot_t *read_pico_pmu_get(void){static const pmu_snapshot_t snapshot={.qb_soc=873,.qb_flags=2,.present=true,.identity_ok=true,.status_ok=true,.flags=PMU_STATUS_BATTERY_VALID,.soc_permille=873};return &snapshot;}
 void *heap_caps_malloc(size_t n,int caps){assert(caps==3);return malloc(n);}
 void heap_caps_free(void *p){free(p);}
 int64_t esp_timer_get_time(void){return clock_us;}
