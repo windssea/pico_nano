@@ -1,0 +1,2 @@
+32679dccdc5305fe6472bd09912819141cc3ce291626943e02d6f6359a69349d  PicoNano-ea4c688-upgrade.zip
+b718d03ba8ba6536bee45bfef0ddc06cfe76b1359abb99abcacba2be259daa88  PicoNano-web-installer-ea4c688.zip
