@@ -51,7 +51,8 @@ typedef struct {
     uint32_t revision; ///< 产品worker拥有的管理页呈现代次 / Management presentation revision owned by product worker
     void *display_queue,*display_done;pn_status_t display_result; ///< IDF同步对象 / IDF synchronization objects
     void *input_task_handle,*display_task_handle; ///< 稳定任务句柄，仅诊断读取水位 / Stable task handles used only for diagnostic watermarks
-    void *product_task; ///< 输入到达时通知的产品任务 / Product task notified when input arrives
+    void *product_task; ///< 产品任务句柄，仅用于状态判空与诊断 / Product task handle for presence checks and diagnostics
+    void *product_wake; ///< 独立二值唤醒信号量，避免与第三方库占用同一任务通知槽0 / Dedicated binary wakeup semaphore isolated from third-party task notification slot 0
     pn_status_t (*overlap)(void *); ///< 等待扫描回执时由产品任务调用的小步工作，OK继续、其他停止 / Small product-task steps while awaiting a scan receipt; OK continues, anything else stops
     void *overlap_ctx; ///< overlap上下文 / overlap context
     bool touch_wake; ///< 触摸INT中断可用 / Touch INT interrupt available

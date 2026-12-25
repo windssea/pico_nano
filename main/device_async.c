@@ -71,11 +71,25 @@ static void display_task(void *ctx){pn_device_async_t *p=ctx;for(;;){display_t j
         const pn_device_async_diag_t *idle_diag=atomic_load(&p->diag);if(idle_diag && idle_diag->display_idle)idle_diag->display_idle(idle_diag->ctx);
 #endif
     }}
+static StaticSemaphore_t product_wake_storage;
+// 独立唤醒信号量避免与 esp_tinyusb 等库共用 FreeRTOS 通知槽 0。/ Dedicated wakeup semaphore avoids sharing FreeRTOS task notification slot 0 with esp_tinyusb and other SDK drivers.
+static void wake_product(pn_device_async_t *p){
+    if(!p || !p->product_wake)return;
+#ifdef portYIELD_FROM_ISR
+    if(xPortInIsrContext()){
+        BaseType_t woken=pdFALSE;
+        (void)xSemaphoreGiveFromISR((SemaphoreHandle_t)p->product_wake,&woken);
+        if(woken)portYIELD_FROM_ISR();
+        return;
+    }
+#endif
+    (void)xSemaphoreGive((SemaphoreHandle_t)p->product_wake);
+}
 static void send_at(pn_device_async_t *p,const pn_device_input_event_t *input,bool navigation,bool urgent,uint32_t view){atomic_fetch_add(&p->events_sent,1);pn_async_event_t e={.bytes=sizeof *input,.navigation=navigation,.urgent=urgent,.view=view};memcpy(e.payload,input,sizeof *input);
     bool root=input->kind==PN_DASYNC_TOUCH && input->valid && input->count==1 && pn_w_navigation_hit(input->x,input->y)>=0;
     bool first=input->kind==PN_DASYNC_ACTION && (input->action==PN_APP_NEXT || input->action==PN_APP_PREVIOUS) && atomic_load(&p->first_reader);
     (void)(first?pn_async_first_navigation(&p->input,&e):root?pn_async_send_root(&p->input,&e):pn_async_send(&p->input,&e));
-    if(p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);}
+    wake_product(p);}
 static void send(pn_device_async_t *p,const pn_device_input_event_t *input,bool navigation,bool urgent){
     send_at(p,input,navigation,urgent,atomic_load(&p->input.view));
 }
@@ -123,7 +137,7 @@ static bool jump_sample(pn_device_async_t *p,jump_capture_t *capture,uint32_t vi
             ESP_LOGI("pn-jump","sample=%d t=%llu view=%" PRIu32 " count=%u xy=%d,%d up=%d valid=%d moves=%u enqueue=%d",
                      input.pointer,(unsigned long long)input.at,capture->view,input.count,input.x,input.y,input.ending,input.valid,capture->moves,status);
 #endif
-        if(status==PN_OK && p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);
+        if(status==PN_OK)wake_product(p);
     }
     if(input.valid && !input.count){capture->view=0;capture->blocked=false;}
     return true;
@@ -400,21 +414,24 @@ pn_status_t pn_device_async_peripherals(pn_device_async_t *p,bool suspended){
 }
 void pn_device_async_bind_product(pn_device_async_t *p){
 #ifdef ESP_PLATFORM
-    if(p)p->product_task=xTaskGetCurrentTaskHandle();
+    if(p){
+        if(!p->product_wake)p->product_wake=xSemaphoreCreateBinaryStatic(&product_wake_storage);
+        p->product_task=xTaskGetCurrentTaskHandle();
+    }
 #else
     (void)p;
 #endif
 }
 void pn_device_async_wait(pn_device_async_t *p,unsigned timeout_ms){
 #ifdef ESP_PLATFORM
-    if(p && p->product_task)(void)ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(timeout_ms));else vTaskDelay(pdMS_TO_TICKS(timeout_ms));
+    if(p && p->product_wake)(void)xSemaphoreTake((SemaphoreHandle_t)p->product_wake,pdMS_TO_TICKS(timeout_ms));else vTaskDelay(pdMS_TO_TICKS(timeout_ms));
 #else
     (void)p;(void)timeout_ms;
 #endif
 }
 void pn_device_async_wake(pn_device_async_t *p){
 #ifdef ESP_PLATFORM
-    if(p && p->product_task)xTaskNotifyGive((TaskHandle_t)p->product_task);
+    wake_product(p);
 #else
     (void)p;
 #endif

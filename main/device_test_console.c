@@ -9,6 +9,7 @@
 #if PN_DEVICE_TEST_CONSOLE
 #include "pn_test_console.h"
 #include "device_ble.h"
+#include "device_usb.h"
 #include "pn_crc32.h"
 #include "pn_brand.h"
 #include "driver/usb_serial_jtag.h"
@@ -226,6 +227,18 @@ static void execute(const char *text){
          if(!strcmp(verb,"heap-stop")){heap_window(bseq,false);return;}
          if(!strcmp(verb,"ble")){ble_report(bseq);return;}
          if(!strcmp(verb,"ble-scan")){ble_scan_report(bseq);return;}
+         if(!strcmp(verb,"usb-diag")){
+             int rst=0;pn_device_usb_diag_t prev={0},curr={0};
+             pn_device_usb_diag_snapshot(&rst,&prev,&curr);
+             reply("PNT %lu ok reset=%d pval=%d pstage=%u perr=%ld pms=%lu pslot0=%lu pprio=%u pble=%u pint=%lu pdma=%lu phwm=%lu puhwm=%lu cstage=%u cerr=%ld cms=%lu cslot0=%lu chwm=%lu cuhwm=%lu",
+                   bseq,rst,(int)prev.valid,(unsigned)prev.stage,(long)prev.last_err,(unsigned long)prev.elapsed_ms,
+                   (unsigned long)prev.notify_slot0,(unsigned)prev.prio_before,(unsigned)prev.ble_active,
+                   (unsigned long)prev.internal_free,(unsigned long)prev.dma_largest,
+                   (unsigned long)prev.product_stack_hwm,(unsigned long)prev.tusb_stack_hwm,
+                   (unsigned)curr.stage,(long)curr.last_err,(unsigned long)curr.elapsed_ms,
+                   (unsigned long)curr.notify_slot0,(unsigned long)curr.product_stack_hwm,(unsigned long)curr.tusb_stack_hwm);
+             return;
+         }
      }}
     pn_tc_command_t c;if(pn_tc_parse(text,&c)!=PN_OK){reply("PNT 0 err invalid");return;}
     unsigned long seq=(unsigned long)c.seq;

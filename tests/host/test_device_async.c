@@ -49,12 +49,32 @@ void *xSemaphoreCreateBinary(void){return channel(0);}
 int xQueueSend(void *ctx,const void *value,unsigned timeout){channel_t *c=ctx;uint64_t end=ms()+timeout;do{mtx_lock(&c->mutex);bool room=!c->ready;if(room){if(c->bytes)memcpy(c->data,value,c->bytes);c->ready=true;}mtx_unlock(&c->mutex);if(room)return 1;vTaskDelay(1);}while(ms()<end);return 0;}
 int xQueueReceive(void *ctx,void *out,unsigned timeout){channel_t *c=ctx;uint64_t end=ms()+timeout;do{mtx_lock(&c->mutex);bool have=c->ready;if(have){if(c->bytes)memcpy(out,c->data,c->bytes);c->ready=false;}mtx_unlock(&c->mutex);if(have)return 1;vTaskDelay(1);}while(ms()<end);return 0;}
 static mtx_t *pmu_mutex;
+static StaticSemaphore_t *wake_sem;
+static atomic_uint wake_gives;
+static atomic_bool wake_pending;
 void *xSemaphoreCreateMutexStatic(mtx_t *m){
     assert(!pmu_mutex && mtx_init(m,mtx_plain)==thrd_success);
     return pmu_mutex=m;
 }
-int xSemaphoreTake(void *ctx,unsigned timeout){if(ctx==pmu_mutex)return mtx_lock(pmu_mutex)==thrd_success;return xQueueReceive(ctx,NULL,timeout);}
-int xSemaphoreGive(void *ctx){if(ctx==pmu_mutex)return mtx_unlock(pmu_mutex)==thrd_success;return xQueueSend(ctx,NULL,100);}
+void *xSemaphoreCreateBinaryStatic(StaticSemaphore_t *s){
+    assert(!wake_sem && mtx_init(s,mtx_plain)==thrd_success);
+    atomic_store(&wake_pending,false);
+    return wake_sem=s;
+}
+int xSemaphoreTake(void *ctx,unsigned timeout){
+    if(ctx==pmu_mutex)return mtx_lock(pmu_mutex)==thrd_success;
+    if(ctx==wake_sem){
+        uint64_t end=ms()+timeout;
+        do{if(atomic_exchange(&wake_pending,false))return 1;vTaskDelay(1);}while(ms()<end);
+        return 0;
+    }
+    return xQueueReceive(ctx,NULL,timeout);
+}
+int xSemaphoreGive(void *ctx){
+    if(ctx==pmu_mutex)return mtx_unlock(pmu_mutex)==thrd_success;
+    if(ctx==wake_sem){atomic_store(&wake_pending,true);atomic_fetch_add(&wake_gives,1);return 1;}
+    return xQueueSend(ctx,NULL,100);
+}
 void vQueueDelete(void *ctx){channel_t *c=ctx;mtx_destroy(&c->mutex);free(c);objects--;}
 void vSemaphoreDelete(void *ctx){vQueueDelete(ctx);}
 // 取键可改写共享快照，在轮询与复制之间主动让出 CPU。/ Yield between poll and copy while key reads overwrite the snapshot.
@@ -217,7 +237,7 @@ int main(void){
  read_pico_handle_t hw={.touch_ready=true,.touch=&touch_device};pn_device_async_t p;atomic_store(&reject,true);pn_device_async_start(&p,&hw,panel,idle,off);assert(!p.input_active && !p.display_active && !objects && !task_count);
  atomic_store(&reject,false);pn_device_async_start(&p,&hw,panel,idle,off);assert(p.input_active && p.display_active && objects==2 && task_count==2 && !p.touch_wake);pn_device_async_bind_product(&p);assert(p.product_task);pn_device_async_view(&p,15,true,0);vTaskDelay(35);
  p.overlap=count_overlap;thrd_t foreground;assert(thrd_create(&foreground,present,&p)==thrd_success);wait_entered();atomic_store(&x,342);atomic_store(&y,500);atomic_store(&count,1);vTaskDelay(35);atomic_store(&count,0);
- pn_device_input_event_t e;bool action=false;uint64_t end=ms()+1000;while(ms()<end && !action){if(pn_device_async_take(&p,&e)==PN_OK && e.kind==PN_DASYNC_ACTION){assert(e.action==PN_APP_NEXT);action=true;}else vTaskDelay(1);}assert(action && atomic_load(&entered) && !atomic_load(&release_panel) && atomic_load(&notified)>0); // 输入投递通知产品任务 / Input submissions notify the product task
+ pn_device_input_event_t e;bool action=false;uint64_t end=ms()+1000;while(ms()<end && !action){if(pn_device_async_take(&p,&e)==PN_OK && e.kind==PN_DASYNC_ACTION){assert(e.action==PN_APP_NEXT);action=true;}else vTaskDelay(1);}assert(action && atomic_load(&entered) && !atomic_load(&release_panel) && atomic_load(&wake_gives)>0 && atomic_load(&notified)==0); // 输入投递走独立二值信号量，绝不占用任务通知槽 0 / Input wakes via dedicated binary semaphore without touching task notification slot 0
  atomic_store(&release_panel,true);thrd_join(foreground,NULL);assert(atomic_load(&overlap_calls)>=1 && atomic_load(&overlap_calls)<=4); // 有工作时继续，空闲后转为阻塞等待 / Continue while work remains, then block
  assert(!pn_device_power_held(PN_POWER_DISPLAY)); // 扫描期间持最高频锁，结束释放。/ The max lock is held during the scan and released afterwards.
  assert(pn_device_async_off(&p) && atomic_load(&off_calls)==1);

@@ -34,8 +34,8 @@ typedef void *tinyusb_msc_storage_handle_t;
 typedef struct {struct {int auto_mount_off;} user_flags;} tinyusb_msc_driver_config_t;
 typedef struct {union {sdmmc_card_t *card;} medium;int mount_point;struct {bool do_not_format;struct {int max_files;} config;} fat_fs;} tinyusb_msc_storage_config_t;
 #define TINYUSB_MSC_STORAGE_MOUNT_USB 0
-typedef struct {int placeholder;} tinyusb_config_t;
-#define TINYUSB_DEFAULT_CONFIG() ((tinyusb_config_t){0})
+typedef struct {struct {unsigned size;} task;} tinyusb_config_t;
+#define TINYUSB_DEFAULT_CONFIG() ((tinyusb_config_t){.task={.size=4096u}})
 typedef struct {bool mounted;} read_pico_sd_info_t;
 pn_status_t pn_device_card_presence(void);
 esp_err_t read_pico_sd_get_info(read_pico_sd_info_t *);

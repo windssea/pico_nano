@@ -403,7 +403,7 @@ static uint64_t card_instance=1;
 static pn_device_transfer_t transfer;
 static pn_device_usb_t usb; ///< 手动进入的TF独占USB会话 / Manually entered exclusive TF USB session
 static pn_usb_view_t usb_view,last_usb_view;
-static bool usb_return,usb_lock,usb_home;
+static bool usb_return,usb_lock,usb_home,usb_ble_paused;
 static uint64_t usb_draw_at;
 static bool reading_menu,transfer_return,transfer_lock;
 static pn_transfer_view_t transfer_view PN_EXT_BSS;
@@ -4399,25 +4399,54 @@ static void begin_usb(void){
     resource_previews_close();
     if(usb.open || transfer.impl || online_assets.impl || time_sync.impl || ota.impl || wifi_probe.impl)return;
     if(!stop_reader())return;
+    pn_device_ble_diag_t ble_diag={0};pn_device_ble_diag_snapshot(&ble_diag);
+    pn_device_usb_diag_mark(PN_USB_DIAG_BEGIN_USB,0,ble_diag.stack_running);
+    // 进入 USB 传输前同步停止蓝牙翻页器，减少片内内存与射频峰值电流竞争，与界面文案保持一致。
+    // Synchronously stop BLE before USB transfer to reduce internal RAM and RF current contention, matching the UI copy.
+    (void)pn_device_ble_prepare_sleep(2500u);usb_ble_paused=true;
+    pn_device_usb_diag_mark(PN_USB_DIAG_BLE_STOPPED,0,ble_diag.stack_running);
     pn_wallpaper_mask_close(&lock_mask);pn_wallpaper_ui_close(&wallpaper_ui);pn_font_manage_close(&font_manage);pn_settings_ui_close(&settings_ui);file_manager_close();
     pn_catalog_index_close(&catalog_index);covers_inactive=true;cover_drop(NULL);
     pn_w_handoff_font_prepare(&pool);
-    if(!system_font_release()){pn_w_handoff_font_close();return;}
+    if(!system_font_release()){
+        pn_w_handoff_font_close();
+        if(usb_ble_paused){pn_device_ble_resume_from_sleep(false,now_ms());usb_ble_paused=false;}
+        pn_device_usb_diag_mark(PN_USB_DIAG_USB_FAILED,(int32_t)PN_BUSY,false);
+        return;
+    }
+    pn_device_usb_diag_mark(PN_USB_DIAG_FONT_HANDOFF,0,false);
     pn_status_t s=pn_device_usb_open(&usb,&sd_media,pn_device_usb_board_port());
-    if(s!=PN_OK){message("USB 未开启","存储卡不可用或仍被占用，请重试");return;}
+    if(s!=PN_OK){
+        if(usb_ble_paused){pn_device_ble_resume_from_sleep(false,now_ms());usb_ble_paused=false;}
+        pn_device_usb_diag_mark(PN_USB_DIAG_USB_FAILED,(int32_t)s,false);
+        message("USB 未开启","存储卡不可用或仍被占用，请重试");
+        return;
+    }
     usb_return=usb_lock=usb_home=false;hub_mode=shelf_mode=index_mode=search_mode=reading_menu=false;status_page=true;sd_recovery.pending=false;
     usb_view=(pn_usb_view_t){.starting=true};last_usb_view=(pn_usb_view_t){0};paint_usb();
+    pn_device_usb_diag_mark(PN_USB_DIAG_PAINT_PREP,0,false);
+    // 准备页首刷完成后先关断墨水屏高压轨，错开后续 SDMMC 重初始化与 USB OTG PHY 上电峰值电流。
+    // Power off display HV rails after the prep paint so SDMMC re-init and USB OTG PHY startup avoid overlapping peak current.
+    (void)pn_device_async_off(&async_port);
+    pn_device_usb_diag_mark(PN_USB_DIAG_RAILS_OFF,0,false);
 }
 /// 仅完整停止屏障后返回；失败保留入口重试，不提前恢复卡或休眠。/ Return only after the complete barrier; failures retain retry access without early card access or sleep.
 static void tick_usb(uint64_t now){
     if(!usb.stop_requested && pn_device_card_presence()==PN_STALE_MEDIA){usb_return=true;pn_device_usb_request_stop(&usb);}
     pn_device_usb_phase_t before=usb.phase;(void)pn_device_usb_poll(&usb,now);
-    if(before!=usb.phase)ESP_LOGI(TAG,"USB phase=%d error=%d released=%d",(int)usb.phase,(int)usb.error,(int)usb.released);
+    if(before!=usb.phase){
+        ESP_LOGI(TAG,"USB phase=%d error=%d released=%d",(int)usb.phase,(int)usb.error,(int)usb.released);
+        if(usb.phase==PN_USB_READY)pn_device_usb_diag_mark(PN_USB_DIAG_USB_READY,0,false);
+        else if(usb.phase==PN_USB_FAILED)pn_device_usb_diag_mark(PN_USB_DIAG_USB_FAILED,(int32_t)usb.error,false);
+    }
     usb_view=(pn_usb_view_t){.starting=usb.phase==PN_USB_STARTING,.connected=usb.phase==PN_USB_READY && usb.port.connected(usb.port.ctx),.stopping=usb.phase==PN_USB_STOPPING || usb.phase==PN_USB_RESTORING,.failed=usb.phase==PN_USB_FAILED,.released=usb.released};
     if(usb.released && usb_return){
         pn_status_t error=usb.error;if(pn_device_usb_close(&usb)!=PN_OK)return;
+        bool resume_ble=usb_ble_paused && !usb_lock;
+        usb_ble_paused=false;
         scene_released=true;
         favorites_valid=false;recent_loaded=false;last_read_known=false;selected_identified=false;pn_catalog_index_invalidate(&catalog_index);
+        if(resume_ble)pn_device_ble_resume_from_sleep(false,now_ms());
         pn_async_scope_t returned;pn_async_begin(&async_port.input,&returned,false);
         if(error!=PN_OK)message("USB 已停止，卡未恢复","保留阅读记录，插卡后重试");
         else if(usb_lock){usb_lock=false;lock_and_sleep("USB 已停止，按电源键继续");}
@@ -4425,7 +4454,7 @@ static void tick_usb(uint64_t now){
         else show_hub();
         pn_async_end(&returned);return;
     }
-    if(now-usb_draw_at>=500 && memcmp(&usb_view,&last_usb_view,sizeof usb_view))paint_usb();
+    if(now-usb_draw_at>=500 && memcmp(&usb_view,&last_usb_view,sizeof usb_view)){paint_usb();pn_device_usb_diag_mark(PN_USB_DIAG_PAINT_READY,0,false);}
 }
 static void show_index(void){
     uint8_t *pixels=pn_alloc_tagged(&pool,PN_MEM_FRAME,684u*1216u/2u);pn_frame_t frame;pn_font_t font={0};
@@ -5527,6 +5556,16 @@ static void device_task(void *arg){
     #ifdef ESP_PLATFORM
     pn_status_t sha_status=pn_device_identity_init();ESP_LOGI(TAG,"Hardware SHA self-test status=%d",(int)sha_status);
     pn_device_power_init();
+    pn_device_usb_diag_boot();
+    {int rst=0;pn_device_usb_diag_t prev={0};pn_device_usb_diag_snapshot(&rst,&prev,NULL);
+     bool abnormal=rst!=1 && rst!=3 && rst!=8;
+     if(abnormal || (prev.valid && prev.stage!=PN_USB_DIAG_NONE && prev.stage!=PN_USB_DIAG_REMOUNT_DONE))
+         ESP_LOGW(TAG,"Boot reset=%d prev_usb valid=%d stage=%u err=%ld ms=%lu slot0=%lu prio=%u ble=%u int=%lu dma=%lu phwm=%lu uhwm=%lu",
+                  rst,(int)prev.valid,(unsigned)prev.stage,(long)prev.last_err,(unsigned long)prev.elapsed_ms,
+                  (unsigned long)prev.notify_slot0,(unsigned)prev.prio_before,(unsigned)prev.ble_active,
+                  (unsigned long)prev.internal_free,(unsigned long)prev.dma_largest,
+                  (unsigned long)prev.product_stack_hwm,(unsigned long)prev.tusb_stack_hwm);
+     else ESP_LOGI(TAG,"Boot reset=%d prev_usb valid=%d stage=%u",rst,(int)prev.valid,(unsigned)prev.stage);}
 #endif
     (void)arg;pn_device_ota_boot_begin();esp_err_t error=nvs_flash_init();if(error!=ESP_OK){ESP_LOGE(TAG,"NVS unavailable: %s; preserving data",esp_err_to_name(error));vTaskDelete(NULL);return;}
     pn_profile_span_t board_span;pn_profile_begin(&board_span,NULL,"device.board-init");
@@ -5677,7 +5716,7 @@ static void device_task(void *arg){
         if(ota.impl)tick_ota(now);
         if(wifi_probe.impl)tick_wifi_probe(now);
         if(data_ready)pn_device_ble_load_storage(&data_media,"/data/progress");
-        {
+        if(!usb.open){
             pn_w_status_snapshot_t bt_ws=pn_w_status_snapshot();
             bool settings_ble=settings_ui.impl && pn_settings_ui_showing_ble(&settings_ui);
             pn_reader_action_t bt_action=PN_APP_OPEN;
