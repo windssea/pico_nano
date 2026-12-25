@@ -21,11 +21,11 @@ with tempfile.TemporaryDirectory() as folder:
     run('quit');marked=frames[-1]
     def badge(image):return b''.join(image[y*684+54:y*684+82] for y in range(276,304))
     assert badge(unmarked)!=badge(marked)
-    run('tap:600:190,quit');marked_list=frames[-1]
+    run('tap:600:190,tap:496:338,quit');marked_list=frames[-1]
     # 再次打开：已收藏；取消收藏。/ Reopen: already a favorite; remove it.
     out=run(','.join((COVER,FAVORITE,CLOSE,'quit')));assert 'actions open index=0 status=0 favorite=1' in out and 'actions command=2 status=0 active=1 favorite=0' in out,out
     assert badge(frames[-1])==badge(unmarked)
-    run('tap:600:190,quit');unmarked_list=frames[-1]
+    run('tap:600:190,tap:496:338,quit');unmarked_list=frames[-1]
     def list_badge(image):return b''.join(image[y*684+76:y*684+106] for y in range(279,309))
     assert list_badge(marked_list)!=list_badge(unmarked_list)
     # 删除：先进确认页，取消不删；确认才删。/ Delete: the confirmation page first, cancel keeps the file, confirm deletes it.
@@ -47,10 +47,11 @@ with tempfile.TemporaryDirectory() as folder:
     nested=books/'待删目录'/'嵌套';nested.mkdir(parents=True)
     sample=nested/'示例.txt';sample.write_text('仅用于删除回归。',encoding='utf-8')
     folder_hold='tap:340:242,tap:488:483,press:340:242,wait:720,release:340:242'
-    # 新书库默认收起目录入口，点标题展开后才能操作目录。/ A new shelf hides the folder control until its title is tapped.
-    run(folder_hold+',window-close')
+    # 新书库默认收起目录入口，点标题无反应，通过视图下拉菜单开启“显示过滤按钮”后才能操作目录。
+    # A new shelf hides the folder control; title taps are inert; enabling filter tools via the view dropdown exposes it.
+    run('tap:72:100,'+folder_hold+',window-close')
     assert sample.exists()
-    out=run('tap:72:100,'+folder_hold+',tap:150:940,window-close')
+    out=run('tap:600:190,tap:496:418,'+folder_hold+',tap:150:940,window-close')
     assert 'shelf folder confirmation status=0' in out,out
     assert sample.exists() and (books/'c.txt').exists()
     out=run(folder_hold+',tap:500:940,window-close')

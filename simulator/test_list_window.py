@@ -8,13 +8,14 @@ with tempfile.TemporaryDirectory() as folder:
         assert r.returncode==0,(r.stdout,r.stderr)
         assert 'used=0 live=0' in r.stdout,r.stdout
         return r.stdout
-    LAYOUT='tap:600:190'
+    OPEN_MENU='tap:600:190';PICK_GRID='tap:496:268';PICK_LIST='tap:496:338';CANCEL_MENU='tap:200:500'
     out=run('quit');assert 'library_page first=abook.txt count=8' in out,out
-    # 切到列表：第一页5本，下一页3本，再翻回上一页仍是5本。/ Toggle to list: five on the first page, three on the next, and back again five.
-    out=run(','.join((LAYOUT,'library-next','library-previous','quit')))
+    # 打开下拉框点空白取消，仍留在网格；再切到列表：第一页5本，下一页3本，再翻回上一页仍是5本。
+    # Dismissing the view dropdown keeps grid; picking list shows five, then three, then five again.
+    out=run(','.join((OPEN_MENU,CANCEL_MENU,OPEN_MENU,PICK_LIST,'library-next','library-previous','quit')))
     pages=[l for l in out.splitlines() if l.startswith('library_page')]
     assert pages==['library_page first=abook.txt count=8','library_page first=abook.txt count=5','library_page first=fbook.txt count=3','library_page first=abook.txt count=5'],pages
-    # 再点一次回到网格每页9本。/ Toggling again returns to nine per page.
-    out=run(','.join((LAYOUT,LAYOUT,'quit')))
+    # 再打开下拉框选网格展示回到每页9本。/ Reopening the dropdown and picking Grid returns to nine per page.
+    out=run(','.join((OPEN_MENU,PICK_LIST,OPEN_MENU,PICK_GRID,'quit')))
     assert [l for l in out.splitlines() if l.startswith('library_page')][-1]=='library_page first=abook.txt count=8',out
 print('list window: five-per-page paging and three-row grid restore passed')

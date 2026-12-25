@@ -51,9 +51,10 @@ int main(void){
         assert(pn_shelf_hit_ex(p,50,190,&o)==PN_SHELF_TAB_ALL && pn_shelf_hit_ex(p,200,190,&o)==PN_SHELF_TAB_RECENT && pn_shelf_hit_ex(p,300,190,&o)==PN_SHELF_TAB_FAVORITES);
         assert(pn_shelf_hit_ex(p,600,1080,&o)==-1 && pn_shelf_hit_ex(p,100,1080,&o)==-1 && pn_shelf_hit_ex(p,460,1080,&o)==PN_SHELF_NEXT);
         assert(pn_shelf_hit_ex(p,170,100,&o)==PN_SHELF_INDEX);
-        assert(pn_shelf_hit_ex(p,72,100,&o)==PN_SHELF_TOOLS);
+        assert(pn_shelf_hit_ex(p,72,100,&o)==-1);
         pn_shelf_options_t collapsed=o;collapsed.tools_hidden=true;
-        assert(pn_shelf_hit_ex(p,72,100,&collapsed)==PN_SHELF_TOOLS);
+        assert(pn_shelf_hit_ex(p,72,100,&collapsed)==-1);
+        assert(pn_shelf_hit_ex(p,600,190,&collapsed)==PN_SHELF_LAYOUT);
         assert(pn_shelf_hit_ex(p,170,100,&collapsed)==-1 && pn_shelf_hit_ex(p,580,100,&collapsed)==-1);
         assert(pn_shelf_render_ex(p,&font,&frame,0,false,true,covers,&collapsed)==PN_OK);
         // 收展后的排序和总数逐像素相同，中间的目录失去点击和图像。/ Preserve both status labels pixel-for-pixel while removing the folder pixels and hit target.
@@ -519,6 +520,24 @@ int main(void){
          assert(pn_shelf_hit_ex(p,cx,cy,&f2)==(k<5?PN_SHELF_FOLDER_PICK+8+(int)k:-1));
      }
      assert(pn_shelf_hit_ex(p,342,480,&f2)==-1);
+    }
+    /* 书库视图与过滤下拉菜单：网格展示、列表展示、显示过滤按钮开关、搜索态禁用网格、外部取消与焦点拦截。
+     * Library view & filter dropdown: Grid view, List view, filter toggle switch, search disables Grid, outside dismiss & focus guard. */
+    {pn_shelf_options_t vm={.layout_toggle=true,.favorites_tab=true,.tools_hidden=true,.view_menu=true,.view_menu_focus=-1};
+     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&vm)==PN_OK && font.pixels==24);
+     assert(pn_shelf_render_focus(p,&font,&frame,-1,0,covers,&vm)==PN_UNSUPPORTED);
+     assert(pn_shelf_hit_ex(p,100,100,&vm)==PN_SHELF_VIEW_CANCEL);
+     assert(pn_shelf_hit_ex(p,600,190,&vm)==PN_SHELF_VIEW_CANCEL);
+     assert(pn_shelf_hit_ex(p,300,1150,&vm)==PN_SHELF_VIEW_CANCEL);
+     assert(pn_shelf_hit_ex(p,496,268,&vm)==PN_SHELF_VIEW_GRID);
+     assert(pn_shelf_hit_ex(p,496,338,&vm)==PN_SHELF_VIEW_LIST);
+     assert(pn_shelf_hit_ex(p,496,378,&vm)==-1);
+     assert(pn_shelf_hit_ex(p,496,418,&vm)==PN_SHELF_VIEW_TOOLS);
+     memcpy(before,bytes,684*1216/2);
+     vm.tools_hidden=false;vm.view_menu_focus=2;
+     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&vm)==PN_OK && memcmp(before,bytes,684*1216/2)!=0);
+     vm.query=true;vm.list_mode=true;
+     assert(pn_shelf_hit_ex(p,496,268,&vm)==-1 && pn_shelf_hit_ex(p,496,338,&vm)==PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(p,496,418,&vm)==PN_SHELF_VIEW_TOOLS);
     }
     assert(pn_shelf_index_render(&font,&frame)==PN_OK && pn_shelf_index_hit(100,230)=='a' && pn_shelf_index_hit(573,980)=='<');
     pn_font_close(&font);pn_free(bytes);free(before);free(covers);free(p);assert(!pool.live && !pool.used);

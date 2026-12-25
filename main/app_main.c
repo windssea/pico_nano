@@ -234,6 +234,8 @@ static size_t shelf_folder_count; ///< 可选筛选目录数 / Number of filtera
 static bool folder_picker;
 static size_t folder_focus;
 static size_t folder_page;
+static bool view_menu;
+static int view_menu_focus;
 static size_t shelf_folder_index; ///< 0表示全部目录，1..N对应shelf_folders[i-1] / 0=All, 1..N=filtered folder
 static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146 / 1216×72，仅主页按需加载）/ Home custom top banner buffer (684x146 / 1216x72, loaded on demand)
 static pn_frame_t home_banner_frame;
@@ -1809,7 +1811,7 @@ static pn_shelf_options_t shelf_options(void){
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
     const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query && shelf_folder_count>0)?(shelf_folder_index==0?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.tools_hidden=shelf_prefs.tools_hidden,.view_menu=view_menu,.view_menu_focus=view_menu_focus,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1927,7 +1929,7 @@ static pn_status_t draw_shelf(pn_refresh_t profile){
     if(!menu_cache.pool)(void)pn_menu_cache_init(&menu_cache,&pool);
     // 普通GL16或退出阅读GC16都复用整页，刷新标志随本次提交传递；命中只补状态带，未命中直接画进缓存槽。
     // Ordinary GL16 and reading-exit GC16 reuse the page while preserving this submission's refresh flag; hits patch the status band and misses draw into the cache slot.
-    if((profile==PN_REFRESH_GL16 || profile==PN_REFRESH_EXIT_GC16) && !actions_mode && !folder_picker && !covers_dirty && !transfer.impl && !usb.open && !time_sync.impl && menu_cache.pool){
+    if((profile==PN_REFRESH_GL16 || profile==PN_REFRESH_EXIT_GC16) && !actions_mode && !folder_picker && !view_menu && !covers_dirty && !transfer.impl && !usb.open && !time_sync.impl && menu_cache.pool){
         // 仅首次前台整页可让其他缓存让位。/ Only the first foreground page can ask other caches to yield.
         if(!pn_menu_cache_bytes(&menu_cache))(void)pn_cache_ensure_foreground(&pool,PN_CACHE_MENU,415872);
         uint64_t key=shelf_render_key(),aux=shelf_status_key();bool hit=false,same_status=false;uint8_t *cached=pn_menu_cache_begin(&menu_cache,key,aux,&hit,&same_status);
@@ -3603,6 +3605,7 @@ static void reader_checkpoint_current(void) {
 static bool prepare_lock(void){
     (void)pn_frame_drain(&draw_bank);
     folder_picker=false;
+    view_menu=false;
     lock_from_body=reader_active() && !status_page && !toolbar_open && !footnote_ui.active && !lp_menu.active && !styles.active && !fonts.active && !toc.active && !jump_ui.active && bookmarks.mode==PN_BUI_CLOSED && dict_ui.mode==PN_DUI_CLOSED;
     if(scoundrel.active){pn_status_t r=pn_scoundrel_pause(&scoundrel,now_ms());if(r!=PN_OK)(void)scoundrel_draw(false);return r==PN_OK;}
     if(tsumego.active){pn_status_t r=pn_tsumego_pause(&tsumego,now_ms());if(r!=PN_OK)(void)tsumego_draw(false);return r==PN_OK;}
@@ -4809,6 +4812,22 @@ static void handle_key(int key,pn_key_event_t event){
         }
         return;
     }
+    if(view_menu){
+        bool query=!recent_mode && !fav_mode && *search_query;
+        if(key==PN_KEY_2 && event==PN_KEY_LONG)apply_selection(PN_SHELF_VIEW_CANCEL);
+        else if(event==PN_KEY_SHORT){
+            if(key==PN_KEY_2){
+                int focus=view_menu_focus<0?(query?1:(list_mode?1:0)):view_menu_focus;
+                apply_selection(focus==0?PN_SHELF_VIEW_GRID:focus==1?PN_SHELF_VIEW_LIST:PN_SHELF_VIEW_TOOLS);
+            }else{
+                int dir=(key==PN_KEY_1)?-1:1;
+                int cur=view_menu_focus<0?(dir>0?-1:3):view_menu_focus;
+                do{cur=(cur+dir+3)%3;}while(query && cur==0);
+                view_menu_focus=cur;(void)draw_shelf(PN_REFRESH_GL16);
+            }
+        }
+        return;
+    }
     if(ota.impl){if(event==PN_KEY_SHORT && (key==PN_KEY_1 || key==PN_KEY_2))update_command(PN_SETUI_UPDATE_CANCEL);else if(event==PN_KEY_SHORT && key==PN_KEY_3){pn_device_ota_state_t state={0};(void)pn_device_ota_state(&ota,&state);if(state.phase==PN_DEVICE_OTA_AVAILABLE)update_command(PN_SETUI_UPDATE_INSTALL);else if(state.phase==PN_DEVICE_OTA_READY)update_command(PN_SETUI_UPDATE_REBOOT);}return;}
     if(opening){if(event==PN_KEY_SHORT && (key==PN_KEY_1 || key==PN_KEY_2))opening_cancel(key);return;}
     if(usb.open){if(event==PN_KEY_SHORT || (key==PN_KEY_2 && event==PN_KEY_LONG)){usb_return=true;usb_home=key==PN_KEY_2;usb_lock=false;pn_device_usb_request_stop(&usb);}return;}
@@ -5021,7 +5040,7 @@ static int active_hit(int x,int y){
 }
 /// 只有显示固定底栏的四个一级页允许按下切页；子页、模态和活动传输沿原确认规则。/ Only the four roots with fixed navigation switch on press; subpages, modals and active transfers retain normal confirmation.
 static int root_navigation_hit(int x,int y){
-    if(folder_picker || files_mode)return -1;
+    if(folder_picker || view_menu || files_mode)return -1;
     if(scoundrel.active || tsumego.active || klotski.active || xiangqi.active || nonogram.active || minesweeper.active || sokoban.active || sudoku.active)return -1;
     if(opening)return -1;
     if(locked || usb.open || transfer.impl || online_assets.impl || time_sync.impl || ota.impl || wallpaper_ui.impl || font_manage.impl || reading_menu || fonts.active || toc.active || jump_ui.active || styles.active || bookmarks.mode!=PN_BUI_CLOSED || dict_ui.mode!=PN_DUI_CLOSED || footnote_ui.active || lp_menu.active || actions_mode || stats_mode || excerpts_ui.mode!=PN_EXUI_CLOSED || index_mode || search_mode || toolbar_open)return -1;
@@ -5065,7 +5084,26 @@ static void apply_selection_inner(int selection){
         else if(selection==PN_SHELF_FOLDER_PREV){if(folder_page>0){folder_page--;folder_focus=folder_page*PN_SHELF_FOLDER_PAGE_SIZE;(void)draw_shelf(PN_REFRESH_GL16);}}
         else if(selection==PN_SHELF_FOLDER_NEXT){if((folder_page+1u)*PN_SHELF_FOLDER_PAGE_SIZE<=shelf_folder_count){folder_page++;folder_focus=folder_page*PN_SHELF_FOLDER_PAGE_SIZE;(void)draw_shelf(PN_REFRESH_GL16);}}
         else if(selection>=PN_SHELF_FOLDER_PICK && (size_t)(selection-PN_SHELF_FOLDER_PICK)<=shelf_folder_count){
-            folder_picker=false;shelf_folder_index=(size_t)(selection-PN_SHELF_FOLDER_PICK);shelf_focus=-1;show_shelf("",false);
+            folder_picker=false;
+    view_menu=false;shelf_folder_index=(size_t)(selection-PN_SHELF_FOLDER_PICK);shelf_focus=-1;show_shelf("",false);
+        }
+        return;
+    }
+    if(view_menu){
+        bool query=!recent_mode && !fav_mode && *search_query;
+        if(selection==PN_SHELF_VIEW_CANCEL){view_menu=false;(void)draw_shelf(PN_REFRESH_GL16);}
+        else if(selection==PN_SHELF_VIEW_GRID){
+            view_menu=false;
+            if(!query && list_mode){list_mode=false;shelf_focus=-1;show_shelf("",false);}
+            else (void)draw_shelf(PN_REFRESH_GL16);
+        }else if(selection==PN_SHELF_VIEW_LIST){
+            view_menu=false;
+            if(!list_mode){list_mode=true;shelf_focus=-1;show_shelf("",false);}
+            else (void)draw_shelf(PN_REFRESH_GL16);
+        }else if(selection==PN_SHELF_VIEW_TOOLS){
+            view_menu=false;
+            if(pn_shelf_toggle_tools(&data_media,"/data/progress",&shelf_prefs)==PN_OK){shelf_prefs_loaded=true;(void)draw_shelf(PN_REFRESH_GL16);}
+            else{(void)draw_shelf(PN_REFRESH_GL16);message("书库设置保存失败","请重试");}
         }
         return;
     }
@@ -5277,11 +5315,10 @@ static void apply_selection_inner(int selection){
     else if(shelf_mode && selection==PN_SHELF_READING_HOME){if(!home_mode){home_mode=true;atomic_store(&mgmt_root_switch,true);show_shelf("",false);}}
     else if(shelf_mode && selection==PN_SHELF_READING_STATS){show_stats();}
     else if(shelf_mode && selection==PN_SHELF_EXCERPTS){show_excerpts();}
-    else if(shelf_mode && selection==PN_SHELF_TOOLS){
-        if(pn_shelf_toggle_tools(&data_media,"/data/progress",&shelf_prefs)==PN_OK){shelf_prefs_loaded=true;(void)draw_shelf(PN_REFRESH_GL16);}
-        else message("书库设置保存失败","请重试");
+    else if(shelf_mode && selection==PN_SHELF_LAYOUT && !home_mode && !entertainment){
+        view_menu=true;view_menu_focus=-1;
+        if(draw_shelf(PN_REFRESH_GL16)!=PN_OK)view_menu=false;
     }
-    else if(shelf_mode && selection==PN_SHELF_LAYOUT){list_mode=!list_mode;shelf_focus=-1;show_shelf("",false);}
     else if(shelf_mode && selection==PN_SHELF_COL_TOGGLE && pn_ui_landscape() && !home_mode && !entertainment && !list_mode){
         pn_landscape_prefs_t lp=pn_landscape_prefs_active();
         lp.shelf_columns=(lp.shelf_columns==6u)?5u:6u;
@@ -5397,7 +5434,7 @@ static void root_navigation_cancel(pn_tap_press_t *press,const pn_device_input_e
 }
 /// 真机UP先补最后坐标，再确认释放；普通空报告不得伪造终点。/ Apply the hardware UP endpoint before release confirmation; ordinary empty reports never invent an endpoint.
 static bool shelf_content_touch(pn_shelf_gesture_t *gesture,unsigned count,int x,int y,bool valid,bool ending,uint64_t at){
-    bool active=shelf_mode && !folder_picker && !entertainment && !stats_mode && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
+    bool active=shelf_mode && !folder_picker && !view_menu && !entertainment && !stats_mode && shelf_page && !locked && !actions_mode && !status_page && !reading_menu && !hub_mode && !index_mode && !search_mode && !settings_ui.impl && !transfer.impl && !usb.open;
     bool home_spines=active && home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES && shelf_page->count>0;
     bool swipe=active && (!home_mode || (home_spines && (shelf_page->more || shelf_page->index>0)));
     pn_shelf_options_t opt={.home=home_mode,.home_recent_style=home_prefs.recent_style,.home_rhythm=home_prefs.rhythm};

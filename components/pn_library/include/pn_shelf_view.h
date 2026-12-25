@@ -28,6 +28,10 @@
 #define PN_SHELF_FOLDER_NEXT 159 ///< 目录弹窗下一页 / Next folder picker page.
 #define PN_SHELF_FOLDER_CANCEL 160 ///< 关闭目录弹窗 / Dismiss folder selection.
 #define PN_SHELF_FOLDER_PICK 161 ///< 加目录序号，零为全部 / Add folder index, with zero for all.
+#define PN_SHELF_VIEW_CANCEL 140 ///< 关闭书库视图下拉菜单 / Dismiss the library view dropdown menu.
+#define PN_SHELF_VIEW_GRID 141 ///< 切换为网格展示 / Switch to grid view.
+#define PN_SHELF_VIEW_LIST 142 ///< 切换为列表展示 / Switch to list view.
+#define PN_SHELF_VIEW_TOOLS 143 ///< 切换书库过滤与工具栏显示 / Toggle library filter and toolbar visibility.
 #define PN_SHELF_FOLDER 56 ///< 切换书库目录筛选（全部/默认子目录/外部图书目录）/ Cycle library folder filter (All / subfolders / external book dirs)
 #define PN_SHELF_EXCERPTS 57 ///< 点击主页“摘录”进入全局高亮摘录查询 / Tap Home "Excerpts" to open global highlights query
 #define PN_SHELF_SUDOKU 46 ///< 数独入口 / Sudoku entry
@@ -94,6 +98,8 @@ typedef struct {
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
     bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
+    bool view_menu; ///< 书库视图与过滤下拉菜单已展开 / Library view and filter dropdown menu is open
+    int view_menu_focus; ///< 下拉菜单键盘焦点（0网格、1列表、2显示过滤按钮，-1无焦点）/ Dropdown keyboard focus (0 grid, 1 list, 2 filter toggle, -1 none)
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
     uint8_t landscape_appearance; ///< 横屏网格或双向书脊设置 / Landscape grid or shared spine settings

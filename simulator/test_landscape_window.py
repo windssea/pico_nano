@@ -138,22 +138,23 @@ def main() -> None:
         state = root / "state"
         state.mkdir()
 
-        # 1. Open a book briefly so Home has active "正在阅读", then capture 2×2 Home + 5-col / 6-col / 2-col-list Bookshelf
+        # 1. Open a book briefly so Home has active "正在阅读", then capture 2×2 Home + view dropdown + 5-col / 6-col / 2-col-list Bookshelf
         _, f_home_shelf = run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(state)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,next,home,library,tap:90:84,tap:1076:84,tap:1158:84,window-close"},
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,next,home,library,tap:1158:84,tap:1028:308,tap:1076:84,tap:1158:84,tap:1028:228,window-close"},
             root / "f_home_shelf",
         )
-        assert len(f_home_shelf) >= 9, len(f_home_shelf)
+        assert len(f_home_shelf) >= 11, len(f_home_shelf)
         save_shot(f_home_shelf[4], "01_landscape_home_2x2.png")
         save_shot(f_home_shelf[5], "04_shelf_collapsed.png")
-        px_5col = save_shot(f_home_shelf[6], "04a_shelf_5col.png")
-        px_6col = save_shot(f_home_shelf[7], "04b_shelf_6col.png")
+        px_menu = save_shot(f_home_shelf[6], "04_shelf_view_menu.png")
+        px_5col = save_shot(f_home_shelf[7], "04a_shelf_5col.png")
+        assert px_menu != px_5col, "opening the landscape view dropdown must visibly render the popup"
+        px_6col = save_shot(f_home_shelf[8], "04b_shelf_6col.png")
         assert px_6col != px_5col, "tapping 5列/6列 pill must switch landscape shelf column density"
-        if len(f_home_shelf) >= 9:
-            px_list = save_shot(f_home_shelf[8], "04d_shelf_2col_list.png")
-            assert px_list != px_6col
+        px_list = save_shot(f_home_shelf[10], "04d_shelf_2col_list.png")
+        assert px_list != px_6col
 
         # 1b. Settings 3-way orientation selector (竖屏 | 横屏·右手 | 横屏·左手) + Left-Hand 180° confirm modal
         _, f_set = run_sim(

@@ -441,7 +441,30 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     make_catalog_page(page, 10, 0, 24);
     assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
     assert(pn_shelf_hit_ex(page, 1076, 82, &opt) == PN_SHELF_COL_TOGGLE);
+    assert(pn_shelf_hit_ex(page, 1150, 82, &opt) == PN_SHELF_LAYOUT);
+    assert(pn_shelf_hit_ex(page, 90, 82, &opt) == -1);
     dump_pgm_if_requested("04a_shelf_5col.pgm", &frame);
+
+    // 1b. 横屏收起工具栏时视图下拉按钮常驻，点击书库标题无反应，展开下拉框可切网格/列表/过滤开关。
+    // Landscape keeps the view dropdown button visible when tools are hidden; title taps are inert; dropdown picks Grid/List/Tools.
+    pn_shelf_options_t collapsed = opt;
+    collapsed.tools_hidden = true;
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &collapsed) == PN_OK);
+    assert(pn_shelf_hit_ex(page, 90, 82, &collapsed) == -1);
+    assert(pn_shelf_hit_ex(page, 1076, 82, &collapsed) == -1);
+    assert(pn_shelf_hit_ex(page, 1150, 82, &collapsed) == PN_SHELF_LAYOUT);
+    collapsed.view_menu = true;
+    collapsed.view_menu_focus = -1;
+    assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &collapsed) == PN_OK);
+    assert(pn_shelf_hit_ex(page, 200, 300, &collapsed) == PN_SHELF_VIEW_CANCEL);
+    assert(pn_shelf_hit_ex(page, 1150, 82, &collapsed) == PN_SHELF_VIEW_CANCEL);
+    assert(pn_shelf_hit_ex(page, 1028, 158, &collapsed) == PN_SHELF_VIEW_GRID);
+    assert(pn_shelf_hit_ex(page, 1028, 228, &collapsed) == PN_SHELF_VIEW_LIST);
+    assert(pn_shelf_hit_ex(page, 1028, 268, &collapsed) == -1);
+    assert(pn_shelf_hit_ex(page, 1028, 308, &collapsed) == PN_SHELF_VIEW_TOOLS);
+    collapsed.query = true;
+    collapsed.list_mode = true;
+    assert(pn_shelf_hit_ex(page, 1028, 158, &collapsed) == -1 && pn_shelf_hit_ex(page, 1028, 228, &collapsed) == PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(page, 1028, 308, &collapsed) == PN_SHELF_VIEW_TOOLS);
 
     // 2. 6-col x 2-row (12/page)
     lp.shelf_columns = 6;

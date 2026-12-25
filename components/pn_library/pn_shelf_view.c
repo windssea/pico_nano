@@ -909,6 +909,56 @@ static pn_status_t folder_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_
     }
     return s;
 }
+enum {
+    VIEW_MENU_W = 312,
+    VIEW_MENU_PAD = 12,
+    VIEW_MENU_ROW_H = 64,
+    VIEW_MENU_ROW_GAP = 6,
+    VIEW_MENU_SEP_H = 16,
+    VIEW_MENU_H = VIEW_MENU_PAD * 2 + VIEW_MENU_ROW_H * 3 + VIEW_MENU_ROW_GAP + VIEW_MENU_SEP_H
+};
+/// 计算书库视图下拉框位置（紧贴触发按钮右对齐下方，横竖屏共用）。/ Compute the library view dropdown bounds anchored below the trigger button (shared across orientations).
+static grid_box_t view_menu_box(int frame_w){
+    bool land=(frame_w==1216);
+    int right=land?1184:652;
+    int top=land?114:(CHIP_Y+CHIP_H+8);
+    return (grid_box_t){right-VIEW_MENU_W,top,VIEW_MENU_W,VIEW_MENU_H};
+}
+static int view_menu_row_y(int top,unsigned row){
+    if(row==0u)return top+VIEW_MENU_PAD;
+    if(row==1u)return top+VIEW_MENU_PAD+VIEW_MENU_ROW_H+VIEW_MENU_ROW_GAP;
+    return top+VIEW_MENU_PAD+VIEW_MENU_ROW_H*2+VIEW_MENU_ROW_GAP+VIEW_MENU_SEP_H;
+}
+/// 绘制书库视图与过滤下拉菜单：网格展示、列表展示与显示过滤按钮拨动开关。/ Draw the library view/filter dropdown: Grid view, List view, and the filter-toolbar toggle switch.
+static pn_status_t view_menu_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_frame_t *frame){
+    grid_box_t b=view_menu_box(frame->width);
+    pn_w_round_fill(frame,b.x+2,b.y+4,b.w-4,b.h,16,PN_UI_SELECT);
+    pn_w_round_fill(frame,b.x,b.y,b.w,b.h,16,PN_UI_PAPER);
+    pn_w_round_stroke(frame,b.x,b.y,b.w,b.h,16,2.0f,PN_UI_INK);
+    pn_status_t s=pn_font_size(font,24);
+    static const char *const labels[2]={"网格展示","列表展示"};
+    static const pn_icon_t icons[2]={PN_ICON_GRID,PN_ICON_LIST};
+    for(unsigned row=0;row<2u && s==PN_OK;row++){
+        int ry=view_menu_row_y(b.y,row);
+        bool disabled=(row==0u && o->query);
+        bool selected=(row==0u)?!o->list_mode:o->list_mode;
+        bool focused=(o->view_menu_focus==(int)row) && !disabled;
+        if(selected && !disabled)pn_w_round_fill(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,13);
+        if(focused)pn_w_round_stroke(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,2.5f,PN_UI_INK);
+        pn_w_icon(frame,icons[row],b.x+26,ry+(VIEW_MENU_ROW_H-26)/2,26,disabled?PN_UI_DISABLED:PN_UI_INK);
+        s=pn_w_text_ex(font,frame,labels[row],b.x+64,ry+VIEW_MENU_ROW_H/2+9,184,PN_ALIGN_LEFT,disabled?PN_UI_DISABLED:PN_UI_INK,(selected && !disabled) || focused);
+        if(selected && !disabled)pn_w_icon(frame,PN_ICON_CHECK,b.x+b.w-46,ry+(VIEW_MENU_ROW_H-22)/2,22,PN_UI_INK);
+    }
+    pn_frame_rect(frame,b.x+18,b.y+VIEW_MENU_PAD+VIEW_MENU_ROW_H*2+VIEW_MENU_ROW_GAP+VIEW_MENU_SEP_H/2,b.w-36,1,PN_UI_RULE);
+    if(s==PN_OK){
+        int ry=view_menu_row_y(b.y,2u);
+        bool focused=(o->view_menu_focus==2);
+        if(focused)pn_w_round_stroke(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,2.5f,PN_UI_INK);
+        s=pn_w_text_ex(font,frame,"显示过滤按钮",b.x+24,ry+VIEW_MENU_ROW_H/2+9,194,PN_ALIGN_LEFT,PN_UI_INK,focused);
+        pn_w_toggle(frame,b.x+b.w-84,ry+(VIEW_MENU_ROW_H-36)/2,!o->tools_hidden);
+    }
+    return s;
+}
 /* 横屏首页与书库绘制/命中（1216×684）。/ Landscape Home & Library rendering and hit testing (1216x684). */
 static grid_box_t land_grid_box(size_t i,const pn_shelf_options_t *o){
     unsigned cols=columns_of(o);
@@ -1238,8 +1288,6 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
         static const char *const chips[]={"全部","最近","收藏","娱乐"};
         unsigned books=options->favorites_tab?3u:2u;int active=options->entertainment?(int)books:options->favorites?2:recent?1:0;
         unsigned count=books;
-        if(!options->entertainment)for(int k=0;k<7;k++)
-            pn_frame_rect(frame,116+k,options->tools_hidden?80+k:86-k,14-2*k,1,4);
         int cw=104,cx0=162,cy=58,ch=50;
         if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(frame,cx0,cy,(int)count*cw+10,ch,8,false);
         else{
@@ -1261,34 +1309,39 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
     if(s==PN_OK && !options->tools_hidden){
         s=pn_font_size(font,19);
         if(!recent && !options->favorites && !options->query){
-            pn_w_round_fill(frame,598,60,62,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,598,60,62,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,"A–Z",598,91,62,PN_ALIGN_CENTER,PN_UI_INK,true);
+            pn_w_round_fill(frame,590,60,62,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,590,60,62,46,12,1.25f,9);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,"A–Z",590,91,62,PN_ALIGN_CENTER,PN_UI_INK,true);
             const char *short_sort=options->sort==PN_SHELF_SORT_ADDED?"按添加":options->sort==PN_SHELF_SORT_RECENT?"按最近":"按书名";
-            pn_w_round_fill(frame,668,60,92,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,668,60,92,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,short_sort,668,91,92,PN_ALIGN_CENTER,PN_UI_INK,true);
+            pn_w_round_fill(frame,660,60,92,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,660,60,92,46,12,1.25f,9);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,short_sort,660,91,92,PN_ALIGN_CENTER,PN_UI_INK,true);
             if(options->folder_label && *options->folder_label){
                 bool flt=strcmp(options->folder_label,"全部")!=0;
-                pn_w_round_fill(frame,768,60,104,46,12,flt?PN_UI_INK:PN_UI_SURFACE);pn_w_round_stroke(frame,768,60,104,46,12,1.25f,flt?PN_UI_INK:9);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,options->folder_label,772,91,96,PN_ALIGN_CENTER,flt?PN_UI_PAPER:PN_UI_INK,flt);
+                pn_w_round_fill(frame,760,60,104,46,12,flt?PN_UI_INK:PN_UI_SURFACE);pn_w_round_stroke(frame,760,60,104,46,12,1.25f,flt?PN_UI_INK:9);
+                if(s==PN_OK)s=pn_w_text_ex(font,frame,options->folder_label,764,91,96,PN_ALIGN_CENTER,flt?PN_UI_PAPER:PN_UI_INK,flt);
             }
         }
-        pn_w_round_fill(frame,880,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,880,60,68,46,12,1.25f,9);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",880,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
+        pn_w_round_fill(frame,872,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,872,60,68,46,12,1.25f,9);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",872,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
         if(options->search){
-            pn_w_round_fill(frame,956,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,956,60,68,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query?"清除":"搜索",956,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
+            pn_w_round_fill(frame,948,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,948,60,68,46,12,1.25f,9);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query?"清除":"搜索",948,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
         }
     }
     // 5列/6列一键切换胶囊（网格封面模式可见）/ One-tap 5-col / 6-col density toggle pill (visible in cover grid mode)
     if(s==PN_OK && !options->tools_hidden && !list && !spines){
         char clbl[16];snprintf(clbl,sizeof clbl,"%u列",columns_of(options));
-        pn_w_round_fill(frame,1034,60,84,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,1034,60,84,46,12,1.25f,9);
+        pn_w_round_fill(frame,1024,60,84,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,1024,60,84,46,12,1.25f,9);
         s=pn_font_size(font,20);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,clbl,1034,91,84,PN_ALIGN_CENTER,PN_UI_INK,true);
+        if(s==PN_OK)s=pn_w_text_ex(font,frame,clbl,1024,91,84,PN_ALIGN_CENTER,PN_UI_INK,true);
     }
-    if(!options->tools_hidden && options->layout_toggle){
-        pn_w_round_fill(frame,1128,60,56,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,1128,60,56,46,12,1.5f,9);
-        if(list)pn_w_icon_grid(frame,1142,69,28);else pn_w_icon_list(frame,1142,69,28);
+    // 视图与过滤下拉触发按钮：无论工具栏是否收起均常驻最右侧。/ View & filter dropdown trigger: always visible on the far right regardless of tools_hidden.
+    if(options->layout_toggle){
+        bool open=options->view_menu;
+        uint8_t fg=open?PN_UI_PAPER:PN_UI_INK;
+        pn_w_round_fill(frame,1116,60,68,46,12,open?PN_UI_INK:PN_UI_SURFACE);
+        pn_w_round_stroke(frame,1116,60,68,46,12,1.5f,open?PN_UI_INK:9);
+        pn_w_icon(frame,list?PN_ICON_LIST:PN_ICON_GRID,1128,70,26,fg);
+        for(int d=0;d<5;d++)pn_frame_rect(frame,1162+d,open?(85-d):(81+d),10-2*d,1,fg);
     }
     pn_frame_rect(frame,32,118,1152,1,12);
     size_t count=page->count<visible?page->count:visible;
@@ -1391,6 +1444,7 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
     }
     if(s==PN_OK){s=pn_font_size(font,20);if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_LIBRARY);}
     if(s==PN_OK && options->folder_choices)s=folder_dialog(options,font,frame);
+    else if(s==PN_OK && options->view_menu)s=view_menu_dialog(options,font,frame);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers,const pn_shelf_options_t *options){
@@ -1410,10 +1464,6 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     bool decorated=options->tools_hidden && !options->query && !options->entertainment && pn_w_theme()!=PN_THEME_DEFAULT;
     if(s==PN_OK && decorated)s=pn_w_root_title(font,frame,"书库");
     else if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query && !options->entertainment?"搜索结果":"书库",32,120,260,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(s==PN_OK && !options->entertainment){
-        int caret=decorated && pn_w_theme()!=PN_THEME_PLAIN?409:options->query?203:115;
-        for(int k=0;k<4;k++)pn_frame_rect(frame,caret+k,options->tools_hidden?101+k:104-k,8-2*k,1,6);
-    }
     if(s==PN_OK && !options->tools_hidden && !options->entertainment && !recent && !options->favorites && !options->query){
         pn_w_round_fill(frame,130,80,84,44,14,PN_UI_SURFACE);
         pn_w_round_stroke(frame,130,80,84,44,14,1.25f,9);
@@ -1456,7 +1506,14 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
             if(s==PN_OK)s=pn_w_text_ex(font,frame,chips[i==books?3u:i],x,CHIP_Y+39,CHIP_W,PN_ALIGN_CENTER,on && pn_w_theme()!=PN_THEME_DEFAULT?15:on?PN_UI_INK:PN_UI_MUTED,on);}
     }
     if(options->entertainment){if(s==PN_OK)s=entertainment_body(font,frame,options->entertainment==2,selected);pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;}
-    if(options->layout_toggle){pn_w_round_fill(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,PN_UI_SURFACE);pn_w_round_stroke(frame,LAYOUT_X+28,CHIP_Y,64,CHIP_H,16,1.5f,PN_UI_STROKE);if(list)pn_w_icon_grid(frame,LAYOUT_X+44,CHIP_Y+13,32);else pn_w_icon_list(frame,LAYOUT_X+44,CHIP_Y+13,32);}
+    if(options->layout_toggle){
+        bool open=options->view_menu;
+        uint8_t fg=open?PN_UI_PAPER:PN_UI_INK;
+        pn_w_round_fill(frame,572,CHIP_Y,80,CHIP_H,16,open?PN_UI_INK:PN_UI_SURFACE);
+        pn_w_round_stroke(frame,572,CHIP_Y,80,CHIP_H,16,1.5f,open?PN_UI_INK:PN_UI_STROKE);
+        pn_w_icon(frame,list?PN_ICON_LIST:PN_ICON_GRID,586,CHIP_Y+13,32,fg);
+        for(int d=0;d<6;d++)pn_frame_rect(frame,628+d,open?(CHIP_Y+32-d):(CHIP_Y+27+d),12-2*d,1,fg);
+    }
     // 排序说明与总数（排序快捷切换已置于标题行 A–Z 之后）。/ Sort note and total count (quick sort toggle sits right after A–Z on the title row).
     if(s==PN_OK)s=pn_font_size(font,22);
     if(s==PN_OK){
@@ -1519,6 +1576,7 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     // 固定底栏：书架 / 传书 / 设置。/ Fixed bottom bar: shelf / transfer / settings.
     if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_navigation(font,frame,PN_NAV_LIBRARY);}
     if(s==PN_OK && options->folder_choices)s=folder_dialog(options,font,frame);
+    else if(s==PN_OK && options->view_menu)s=view_menu_dialog(options,font,frame);
     pn_status_t restored=pn_font_size(font,original);return s==PN_OK?restored:s;
 }
 pn_status_t pn_shelf_render_covers(const pn_catalog_page_t *page,pn_font_t *font,pn_frame_t *frame,int selected,bool recent,bool transfer,const pn_shelf_covers_t *covers){
@@ -1528,7 +1586,7 @@ pn_status_t pn_shelf_render_focus(const pn_catalog_page_t *page,pn_font_t *font,
     if(frame && frame->width==1216 && frame->height==684)return PN_UNSUPPORTED;
     if(!page || page->count>PN_CATALOG_PAGE_MAX || !font || !font->impl || !frame || !frame->pixels || frame->width!=684 || frame->height!=1216 || frame->stride<342 || before< -1 || after< -1)return PN_INVALID;
     if(!options)options=&default_options;
-    if(options->actions || options->entertainment)return PN_UNSUPPORTED;
+    if(options->actions || options->entertainment || options->folder_choices || options->view_menu)return PN_UNSUPPORTED;
     size_t visible=pn_shelf_capacity(options);if(visible>page->count)visible=page->count;
     bool home_rows=options->home && !home_spines(options);
     if(before>=(int)visible || (home_rows && before==0))before=-1;
@@ -1602,6 +1660,20 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         }
         return -1;
     }
+    if(options->view_menu){
+        grid_box_t b=view_menu_box(lw);
+        if(x<b.x || x>=b.x+b.w || y<b.y || y>=b.y+b.h)return PN_SHELF_VIEW_CANCEL;
+        if(x>=b.x+10 && x<b.x+b.w-10){
+            for(unsigned row=0;row<3u;row++){
+                int ry=view_menu_row_y(b.y,row);
+                if(y>=ry && y<ry+VIEW_MENU_ROW_H){
+                    if(row==0u)return options->query?-1:PN_SHELF_VIEW_GRID;
+                    return row==1u?PN_SHELF_VIEW_LIST:PN_SHELF_VIEW_TOOLS;
+                }
+            }
+        }
+        return -1;
+    }
     int nav_y=pn_w_nav_y();
     if(y>=nav_y){int tab=pn_w_navigation_hit(x,y);return tab==PN_NAV_HOME?PN_SHELF_READING_HOME:tab==PN_NAV_LIBRARY?PN_SHELF_HOME:tab==PN_NAV_TRANSFER?PN_SHELF_TRANSFER:tab==PN_NAV_SETTINGS?PN_SHELF_MENU:-1;}
     if(pn_ui_landscape()){
@@ -1663,18 +1735,15 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
                 if(chip>=0 && chip<(int)count)return chip==0?PN_SHELF_TAB_ALL:chip==1?PN_SHELF_TAB_RECENT:PN_SHELF_TAB_FAVORITES;
             }
             if(!options->entertainment){
-                if(x>=24 && x<156)return PN_SHELF_TOOLS;
+                if(options->layout_toggle && x>=1112 && x<1192)return PN_SHELF_LAYOUT;
                 if(options->tools_hidden)return -1;
-                if(options->layout_toggle && x>=1124 && x<1192)return PN_SHELF_LAYOUT;
-                if(!options->list_mode && options->style!=PN_SHELF_SPINES && x>=1030 && x<1122)return PN_SHELF_COL_TOGGLE;
-                if(!options->tools_hidden){
-                    if(options->search && x>=952 && x<1028)return PN_SHELF_SEARCH;
-                    if(x>=876 && x<950)return PN_SHELF_EXCERPTS;
-                    if(!options->recent && !options->favorites && !options->query){
-                        if(x>=764 && x<874 && options->folder_label && *options->folder_label)return PN_SHELF_FOLDER;
-                        if(x>=664 && x<762)return PN_SHELF_SORT;
-                        if(x>=594 && x<662)return PN_SHELF_INDEX;
-                    }
+                if(!options->list_mode && options->style!=PN_SHELF_SPINES && x>=1020 && x<1112)return PN_SHELF_COL_TOGGLE;
+                if(options->search && x>=944 && x<1018)return PN_SHELF_SEARCH;
+                if(x>=868 && x<942)return PN_SHELF_EXCERPTS;
+                if(!options->recent && !options->favorites && !options->query){
+                    if(x>=756 && x<866 && options->folder_label && *options->folder_label)return PN_SHELF_FOLDER;
+                    if(x>=656 && x<754)return PN_SHELF_SORT;
+                    if(x>=586 && x<654)return PN_SHELF_INDEX;
                 }
             }
             return -1;
@@ -1723,10 +1792,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     }
     if(y<56)return -1;
     if(y<CHIP_Y-10){
-        if(options->entertainment)return -1;
-        if(options->tools_hidden && !options->query && pn_w_theme()>PN_THEME_PLAIN && x>=222 && x<462)return PN_SHELF_TOOLS;
-        if(x>=24 && x<(options->query?220:128))return PN_SHELF_TOOLS;
-        if(options->tools_hidden)return -1;
+        if(options->entertainment || options->tools_hidden)return -1;
         if(options->search && x>=514 && x<664)return PN_SHELF_SEARCH;
         if(x>=370 && x<514)return PN_SHELF_EXCERPTS;
         if(!options->favorites && !options->query && x>=220 && x<366)return PN_SHELF_SORT;
