@@ -148,6 +148,21 @@ static size_t land_home_recent_capacity(const pn_shelf_options_t *o){
         default:return PN_SPINES_PER_ROW;
     }
 }
+pn_status_t pn_shelf_recent_page(const pn_recent_snapshot_t *snapshot,bool home,size_t start,size_t limit,pn_catalog_page_t *page){
+    if(!snapshot || !page || snapshot->count>PN_RECENT_MAX)return PN_INVALID;
+    bool separate=home && pn_ui_landscape() && snapshot->count;
+    size_t total=snapshot->count-(separate?1u:0u);
+    if(start && start>=total)return PN_EMPTY;
+    if(separate && limit>=PN_CATALOG_PAGE_MAX)return PN_INVALID;
+    pn_status_t status=pn_catalog_recent_page_n(snapshot,start+(separate?1u:0u),limit,page);
+    if(status==PN_OK && separate){
+        page->index=start;
+        page->total=total;
+        status=pn_catalog_recent_item(&snapshot->items[0],&page->items[page->count]);
+        page->has_current=status==PN_OK;
+    }
+    return status;
+}
 size_t pn_shelf_capacity(const pn_shelf_options_t *o){
     if(pn_ui_landscape()){
         if(o && o->home)return land_home_recent_capacity(o);
@@ -909,55 +924,92 @@ static pn_status_t folder_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_
     }
     return s;
 }
-enum {
-    VIEW_MENU_W = 312,
-    VIEW_MENU_PAD = 12,
-    VIEW_MENU_ROW_H = 64,
-    VIEW_MENU_ROW_GAP = 6,
-    VIEW_MENU_SEP_H = 16,
-    VIEW_MENU_H = VIEW_MENU_PAD * 2 + VIEW_MENU_ROW_H * 3 + VIEW_MENU_ROW_GAP + VIEW_MENU_SEP_H
-};
-/// 计算书库视图下拉框位置（紧贴触发按钮右对齐下方，横竖屏共用）。/ Compute the library view dropdown bounds anchored below the trigger button (shared across orientations).
-static grid_box_t view_menu_box(int frame_w){
-    bool land=(frame_w==1216);
-    int right=land?1184:652;
-    int top=land?114:(CHIP_Y+CHIP_H+8);
-    return (grid_box_t){right-VIEW_MENU_W,top,VIEW_MENU_W,VIEW_MENU_H};
+enum { VIEW_MENU_W=312, VIEW_MENU_PAD=12, VIEW_MENU_BREAK=10 };
+typedef struct {
+    int commands[7]; ///< 视图两项及最多五项工具 / Two views and up to five tools
+    int count; ///< 当前分类的可见行数 / Visible row count for this category
+    int height,gap; ///< 行高与间距 / Row height and gap
+    grid_box_t box; ///< 右对齐弹层 / Right-aligned popup
+} view_menu_t;
+static bool all_books(const pn_shelf_options_t *o){
+    return !o->recent && !o->favorites && !o->query && !o->entertainment;
 }
-static int view_menu_row_y(int top,unsigned row){
-    if(row==0u)return top+VIEW_MENU_PAD;
-    if(row==1u)return top+VIEW_MENU_PAD+VIEW_MENU_ROW_H+VIEW_MENU_ROW_GAP;
-    return top+VIEW_MENU_PAD+VIEW_MENU_ROW_H*2+VIEW_MENU_ROW_GAP+VIEW_MENU_SEP_H;
+/// 绘制、触控与三键共用同一份菜单顺序。/ Share the same menu order across paint, touch and hardware keys.
+static view_menu_t view_menu_layout(const pn_shelf_options_t *o){
+    bool land=pn_ui_landscape();
+    view_menu_t m={.commands={PN_SHELF_VIEW_GRID,PN_SHELF_VIEW_LIST},.count=2,.height=land?60:64,.gap=land?4:6};
+    if(land && !o->list_mode && !o->query && o->style!=PN_SHELF_SPINES)m.commands[m.count++]=PN_SHELF_COL_TOGGLE;
+    if(all_books(o)){
+        m.commands[m.count++]=PN_SHELF_INDEX;
+        m.commands[m.count++]=PN_SHELF_SORT;
+    }
+    m.commands[m.count++]=PN_SHELF_EXCERPTS;
+    if(o->search)m.commands[m.count++]=PN_SHELF_SEARCH;
+    m.box=(grid_box_t){(land?1184:652)-VIEW_MENU_W,land?114:CHIP_Y+CHIP_H+8,VIEW_MENU_W,
+        2*VIEW_MENU_PAD+m.count*(m.height+m.gap)-m.gap+VIEW_MENU_BREAK};
+    return m;
 }
-/// 绘制书库视图与过滤下拉菜单：网格展示、列表展示与显示过滤按钮拨动开关。/ Draw the library view/filter dropdown: Grid view, List view, and the filter-toolbar toggle switch.
+static int view_menu_row_y(const view_menu_t *m,int row){
+    return m->box.y+VIEW_MENU_PAD+row*(m->height+m->gap)+(row>=2?VIEW_MENU_BREAK:0);
+}
+int pn_shelf_view_move(const pn_shelf_options_t *o,bool previous){
+    view_menu_t m=view_menu_layout(o);
+    int first=o->query?1:0,cur=o->view_menu_focus;
+    if(cur<first || cur>=m.count)return previous?m.count-1:first;
+    if(previous)return cur==first?m.count-1:cur-1;
+    return cur+1==m.count?first:cur+1;
+}
+int pn_shelf_view_select(const pn_shelf_options_t *o){
+    view_menu_t m=view_menu_layout(o);
+    int row=o->view_menu_focus;
+    if(row<0)return o->query || o->list_mode?PN_SHELF_VIEW_LIST:PN_SHELF_VIEW_GRID;
+    return row<m.count && !(row==0 && o->query)?m.commands[row]:-1;
+}
+bool pn_shelf_view_tool(const pn_shelf_options_t *o,int command){
+    view_menu_t m=view_menu_layout(o);
+    for(int i=2;i<m.count;i++)if(command==m.commands[i])return true;
+    return false;
+}
 static pn_status_t view_menu_dialog(const pn_shelf_options_t *o,pn_font_t *font,pn_frame_t *frame){
-    grid_box_t b=view_menu_box(frame->width);
+    view_menu_t m=view_menu_layout(o);
+    grid_box_t b=m.box;
     pn_w_round_fill(frame,b.x+2,b.y+4,b.w-4,b.h,16,PN_UI_SELECT);
     pn_w_round_fill(frame,b.x,b.y,b.w,b.h,16,PN_UI_PAPER);
     pn_w_round_stroke(frame,b.x,b.y,b.w,b.h,16,2.0f,PN_UI_INK);
+    pn_frame_rect(frame,b.x+18,view_menu_row_y(&m,2)-(VIEW_MENU_BREAK+m.gap)/2,b.w-36,1,PN_UI_RULE);
     pn_status_t s=pn_font_size(font,24);
-    static const char *const labels[2]={"网格展示","列表展示"};
-    static const pn_icon_t icons[2]={PN_ICON_GRID,PN_ICON_LIST};
-    for(unsigned row=0;row<2u && s==PN_OK;row++){
-        int ry=view_menu_row_y(b.y,row);
-        bool disabled=(row==0u && o->query);
-        bool selected=(row==0u)?!o->list_mode:o->list_mode;
-        bool focused=(o->view_menu_focus==(int)row) && !disabled;
-        if(selected && !disabled)pn_w_round_fill(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,13);
-        if(focused)pn_w_round_stroke(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,2.5f,PN_UI_INK);
-        pn_w_icon(frame,icons[row],b.x+26,ry+(VIEW_MENU_ROW_H-26)/2,26,disabled?PN_UI_DISABLED:PN_UI_INK);
-        s=pn_w_text_ex(font,frame,labels[row],b.x+64,ry+VIEW_MENU_ROW_H/2+9,184,PN_ALIGN_LEFT,disabled?PN_UI_DISABLED:PN_UI_INK,(selected && !disabled) || focused);
-        if(selected && !disabled)pn_w_icon(frame,PN_ICON_CHECK,b.x+b.w-46,ry+(VIEW_MENU_ROW_H-22)/2,22,PN_UI_INK);
-    }
-    pn_frame_rect(frame,b.x+18,b.y+VIEW_MENU_PAD+VIEW_MENU_ROW_H*2+VIEW_MENU_ROW_GAP+VIEW_MENU_SEP_H/2,b.w-36,1,PN_UI_RULE);
-    if(s==PN_OK){
-        int ry=view_menu_row_y(b.y,2u);
-        bool focused=(o->view_menu_focus==2);
-        if(focused)pn_w_round_stroke(frame,b.x+10,ry,b.w-20,VIEW_MENU_ROW_H,12,2.5f,PN_UI_INK);
-        s=pn_w_text_ex(font,frame,"显示过滤按钮",b.x+24,ry+VIEW_MENU_ROW_H/2+9,194,PN_ALIGN_LEFT,PN_UI_INK,focused);
-        pn_w_toggle(frame,b.x+b.w-84,ry+(VIEW_MENU_ROW_H-36)/2,!o->tools_hidden);
+    for(int row=0;row<m.count && s==PN_OK;row++){
+        int ry=view_menu_row_y(&m,row);
+        bool disabled=row==0 && o->query;
+        bool selected=row==(o->list_mode || o->query?1:0);
+        bool focused=o->view_menu_focus==row && !disabled;
+        pn_icon_t icon;
+        const char *label;
+        switch(m.commands[row]){
+            case PN_SHELF_VIEW_GRID:icon=PN_ICON_GRID;label="网格展示";break;
+            case PN_SHELF_VIEW_LIST:icon=PN_ICON_LIST;label="列表展示";break;
+            case PN_SHELF_COL_TOGGLE:icon=PN_ICON_SHELF;label=columns_of(o)==6?"切换为 5 列":"切换为 6 列";break;
+            case PN_SHELF_INDEX:icon=PN_ICON_FONT;label="A–Z 跳转";break;
+            case PN_SHELF_SORT:
+                icon=PN_ICON_REFRESH;
+                label=o->sort==PN_SHELF_SORT_ADDED?"排序：按添加时间":o->sort==PN_SHELF_SORT_RECENT?"排序：按最近阅读":"排序：按书名";
+                break;
+            case PN_SHELF_EXCERPTS:icon=PN_ICON_BOOKMARK;label="摘录";break;
+            case PN_SHELF_SEARCH:icon=o->query?PN_ICON_CLOSE:PN_ICON_SEARCH;label=o->query?"清除搜索":"搜索";break;
+            default:return PN_INVALID;
+        }
+        if(selected)pn_w_round_fill(frame,b.x+10,ry,b.w-20,m.height,12,13);
+        if(focused)pn_w_round_stroke(frame,b.x+10,ry,b.w-20,m.height,12,2.5f,PN_UI_INK);
+        uint8_t ink=disabled?PN_UI_DISABLED:PN_UI_INK;
+        pn_w_icon(frame,icon,b.x+26,ry+(m.height-26)/2,26,ink);
+        s=pn_w_text_ex(font,frame,label,b.x+64,ry+m.height/2+9,b.w-(row<2?120:84),PN_ALIGN_LEFT,ink,selected || focused);
+        if(selected)pn_w_icon(frame,PN_ICON_CHECK,b.x+b.w-46,ry+(m.height-22)/2,22,PN_UI_INK);
     }
     return s;
+}
+/// 标题小三角指示目录展开状态。/ The title caret indicates folder visibility.
+static void folder_caret(pn_frame_t *frame,int x,int y,bool hidden){
+    for(int d=0;d<6;d++)pn_frame_rect(frame,x+d,hidden?y+d:y+5-d,12-2*d,1,PN_UI_MUTED);
 }
 /* 横屏首页与书库绘制/命中（1216×684）。/ Landscape Home & Library rendering and hit testing (1216x684). */
 static grid_box_t land_grid_box(size_t i,const pn_shelf_options_t *o){
@@ -1031,10 +1083,9 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
     pn_w_card_rect(frame,32,126,564,290);
     if(s==PN_OK){s=pn_font_size(font,23);if(s==PN_OK)s=pn_w_text_ex(font,frame,"正在阅读",56,158,220,PN_ALIGN_LEFT,PN_UI_INK,true);}
     draw_diag_arrow(frame,554,138,20,5);
-    bool has_last=(covers && covers->has_last) || page->count>0;
-    if(has_last){
-        const pn_catalog_item_t *last=(covers && covers->has_last)?&covers->last:&page->items[0];
-        size_t slot=(covers && covers->has_last)?PN_COVER_SLOT_LAST:0u;
+    const pn_catalog_item_t *last=pn_shelf_current(page);
+    if(last){
+        size_t slot=PN_COVER_SLOT_LAST;
         char title[PN_CATALOG_NAME_MAX],meta[80],dur[40];
         title_of(last,covers,slot,title,sizeof title);
         if(s==PN_OK)s=cover_or_placeholder(font,frame,covers,slot,last,56,176,144,210,false,6);
@@ -1264,6 +1315,8 @@ static pn_status_t home_render_landscape(const pn_catalog_page_t *page,pn_font_t
                 }
             }
         }
+    }else if(last){
+        if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"下一本，从书库里挑选。",644,480,516,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
     }else{
         if(s==PN_OK){s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"支持通过 Wi-Fi 或 USB 导入图书",644,446,516,PN_ALIGN_CENTER,PN_UI_MUTED,false);}
         if(s==PN_OK){s=pn_font_size(font,24);if(s==PN_OK)s=pn_w_button(font,frame,"导入图书",782,490,240,60,PN_W_SELECTED);}
@@ -1281,8 +1334,6 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
     size_t visible=pn_shelf_capacity(options);
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
     pn_status_t s=pn_w_status(font,frame);
-    // 顶部一行紧凑整合：标题 + 分类胶囊 + 工具操作 + 5/6列切换 + 网格/列表切换。
-    // Compact unified landscape top bar: title + category chips + tools + 5/6-col toggle + layout toggle.
     if(s==PN_OK){s=pn_font_size(font,34);if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query && !options->entertainment?"搜索":"书库",32,100,88,PN_ALIGN_LEFT,PN_UI_INK,true);}
     {
         static const char *const chips[]={"全部","最近","收藏","娱乐"};
@@ -1306,35 +1357,20 @@ static pn_status_t shelf_render_landscape(const pn_catalog_page_t *page,pn_font_
         if(s==PN_OK)s=entertainment_body(font,frame,options->entertainment==2,selected);
         pn_status_t r=pn_font_size(font,original);return s==PN_OK?r:s;
     }
-    if(s==PN_OK && !options->tools_hidden){
-        s=pn_font_size(font,19);
-        if(!recent && !options->favorites && !options->query){
-            pn_w_round_fill(frame,590,60,62,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,590,60,62,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,"A–Z",590,91,62,PN_ALIGN_CENTER,PN_UI_INK,true);
-            const char *short_sort=options->sort==PN_SHELF_SORT_ADDED?"按添加":options->sort==PN_SHELF_SORT_RECENT?"按最近":"按书名";
-            pn_w_round_fill(frame,660,60,92,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,660,60,92,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,short_sort,660,91,92,PN_ALIGN_CENTER,PN_UI_INK,true);
-            if(options->folder_label && *options->folder_label){
-                bool flt=strcmp(options->folder_label,"全部")!=0;
-                pn_w_round_fill(frame,760,60,104,46,12,flt?PN_UI_INK:PN_UI_SURFACE);pn_w_round_stroke(frame,760,60,104,46,12,1.25f,flt?PN_UI_INK:9);
-                if(s==PN_OK)s=pn_w_text_ex(font,frame,options->folder_label,764,91,96,PN_ALIGN_CENTER,flt?PN_UI_PAPER:PN_UI_INK,flt);
-            }
-        }
-        pn_w_round_fill(frame,872,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,872,60,68,46,12,1.25f,9);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",872,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
-        if(options->search){
-            pn_w_round_fill(frame,948,60,68,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,948,60,68,46,12,1.25f,9);
-            if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query?"清除":"搜索",948,91,68,PN_ALIGN_CENTER,PN_UI_INK,true);
+    if(!recent && all_books(options) && options->folder_label && *options->folder_label){
+        folder_caret(frame,115,82,options->folder_hidden);
+        if(s==PN_OK && !options->folder_hidden){
+            bool filtered=options->folder_selected!=0;
+            uint8_t ink=filtered?PN_UI_PAPER:PN_UI_INK;
+            pn_w_round_fill(frame,802,60,294,46,12,filtered?PN_UI_INK:PN_UI_SURFACE);
+            pn_w_round_stroke(frame,802,60,294,46,12,1.25f,filtered?PN_UI_INK:9);
+            char label[sizeof(((pn_catalog_folder_t *)0)->label)+sizeof("目录：")];
+            snprintf(label,sizeof label,"目录：%s",options->folder_label);
+            s=pn_font_size(font,22);
+            if(s==PN_OK)s=pn_w_text_ex(font,frame,label,814,91,242,PN_ALIGN_CENTER,ink,filtered);
+            for(int d=0;d<5;d++)pn_frame_rect(frame,1068+d,81+d,10-2*d,1,ink);
         }
     }
-    // 5列/6列一键切换胶囊（网格封面模式可见）/ One-tap 5-col / 6-col density toggle pill (visible in cover grid mode)
-    if(s==PN_OK && !options->tools_hidden && !list && !spines){
-        char clbl[16];snprintf(clbl,sizeof clbl,"%u列",columns_of(options));
-        pn_w_round_fill(frame,1024,60,84,46,12,PN_UI_SURFACE);pn_w_round_stroke(frame,1024,60,84,46,12,1.25f,9);
-        s=pn_font_size(font,20);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,clbl,1024,91,84,PN_ALIGN_CENTER,PN_UI_INK,true);
-    }
-    // 视图与过滤下拉触发按钮：无论工具栏是否收起均常驻最右侧。/ View & filter dropdown trigger: always visible on the far right regardless of tools_hidden.
     if(options->layout_toggle){
         bool open=options->view_menu;
         uint8_t fg=open?PN_UI_PAPER:PN_UI_INK;
@@ -1458,38 +1494,12 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
     int original=font->pixels;pn_frame_clear(frame,PN_UI_PAPER);
     if(options->entertainment)home_ornament(frame,PN_HOME_BANNER_DEPTH_LIGHT);
     pn_status_t s=pn_w_status(font,frame);
-    // 标题行：书库标题 + 统一高度（44px）的「A–Z」「排序」「摘录」「搜索」四枚柔和胶囊。
-    // Title row: Library heading + four uniform-height (44 px) soft fog pills: A–Z, Sort, Excerpts, Search.
     if(s==PN_OK)s=pn_font_size(font,40);
-    bool decorated=options->tools_hidden && !options->query && !options->entertainment && pn_w_theme()!=PN_THEME_DEFAULT;
+    bool decorated=!options->query && !options->entertainment && pn_w_theme()!=PN_THEME_DEFAULT;
     if(s==PN_OK && decorated)s=pn_w_root_title(font,frame,"书库");
     else if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query && !options->entertainment?"搜索结果":"书库",32,120,260,PN_ALIGN_LEFT,PN_UI_INK,true);
-    if(s==PN_OK && !options->tools_hidden && !options->entertainment && !recent && !options->favorites && !options->query){
-        pn_w_round_fill(frame,130,80,84,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,130,80,84,44,14,1.25f,9);
-        s=pn_font_size(font,22);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,"A–Z",130,110,84,PN_ALIGN_CENTER,PN_UI_INK,true);
-        const char *short_sort=options->sort==PN_SHELF_SORT_ADDED?"按添加":options->sort==PN_SHELF_SORT_RECENT?"按最近":"按书名";
-        pn_w_round_fill(frame,224,80,140,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,224,80,140,44,14,1.25f,9);
-        if(s==PN_OK)s=pn_w_text_ex(font,frame,short_sort,232,110,100,PN_ALIGN_CENTER,PN_UI_INK,true);
-        // 像素级下拉三角图标，避免字体缺失 ▾ 字符显示方框。/ Pixel-drawn downward caret so missing U+25BE glyphs never show tofu boxes.
-        for(int d=0;d<5;d++)pn_frame_rect(frame,338+d,100+d,10-2*d,1,4);
-    }
-    // 标题行「摘录」与「搜索」入口按钮，与前两枚胶囊完全同高同字号。/ Library header "Excerpts" & "Search" pills matching height and font size with A–Z / Sort.
-    if(s==PN_OK && !options->tools_hidden && !options->entertainment){
-        pn_w_round_fill(frame,376,80,132,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,376,80,132,44,14,1.25f,PN_UI_STROKE);
-        pn_w_icon(frame,PN_ICON_LIST,392,91,22,PN_UI_INK);
-        s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,"摘录",420,110,76,PN_ALIGN_CENTER,PN_UI_INK,true);
-    }
-    if(s==PN_OK && !options->tools_hidden && !options->entertainment && options->search){
-        pn_w_round_fill(frame,520,80,132,44,14,PN_UI_SURFACE);
-        pn_w_round_stroke(frame,520,80,132,44,14,1.25f,PN_UI_STROKE);
-        pn_w_icon(frame,PN_ICON_SEARCH,536,90,24,PN_UI_INK);
-        s=pn_font_size(font,22);if(s==PN_OK)s=pn_w_text_ex(font,frame,options->query?"清除":"搜索",566,110,76,PN_ALIGN_CENTER,PN_UI_INK,true);
-    }
-
+    if(!recent && all_books(options) && options->folder_label && *options->folder_label)
+        folder_caret(frame,126,100,options->folder_hidden);
 
     // 分类含可选娱乐，浅雾槽内白底细描边胶囊标示当前项（与整机 Mono Glass 风格统一且少残影）；书籍右侧保留布局切换。
     // Categories include optional entertainment; a paper capsule with crisp stroke inside a soft fog track marks the active tab (matching Mono Glass with minimal ghosting).
@@ -1514,15 +1524,15 @@ pn_status_t pn_shelf_render_ex(const pn_catalog_page_t *page,pn_font_t *font,pn_
         pn_w_icon(frame,list?PN_ICON_LIST:PN_ICON_GRID,586,CHIP_Y+13,32,fg);
         for(int d=0;d<6;d++)pn_frame_rect(frame,628+d,open?(CHIP_Y+32-d):(CHIP_Y+27+d),12-2*d,1,fg);
     }
-    // 排序说明与总数（排序快捷切换已置于标题行 A–Z 之后）。/ Sort note and total count (quick sort toggle sits right after A–Z on the title row).
+    // 仅展示排序与总数。/ Read-only sort summary and total.
     if(s==PN_OK)s=pn_font_size(font,22);
     if(s==PN_OK){
         const char *sort_label=options->favorites?"按收藏时间":recent?"按最近打开":options->query?"按匹配书名":options->sort==PN_SHELF_SORT_ADDED?"当前：按添加时间":options->sort==PN_SHELF_SORT_RECENT?"当前：按最近阅读":"当前：按书名排序";
         s=pn_w_text_ex(font,frame,sort_label,32,SORT_BASE,220,PN_ALIGN_LEFT,PN_UI_MUTED,false);
     }
-    if(s==PN_OK && !options->tools_hidden && !options->favorites && !recent && !options->query && options->folder_label && *options->folder_label){
+    if(s==PN_OK && !options->folder_hidden && !recent && all_books(options) && options->folder_label && *options->folder_label){
         int py=SORT_BASE-26;
-        bool filtered=strcmp(options->folder_label,"全部")!=0;
+        bool filtered=options->folder_selected!=0;
         pn_w_round_fill(frame,256,py,240,34,12,filtered?PN_UI_INK:PN_UI_SURFACE);
         pn_w_round_stroke(frame,256,py,240,34,12,1.0f,filtered?PN_UI_INK:PN_UI_STROKE);
         char flbl[sizeof(((pn_catalog_folder_t *)0)->label)+sizeof("目录：")];snprintf(flbl,sizeof flbl,"目录：%s",options->folder_label);
@@ -1661,15 +1671,13 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         return -1;
     }
     if(options->view_menu){
-        grid_box_t b=view_menu_box(lw);
+        view_menu_t m=view_menu_layout(options);
+        grid_box_t b=m.box;
         if(x<b.x || x>=b.x+b.w || y<b.y || y>=b.y+b.h)return PN_SHELF_VIEW_CANCEL;
         if(x>=b.x+10 && x<b.x+b.w-10){
-            for(unsigned row=0;row<3u;row++){
-                int ry=view_menu_row_y(b.y,row);
-                if(y>=ry && y<ry+VIEW_MENU_ROW_H){
-                    if(row==0u)return options->query?-1:PN_SHELF_VIEW_GRID;
-                    return row==1u?PN_SHELF_VIEW_LIST:PN_SHELF_VIEW_TOOLS;
-                }
+            for(int row=0;row<m.count;row++){
+                int ry=view_menu_row_y(&m,row);
+                if(y>=ry && y<ry+m.height)return row==0 && options->query?-1:m.commands[row];
             }
         }
         return -1;
@@ -1679,7 +1687,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     if(pn_ui_landscape()){
         if(options->home){
             // 左上「正在阅读」卡 / Top-left Currently Reading card
-            if(x>=32 && x<596 && y>=126 && y<416)return page->count?PN_SHELF_CONTINUE:PN_SHELF_HOME;
+            if(x>=32 && x<596 && y>=126 && y<416)return pn_shelf_current(page)?PN_SHELF_CONTINUE:PN_SHELF_HOME;
             // 左下「快捷设置」4 等宽键 / Bottom-left Quick Settings 4 equal-width buttons
             if(x>=44 && x<584 && y>=470 && y<596){
                 int qi=(x-44)/135;
@@ -1690,7 +1698,7 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
             // 右下「最近阅读」4 档样式与翻页箭头命中 / Bottom-right Recent Reads (4 styles) & pager arrows hit test
             if(x>=620 && x<1184 && y>=340 && y<596){
                 if(!page->count){
-                    return (y>=490 && y<550 && x>=782 && x<1022)?PN_SHELF_TRANSFER:-1;
+                    return !pn_shelf_current(page) && y>=490 && y<550 && x>=782 && x<1022?PN_SHELF_TRANSFER:-1;
                 }
                 if(options->home_recent_style==PN_HOME_RECENT_SPINES){
                     if(y>=548){
@@ -1736,14 +1744,9 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
             }
             if(!options->entertainment){
                 if(options->layout_toggle && x>=1112 && x<1192)return PN_SHELF_LAYOUT;
-                if(options->tools_hidden)return -1;
-                if(!options->list_mode && options->style!=PN_SHELF_SPINES && x>=1020 && x<1112)return PN_SHELF_COL_TOGGLE;
-                if(options->search && x>=944 && x<1018)return PN_SHELF_SEARCH;
-                if(x>=868 && x<942)return PN_SHELF_EXCERPTS;
-                if(!options->recent && !options->favorites && !options->query){
-                    if(x>=756 && x<866 && options->folder_label && *options->folder_label)return PN_SHELF_FOLDER;
-                    if(x>=656 && x<754)return PN_SHELF_SORT;
-                    if(x>=586 && x<654)return PN_SHELF_INDEX;
+                if(all_books(options) && options->folder_label && *options->folder_label){
+                    if(x>=20 && x<148)return PN_SHELF_FOLDER_TOGGLE;
+                    if(!options->folder_hidden && x>=796 && x<1104)return PN_SHELF_FOLDER;
                 }
             }
             return -1;
@@ -1792,11 +1795,8 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
     }
     if(y<56)return -1;
     if(y<CHIP_Y-10){
-        if(options->entertainment || options->tools_hidden)return -1;
-        if(options->search && x>=514 && x<664)return PN_SHELF_SEARCH;
-        if(x>=370 && x<514)return PN_SHELF_EXCERPTS;
-        if(!options->favorites && !options->query && x>=220 && x<366)return PN_SHELF_SORT;
-        return !options->query && !options->favorites && x>=130 && x<214?PN_SHELF_INDEX:-1;
+        return all_books(options) && options->folder_label && *options->folder_label &&
+               x>=20 && x<152?PN_SHELF_FOLDER_TOGGLE:-1;
     }
     if(y<CHIP_Y+CHIP_H+6){
         if(y<CHIP_Y-10)return -1;
@@ -1805,9 +1805,8 @@ int pn_shelf_hit_ex(const pn_catalog_page_t *page,int x,int y,const pn_shelf_opt
         if(x>=32 && x<38+(int)count*CHIP_W && chip>=0 && chip<(int)count)return chip==(int)books?PN_SHELF_TAB_ENTERTAINMENT:chip==0?PN_SHELF_TAB_ALL:chip==1?PN_SHELF_TAB_RECENT:PN_SHELF_TAB_FAVORITES;
         return -1;
     }
-    if(y<LIST_Y && !options->entertainment && !options->favorites && !options->query){
-        if(x>=24 && x<240)return PN_SHELF_SORT;
-        if(!options->tools_hidden && options->folder_label && *options->folder_label && x>=250 && x<504)return PN_SHELF_FOLDER;
+    if(y<LIST_Y && all_books(options)){
+        if(!options->folder_hidden && options->folder_label && *options->folder_label && x>=250 && x<504)return PN_SHELF_FOLDER;
     }
     if(options->entertainment){
         if(options->entertainment==1)for(unsigned i=0;i<sizeof game_entry_commands/sizeof game_entry_commands[0];i++){grid_box_t b=game_entry_box(i);if(x>=b.x && x<b.x+b.w && y>=b.y && y<b.y+b.h)return game_entry_commands[i];}

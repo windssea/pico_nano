@@ -47,12 +47,13 @@ with tempfile.TemporaryDirectory() as folder:
     nested=books/'待删目录'/'嵌套';nested.mkdir(parents=True)
     sample=nested/'示例.txt';sample.write_text('仅用于删除回归。',encoding='utf-8')
     folder_hold='tap:340:242,tap:488:483,press:340:242,wait:720,release:340:242'
-    # 新书库默认收起目录入口，点标题无反应，通过视图下拉菜单开启“显示过滤按钮”后才能操作目录。
-    # A new shelf hides the folder control; title taps are inert; enabling filter tools via the view dropdown exposes it.
-    run('tap:72:100,'+folder_hold+',window-close')
-    assert sample.exists()
-    out=run('tap:600:190,tap:496:418,'+folder_hold+',tap:150:940,window-close')
-    assert 'shelf folder confirmation status=0' in out,out
+    # 默认可选目录，标题收起后原热区失效，再点恢复。/ Folder picker starts visible, and title taps hide and restore its target.
+    out=run(folder_hold+',tap:150:940,window-close')
+    assert 'shelf folder confirmation status=0' in out and sample.exists(),out
+    out=run('tap:72:100,press:340:242,wait:720,release:340:242,window-close')
+    assert 'library folder_hidden=1 status=0' in out and 'shelf folder confirmation' not in out,out
+    out=run('tap:72:100,'+folder_hold+',tap:150:940,window-close')
+    assert 'library folder_hidden=0 status=0' in out and 'shelf folder confirmation status=0' in out,out
     assert sample.exists() and (books/'c.txt').exists()
     out=run(folder_hold+',tap:500:940,window-close')
     assert 'shelf folder confirmation status=0' in out,out

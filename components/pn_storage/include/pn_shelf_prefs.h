@@ -19,7 +19,8 @@ typedef enum {PN_SHELF_SORT_NAME=0,PN_SHELF_SORT_ADDED,PN_SHELF_SORT_RECENT,PN_S
 typedef struct {
     uint8_t columns; ///< 每行3或4本 / Three or four books per row
     uint8_t style; ///< pn_shelf_style_t样式 / A pn_shelf_style_t style
-    uint8_t tools_hidden; ///< 书库标题开关，1 收起工具栏与目录入口 / Library title switch: one hides tools and folder picker
+    uint8_t tools_hidden; ///< 仅保留旧版工具栏偏好 / Preserve the legacy toolbar preference for downgrades
+    uint8_t folder_hidden; ///< 书库标题开关，1 收起目录入口 / Library title switch: one hides the folder picker
     uint8_t landscape_appearance[PN_SHELF_STYLE_COUNT]; ///< 两个二位字段：继承、关闭、开启 / Two two-bit fields: inherit, off, on
 } pn_shelf_prefs_t;
 typedef struct {
@@ -28,8 +29,10 @@ typedef struct {
 } pn_shelf_appearance_t;
 /// 解析横屏网格样式及两项覆盖。/ Resolve both overrides for a landscape grid style.
 pn_shelf_appearance_t pn_shelf_appearance(unsigned style,uint8_t overrides);
-/// 切换并持久化当前书库工具状态，同时保留已存密度与样式。/ Toggle persisted toolbar visibility, preserving stored density and style.
-pn_status_t pn_shelf_toggle_tools(pn_media_t *,const char *root,pn_shelf_prefs_t *);
+/// 读取独立目录偏好，缺失时保持默认显示。/ Read the independent folder preference, defaulting to visible.
+pn_status_t pn_shelf_folder_load(pn_media_t *,const pn_media_lease_t *,const char *root,pn_shelf_prefs_t *);
+/// 保存目录显隐，保留书架密度与样式。/ Persist folder visibility while preserving shelf density and style.
+pn_status_t pn_shelf_toggle_folder(pn_media_t *,const char *root,pn_shelf_prefs_t *);
 /// 默认3列与默认风格。/ Default three columns and default style.
 pn_shelf_prefs_t pn_shelf_prefs_default(void);
 /// 绑定root下shelf.a/b，不建目录。/ Bind shelf.a/b under root without making directories.

@@ -142,19 +142,35 @@ def main() -> None:
         _, f_home_shelf = run_sim(
             sim,
             ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(state)],
-            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,next,home,library,tap:1158:84,tap:1028:308,tap:1076:84,tap:1158:84,tap:1028:228,window-close"},
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,next,home,library,tap:80:82,tap:80:82,tap:1158:84,tap:1028:296,tap:1158:84,tap:1028:228,window-close"},
             root / "f_home_shelf",
         )
-        assert len(f_home_shelf) >= 11, len(f_home_shelf)
+        assert len(f_home_shelf) >= 12, len(f_home_shelf)
         save_shot(f_home_shelf[4], "01_landscape_home_2x2.png")
-        save_shot(f_home_shelf[5], "04_shelf_collapsed.png")
-        px_menu = save_shot(f_home_shelf[6], "04_shelf_view_menu.png")
-        px_5col = save_shot(f_home_shelf[7], "04a_shelf_5col.png")
+        px_5col = save_shot(f_home_shelf[5], "04a_shelf_5col.png")
+        hidden = save_shot(f_home_shelf[6], "04_collapsed_folder.png")
+        assert hidden != px_5col and verify_landscape_pgm(f_home_shelf[7]) == px_5col
+        assert hidden[118 * 1216:] == px_5col[118 * 1216:]
+        px_menu = save_shot(f_home_shelf[8], "04_shelf_view_menu.png")
         assert px_menu != px_5col, "opening the landscape view dropdown must visibly render the popup"
-        px_6col = save_shot(f_home_shelf[8], "04b_shelf_6col.png")
-        assert px_6col != px_5col, "tapping 5列/6列 pill must switch landscape shelf column density"
-        px_list = save_shot(f_home_shelf[10], "04d_shelf_2col_list.png")
+        px_6col = save_shot(f_home_shelf[9], "04b_shelf_6col.png")
+        assert px_6col[118 * 1216:] != px_5col[118 * 1216:], "menu must switch landscape shelf column density"
+        px_list = save_shot(f_home_shelf[11], "04d_shelf_2col_list.png")
         assert px_list != px_6col
+
+        # 单书仍可续读，切换当前书后首行和按键焦点都指向上一本。
+        # Resume a lone book, then verify the first row and key focus both open the previous book.
+        history, _ = run_sim(
+            sim,
+            ["--orientation", "landscape-r", "--library", str(books), "--state-dir", str(root / "st_recent")],
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,home,tap:250:260,home,library,tap:600:215,home,"
+                                      "key-home,home,tap:800:410,home,key:3,key-home,home,window-close"},
+            root / "f_recent",
+        )
+        opened = [line.removeprefix("library_open name=") for line in history.stdout.splitlines()
+                  if line.startswith("library_open name=")]
+        third = "03_三体全集.txt"
+        assert opened == [txt_book.name, txt_book.name, third, third, txt_book.name, third], history.stdout
 
         # 1b. Settings 3-way orientation selector (竖屏 | 横屏·右手 | 横屏·左手) + Left-Hand 180° confirm modal
         _, f_set = run_sim(

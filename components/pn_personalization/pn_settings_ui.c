@@ -2359,6 +2359,8 @@ pn_status_t pn_settings_load_shelf(pn_media_t *state,const char *dir,pn_shelf_pr
     pn_media_lease_t lease;pn_status_t s=pn_media_acquire(state,PN_MEDIA_READ,&lease);if(s!=PN_OK)return s;
     pn_journal_files_t files;pn_journal_io_t io;pn_shelf_prefs_t value=pn_shelf_prefs_default();
     s=pn_shelf_prefs_files(&files,state,&lease,dir,&io);if(s==PN_OK)s=pn_shelf_prefs_load(&io,&value);
+    // 可选目录偏好不可读时仍加载书架外观。/ Unreadable folder preferences must not block shelf startup.
+    if(s==PN_OK || s==PN_EMPTY)(void)pn_shelf_folder_load(state,&lease,dir,&value);
     (void)pn_media_release(state,&lease);if(s==PN_EMPTY)s=PN_OK;if(s==PN_OK)*out=value;return s;
 }
 /// 编辑缓冲含明文密码，离开输入页、保存或关闭时清零。/ Edit buffers hold a plaintext password; wipe them on leaving the entry page, saving or closing.

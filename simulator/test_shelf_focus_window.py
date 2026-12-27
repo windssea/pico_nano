@@ -5,7 +5,7 @@ with tempfile.TemporaryDirectory() as folder:
     for i in range(9):(books/f'Book{i}.txt').write_text('Original reading fixture.\n'*80,encoding='utf8')
     for mode in ('grid','list'):
         capture=root/mode;capture.mkdir()
-        script='library,'+('tap:620:180,' if mode=='list' else '')+'wait:800,toc-down,toc-down,toc-up,wait:100,quit'
+        script='library,'+('tap:620:180,tap:496:338,' if mode=='list' else '')+'wait:800,toc-down,toc-down,toc-up,wait:100,quit'
         env=dict(os.environ,SDL_VIDEODRIVER='dummy',PN_SIM_LIBRARY_SCRIPT=script,PN_SIM_FRAME_DIR=str(capture),PN_SIM_CLOCK='12:34',PN_SIM_FEEDBACK='1')
         result=subprocess.run([sys.argv[1],'--library',str(books),'--font',sys.argv[2],'--state-dir',str(root/(mode+'-state'))],env=env,capture_output=True,text=True,timeout=60)
         assert result.returncode==0 and 'used=0 live=0' in result.stdout,(result.stdout,result.stderr)

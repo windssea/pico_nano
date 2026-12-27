@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     pn_catalog_item_t items[PN_CATALOG_PAGE_MAX]; ///< 最多二十四条 / At most twenty-four entries
     size_t count; ///< 本页数量 / Page count
+    bool has_current; ///< 横屏首页将正在阅读单独放在 items[count]，不计入分页 / Landscape Home reserves items[count] for the current book outside pagination
     bool skip_spine_covers; ///< 只加载正面封面，跳过书脊条带 / Load face-out covers only, skipping spine strips
     uint8_t face_count,face_indices[PN_SPINE_ROWS]; ///< 本页每层朝前书籍的序号 / Face-out book index for each occupied shelf
     size_t skipped; ///< 非法/过长等跳过数量 / Invalid/overlong entries skipped

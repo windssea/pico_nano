@@ -31,7 +31,7 @@
 #define PN_SHELF_VIEW_CANCEL 140 ///< 关闭书库视图下拉菜单 / Dismiss the library view dropdown menu.
 #define PN_SHELF_VIEW_GRID 141 ///< 切换为网格展示 / Switch to grid view.
 #define PN_SHELF_VIEW_LIST 142 ///< 切换为列表展示 / Switch to list view.
-#define PN_SHELF_VIEW_TOOLS 143 ///< 切换书库过滤与工具栏显示 / Toggle library filter and toolbar visibility.
+#define PN_SHELF_FOLDER_TOGGLE 143 ///< 点击书库标题显隐目录 / Toggle the folder picker via the library title.
 #define PN_SHELF_FOLDER 56 ///< 切换书库目录筛选（全部/默认子目录/外部图书目录）/ Cycle library folder filter (All / subfolders / external book dirs)
 #define PN_SHELF_EXCERPTS 57 ///< 点击主页“摘录”进入全局高亮摘录查询 / Tap Home "Excerpts" to open global highlights query
 #define PN_SHELF_SUDOKU 46 ///< 数独入口 / Sudoku entry
@@ -97,9 +97,9 @@ typedef struct {
     pn_reading_month_t reading_month; ///< 本地当月日时长，仅月图使用 / Local daily dwell, used only by the monthly grid
     int battery_percent; ///< 0–100，<0不显示 / 0–100, hidden when negative
     bool list_mode; ///< 列表模式（每页5行）/ List mode, five rows per page
-    bool tools_hidden; ///< 书库工具栏与目录入口已收起 / Library toolbar and folder picker are collapsed
-    bool view_menu; ///< 书库视图与过滤下拉菜单已展开 / Library view and filter dropdown menu is open
-    int view_menu_focus; ///< 下拉菜单键盘焦点（0网格、1列表、2显示过滤按钮，-1无焦点）/ Dropdown keyboard focus (0 grid, 1 list, 2 filter toggle, -1 none)
+    bool folder_hidden; ///< 目录入口已收起 / Folder picker is hidden
+    bool view_menu; ///< 书库视图菜单已展开 / Library view menu is open
+    int view_menu_focus; ///< 可见菜单行的焦点，-1 无焦点 / Visible menu row focus, -1 for none
     uint8_t columns; ///< 网格3或4列，0默认3列 / Grid with three or four columns; zero defaults to three
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
     uint8_t landscape_appearance; ///< 横屏网格或双向书脊设置 / Landscape grid or shared spine settings
@@ -129,7 +129,19 @@ uint32_t pn_shelf_gesture_identity(const pn_catalog_page_t *page,const pn_shelf_
 void pn_shelf_prepare_spines(pn_catalog_page_t *,const pn_recent_snapshot_t *,uint32_t seed);
 /// 首页书脊页首使用展开封面槽。/ The first entry on a Home spine page uses the face-out cover slot.
 void pn_shelf_prepare_home_spines(pn_catalog_page_t *);
+/// 移动视图菜单焦点，跳过禁用项。/ Move view-menu focus, skipping disabled choices.
+int pn_shelf_view_move(const pn_shelf_options_t *options,bool previous);
+/// 取当前菜单焦点命令，无焦点时沿用当前视图。/ Resolve the focused command, defaulting to the current view.
+int pn_shelf_view_select(const pn_shelf_options_t *options);
+/// 判断命令是否为当前菜单可执行的工具。/ Check if a tool command is available in this menu.
+bool pn_shelf_view_tool(const pn_shelf_options_t *options,int command);
 size_t pn_shelf_capacity(const pn_shelf_options_t *options);
+/// 按可见书目分页，横屏首页单独保留正在阅读。/ Page visible history and keep the current book separate on landscape Home.
+pn_status_t pn_shelf_recent_page(const pn_recent_snapshot_t *snapshot,bool home,size_t start,size_t limit,pn_catalog_page_t *page);
+/// 不依赖封面缓存的横屏续读快照。/ Landscape resume snapshot independent of the cover cache.
+static inline const pn_catalog_item_t *pn_shelf_current(const pn_catalog_page_t *page){
+    return page && page->has_current && page->count<PN_CATALOG_PAGE_MAX?&page->items[page->count]:NULL;
+}
 void pn_shelf_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,int x,int y,int w,int h);
 /// 使用实际横屏封面装饰绘制设置小样。/ Draw settings samples with the actual landscape cover decoration.
 void pn_shelf_land_style_preview(pn_frame_t *frame,unsigned style,unsigned columns,uint8_t overrides,int x,int y,int w,int h);

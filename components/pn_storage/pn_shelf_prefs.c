@@ -55,19 +55,41 @@ pn_status_t pn_shelf_prefs_save(const pn_journal_io_t *io,const pn_shelf_prefs_t
     memcpy(data+8,p->landscape_appearance,sizeof p->landscape_appearance);
     return pn_journal_save(io,data,sizeof data);
 }
-pn_status_t pn_shelf_toggle_tools(pn_media_t *media,const char *root,pn_shelf_prefs_t *prefs){
+/// 目录显隐独立保存，保留旧固件可读的书架格式。/ Keep the shelf format readable by older firmware.
+static pn_status_t folder_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,pn_journal_io_t *io){
+    if(!root || !*root)return PN_INVALID;
+    char a[PN_JOURNAL_PATH_MAX],b[PN_JOURNAL_PATH_MAX];int n=snprintf(a,sizeof a,"%s/shelf_folder.a",root);
+    if(n<0 || (size_t)n>=sizeof a)return PN_LIMIT;
+    n=snprintf(b,sizeof b,"%s/shelf_folder.b",root);if(n<0 || (size_t)n>=sizeof b)return PN_LIMIT;
+    return pn_journal_files_init(f,m,l,a,b,io);
+}
+static pn_status_t folder_read(const pn_journal_io_t *io,uint8_t *hidden){
+    pn_record_t r;pn_status_t s=pn_journal_load(io,&r);
+    if(s==PN_EMPTY){*hidden=0;return PN_OK;}
+    if(s!=PN_OK)return s;
+    if(r.size!=6 || memcmp(r.payload,"PNSF",4) || r.payload[5]>1)return PN_CORRUPT;
+    if(r.payload[4]!=1)return PN_UNSUPPORTED;
+    *hidden=r.payload[5];return PN_OK;
+}
+pn_status_t pn_shelf_folder_load(pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_shelf_prefs_t *prefs){
+    if(!prefs)return PN_INVALID;
+    pn_journal_files_t files;pn_journal_io_t io;
+    pn_status_t s=folder_files(&files,media,lease,root,&io);
+    return s==PN_OK?folder_read(&io,&prefs->folder_hidden):s;
+}
+pn_status_t pn_shelf_toggle_folder(pn_media_t *media,const char *root,pn_shelf_prefs_t *prefs){
     if(!media || !root || !prefs)return PN_INVALID;
     pn_media_lease_t lease;pn_status_t status=pn_media_acquire(media,PN_MEDIA_WRITE,&lease);
     if(status!=PN_OK)return status;
-    pn_shelf_prefs_t next=*prefs;pn_journal_files_t files;pn_journal_io_t io;
-    status=pn_shelf_prefs_files(&files,media,&lease,root,&io);
+    pn_journal_files_t files;pn_journal_io_t io;uint8_t hidden=0;
+    status=folder_files(&files,media,&lease,root,&io);
+    if(status==PN_OK)status=folder_read(&io,&hidden);
     if(status==PN_OK){
-        status=pn_shelf_prefs_load(&io,&next);
-        if(status==PN_EMPTY)status=PN_OK;
+        uint8_t data[6]={'P','N','S','F',1,!prefs->folder_hidden};
+        status=pn_journal_save(&io,data,sizeof data);
+        if(status==PN_OK)prefs->folder_hidden=data[5];
     }
-    if(status==PN_OK){next.tools_hidden=!prefs->tools_hidden;status=pn_shelf_prefs_save(&io,&next);}
     (void)pn_media_release(media,&lease);
-    if(status==PN_OK)*prefs=next;
     return status;
 }
 pn_status_t pn_shelf_sort_files(pn_journal_files_t *f,pn_media_t *m,const pn_media_lease_t *l,const char *root,pn_journal_io_t *io){

@@ -46,14 +46,14 @@ int main(void){
         }
         /* 焦点不改变封面像素，避免默认黑框。/ Focus leaves cover pixels untouched, avoiding a default black frame. */
         for(int y=y0;y<(style==PN_SHELF_SPINES?477:y0+h-12);y++)for(int x=40;x<32+w-10;x++)assert(pn_frame_get(&frame,x,y)==((before[y*342+x/2]>>(x%2?4:0))&15));
-        assert(pn_shelf_hit_ex(p,600,190,&o)==PN_SHELF_LAYOUT && pn_shelf_hit_ex(p,560,110,&o)==PN_SHELF_SEARCH);
+        assert(pn_shelf_hit_ex(p,600,190,&o)==PN_SHELF_LAYOUT && pn_shelf_hit_ex(p,560,110,&o)==-1);
         {pn_shelf_options_t no_search=o;no_search.search=false;assert(pn_shelf_hit_ex(p,560,110,&no_search)==-1);}
         assert(pn_shelf_hit_ex(p,50,190,&o)==PN_SHELF_TAB_ALL && pn_shelf_hit_ex(p,200,190,&o)==PN_SHELF_TAB_RECENT && pn_shelf_hit_ex(p,300,190,&o)==PN_SHELF_TAB_FAVORITES);
         assert(pn_shelf_hit_ex(p,600,1080,&o)==-1 && pn_shelf_hit_ex(p,100,1080,&o)==-1 && pn_shelf_hit_ex(p,460,1080,&o)==PN_SHELF_NEXT);
-        assert(pn_shelf_hit_ex(p,170,100,&o)==PN_SHELF_INDEX);
-        assert(pn_shelf_hit_ex(p,72,100,&o)==-1);
-        pn_shelf_options_t collapsed=o;collapsed.tools_hidden=true;
-        assert(pn_shelf_hit_ex(p,72,100,&collapsed)==-1);
+        assert(pn_shelf_hit_ex(p,170,100,&o)==-1);
+        assert(pn_shelf_hit_ex(p,72,100,&o)==PN_SHELF_FOLDER_TOGGLE);
+        pn_shelf_options_t collapsed=o;collapsed.folder_hidden=true;
+        assert(pn_shelf_hit_ex(p,72,100,&collapsed)==PN_SHELF_FOLDER_TOGGLE);
         assert(pn_shelf_hit_ex(p,600,190,&collapsed)==PN_SHELF_LAYOUT);
         assert(pn_shelf_hit_ex(p,170,100,&collapsed)==-1 && pn_shelf_hit_ex(p,580,100,&collapsed)==-1);
         assert(pn_shelf_render_ex(p,&font,&frame,0,false,true,covers,&collapsed)==PN_OK);
@@ -405,7 +405,7 @@ int main(void){
     {pn_stats_view_t sv={.summary=home.reading};strcpy(sv.date_label,"11月24日 · 周二");strcpy(sv.current_title,"测试书");
      assert(pn_stats_view_render(&sv,&font,&frame)==PN_OK && pn_stats_view_hit(80,90)==PN_STATS_BACK && pn_stats_view_hit(340,600)==-1);
      pn_shelf_options_t sorted={.search=true,.layout_toggle=true,.sort=PN_SHELF_SORT_ADDED};
-     assert(pn_shelf_hit_ex(p,290,100,&sorted)==PN_SHELF_SORT && pn_shelf_hit_ex(p,440,100,&sorted)==PN_SHELF_EXCERPTS && pn_shelf_hit_ex(p,120,245,&sorted)==PN_SHELF_SORT && pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&sorted)==PN_OK);
+     assert(pn_shelf_hit_ex(p,290,100,&sorted)==-1 && pn_shelf_hit_ex(p,440,100,&sorted)==-1 && pn_shelf_hit_ex(p,120,245,&sorted)==-1 && pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&sorted)==PN_OK);
      pn_read_marks_t *rm=calloc(1,sizeof *rm);assert(rm);rm->count=1;rm->states[0]=PN_READ_MARK_READ;strcpy(rm->paths[0],p->items[0].path);
      sorted.read_marks=rm;memcpy(before,bytes,684*1216/2);
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&sorted)==PN_OK && memcmp(before,bytes,684*1216/2));
@@ -521,9 +521,8 @@ int main(void){
      }
      assert(pn_shelf_hit_ex(p,342,480,&f2)==-1);
     }
-    /* 书库视图与过滤下拉菜单：网格展示、列表展示、显示过滤按钮开关、搜索态禁用网格、外部取消与焦点拦截。
-     * Library view & filter dropdown: Grid view, List view, filter toggle switch, search disables Grid, outside dismiss & focus guard. */
-    {pn_shelf_options_t vm={.layout_toggle=true,.favorites_tab=true,.tools_hidden=true,.view_menu=true,.view_menu_focus=-1};
+    // 书库菜单触控与按键命令一致。/ Touch and keys use the same library menu commands.
+    {pn_shelf_options_t vm={.layout_toggle=true,.favorites_tab=true,.search=true,.folder_hidden=true,.view_menu=true,.view_menu_focus=-1};
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&vm)==PN_OK && font.pixels==24);
      assert(pn_shelf_render_focus(p,&font,&frame,-1,0,covers,&vm)==PN_UNSUPPORTED);
      assert(pn_shelf_hit_ex(p,100,100,&vm)==PN_SHELF_VIEW_CANCEL);
@@ -532,12 +531,21 @@ int main(void){
      assert(pn_shelf_hit_ex(p,496,268,&vm)==PN_SHELF_VIEW_GRID);
      assert(pn_shelf_hit_ex(p,496,338,&vm)==PN_SHELF_VIEW_LIST);
      assert(pn_shelf_hit_ex(p,496,378,&vm)==-1);
-     assert(pn_shelf_hit_ex(p,496,418,&vm)==PN_SHELF_VIEW_TOOLS);
+     const int commands[]={PN_SHELF_VIEW_GRID,PN_SHELF_VIEW_LIST,PN_SHELF_INDEX,PN_SHELF_SORT,PN_SHELF_EXCERPTS,PN_SHELF_SEARCH};
+     for(int i=0;i<6;i++){
+         vm.view_menu_focus=pn_shelf_view_move(&vm,false);
+         assert(vm.view_menu_focus==i && pn_shelf_view_select(&vm)==commands[i]);
+         assert(pn_shelf_hit_ex(p,496,268+i*70+(i>=2?10:0),&vm)==commands[i]);
+         assert(pn_shelf_view_tool(&vm,commands[i])==(i>=2));
+     }
+     assert(pn_shelf_view_move(&vm,false)==0);
      memcpy(before,bytes,684*1216/2);
-     vm.tools_hidden=false;vm.view_menu_focus=2;
+     vm.folder_hidden=false;vm.view_menu_focus=2;
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&vm)==PN_OK && memcmp(before,bytes,684*1216/2)!=0);
      vm.query=true;vm.list_mode=true;
-     assert(pn_shelf_hit_ex(p,496,268,&vm)==-1 && pn_shelf_hit_ex(p,496,338,&vm)==PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(p,496,418,&vm)==PN_SHELF_VIEW_TOOLS);
+     assert(pn_shelf_hit_ex(p,496,268,&vm)==-1 && pn_shelf_hit_ex(p,496,338,&vm)==PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(p,496,418,&vm)==PN_SHELF_EXCERPTS);
+     vm.view_menu_focus=1;assert(pn_shelf_view_move(&vm,true)==3);
+     assert(!pn_shelf_view_tool(&vm,PN_SHELF_SORT) && !pn_shelf_view_tool(&vm,PN_SHELF_INDEX));
     }
     assert(pn_shelf_index_render(&font,&frame)==PN_OK && pn_shelf_index_hit(100,230)=='a' && pn_shelf_index_hit(573,980)=='<');
     pn_font_close(&font);pn_free(bytes);free(before);free(covers);free(p);assert(!pool.live && !pool.used);

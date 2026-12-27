@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
         return result.stdout
 
     # 保存四列拟物，退出设置后立即重分页。/ Save four-column skeuomorphism and re-page on leaving settings.
-    out = run("tap:600:190,tap:496:418,settings,tap:100:550,tap:550:320,tap:550:470,back,back,tap:580:650,back,library-next,library-previous,quit")
+    out = run("settings,tap:100:550,tap:550:320,tap:550:470,back,back,tap:580:650,back,library-next,library-previous,quit")
     assert "columns=4 style=2" in out and "library_open name=book07.txt" in out, out
     assert "library_page first=book12.txt" in out and "library_page first=book00.txt" in out, out
     assert (state / "shelf.a").is_file() or (state / "shelf.b").is_file()
@@ -78,12 +78,14 @@ with tempfile.TemporaryDirectory() as folder:
     out=run("library-next,quit")
     assert "library_page first=book12.txt" in out, out
 
-    # 通过视图下拉菜单开关过滤按钮，点标题无反应；重启后隐藏工具不接收点击，展开后 A–Z 单独打开索引。
-    # Toggle filter tools via the view dropdown (title taps are inert); hidden tools ignore taps after restart and expanded A–Z opens the index.
-    out=run("tap:72:100,tap:600:190,tap:496:418,quit")
-    assert "library tools_hidden=1 status=0" in out, out
-    out=run("tap:72:100,tap:170:100,tap:600:190,tap:496:418,tap:170:100,back,quit")
-    assert "library tools_hidden=0 status=0" in out and out.count("index open status=0")==1, out
+    # 标题只显隐目录，工具在目录隐藏时依然能用，重启后保留选择。
+    # The title only toggles the folder picker. Tools remain available after hiding it and restarting.
+    out=run("tap:72:100,tap:600:190,tap:496:418,back,quit")
+    assert "library folder_hidden=1 status=0" in out and out.count("index open status=0")==1, out
+    out=run("tap:170:100,tap:600:190,key:3,key:3,key:3,key-home,back,tap:72:100,quit")
+    assert "library folder_hidden=0 status=0" in out and out.count("index open status=0")==1, out
+    out=run("tap:600:190,tap:496:488,tap:600:190,tap:496:558,back,tap:600:190,tap:496:628,back,window-close")
+    assert "shelf_sort mode=1 status=0" in out, out
 
     # 横屏样式覆盖跨进程保留，书名扩展命中随实际显示切换。/ Landscape overrides survive restarts and the caption hit area follows visibility.
     land_state = root / "land-state"

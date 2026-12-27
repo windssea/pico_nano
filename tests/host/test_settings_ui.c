@@ -248,7 +248,7 @@ int main(int argc,char **argv){
      unknown[4]=1;unknown[5]=7;assert(pn_journal_save(&sio,unknown,8)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_CORRUPT && out.columns==3);
      uint8_t legacy[8]={'P','N','S','H',1,4,3,0};
      assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK);
-     assert(out.columns==4 && out.style==PN_SHELF_PAPER && !out.tools_hidden);
+     assert(out.columns==4 && out.style==PN_SHELF_PAPER && !out.folder_hidden);
      legacy[4]=2;assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK && out.style==PN_SHELF_SPINES);
      assert(pn_shelf_appearance(PN_SHELF_DEFAULT,out.landscape_appearance[PN_SHELF_DEFAULT]).title);
      prefs=out;prefs.landscape_appearance[PN_SHELF_DEFAULT]=4;prefs.landscape_appearance[PN_SHELF_PAPER]=2;
@@ -257,9 +257,19 @@ int main(int argc,char **argv){
      assert(changed.rounded && !changed.title);
      changed=pn_shelf_appearance(PN_SHELF_PAPER,out.landscape_appearance[PN_SHELF_PAPER]);
      assert(changed.rounded && changed.title && !pn_shelf_appearance(PN_SHELF_WOOD,8).title);
-     prefs=pn_shelf_prefs_default();assert(prefs.tools_hidden && pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
+     legacy[7]=1;
+     assert(pn_journal_save(&sio,legacy,sizeof legacy)==PN_OK && pn_shelf_prefs_load(&sio,&out)==PN_OK && !out.folder_hidden);
+     prefs=pn_shelf_prefs_default();assert(!prefs.folder_hidden && pn_shelf_prefs_save(&sio,&prefs)==PN_OK);
+     assert(pn_shelf_folder_load(&media,&lease,root,&out)==PN_OK && !out.folder_hidden);
     }
     assert(pn_input_prefs_save(&io,0)==PN_OK);assert(pn_media_release(&media,&lease)==PN_OK);
+    {pn_shelf_prefs_t current,restored;
+     assert(pn_settings_load_shelf(&media,root,&current)==PN_OK && !current.folder_hidden);
+     assert(pn_shelf_toggle_folder(&media,root,&current)==PN_OK && current.folder_hidden);
+     assert(pn_settings_load_shelf(&media,root,&restored)==PN_OK && restored.folder_hidden && restored.tools_hidden);
+     assert(pn_shelf_toggle_folder(&media,root,&restored)==PN_OK && !restored.folder_hidden);
+     assert(pn_settings_load_shelf(&media,root,&current)==PN_OK && !current.folder_hidden && current.tools_hidden);
+    }
     /* 样式与旧版本：新记录持久化，旧版无样式。/ Styles and legacy versions: persist new records, legacy has no effect. */
     assert(pn_media_acquire(&media,PN_MEDIA_WRITE,&lease)==PN_OK);
     assert(pn_input_prefs_files(&files,&media,&lease,root,&io)==PN_OK);

@@ -111,6 +111,50 @@ static void make_catalog_page(pn_catalog_page_t *page, size_t count, size_t inde
     }
 }
 
+/// 在读书独立于所有横屏分页，书库和竖屏仍取完整历史。/ Only landscape Home pages exclude the current book.
+static void test_home_recent_pages(void) {
+    pn_recent_snapshot_t *recent = calloc(1, sizeof *recent);
+    pn_catalog_page_t *page = calloc(1, sizeof *page);
+    assert(recent && page);
+    for (size_t i = 0; i < PN_RECENT_MAX; ++i) {
+        snprintf(recent->items[i].path, sizeof recent->items[i].path, "/books/%zu.txt", i);
+        recent->items[i].format = PN_BOOK_TXT;
+    }
+    pn_shelf_options_t opt = {.home = true};
+    const pn_orientation_t directions[] = {PN_ORIENT_LANDSCAPE_R, PN_ORIENT_LANDSCAPE_L};
+    for (size_t d = 0; d < 2; ++d) {
+        pn_ui_set_orientation(directions[d]);
+        for (unsigned style = 0; style < PN_HOME_RECENT_COUNT; ++style) {
+            opt.home_recent_style = style;
+            size_t per = pn_shelf_capacity(&opt);
+            for (size_t n = 0; n <= PN_RECENT_MAX; ++n) {
+                recent->count = n;
+                size_t total = n ? n - 1 : 0, start = 0;
+                do {
+                    assert(pn_shelf_recent_page(recent, true, start, per, page) == PN_OK);
+                    assert(page->index == start && page->total == total && page->per_page == per);
+                    assert(page->count == (total - start < per ? total - start : per));
+                    assert(page->more == (start + per < total));
+                    assert(pn_shelf_hit_ex(page, 250, 260, &opt) == (n ? PN_SHELF_CONTINUE : PN_SHELF_HOME));
+                    if (n) assert(!strcmp(pn_shelf_current(page)->path, recent->items[0].path));
+                    if (!total) assert(pn_shelf_hit_ex(page, 900, 520, &opt) == (n ? -1 : PN_SHELF_TRANSFER));
+                    for (size_t i = 0; i < page->count; ++i)
+                        assert(!strcmp(page->items[i].path, recent->items[start + i + 1].path));
+                    start += per;
+                } while (page->more);
+                assert(pn_shelf_recent_page(recent, true, start, per, page) == PN_EMPTY);
+            }
+        }
+        assert(pn_shelf_recent_page(recent, false, 0, 6, page) == PN_OK);
+        assert(!pn_shelf_current(page) && page->total == PN_RECENT_MAX && !strcmp(page->items[0].path, "/books/0.txt"));
+    }
+    pn_ui_set_orientation(PN_ORIENT_PORTRAIT);
+    assert(pn_shelf_recent_page(recent, true, 0, 4, page) == PN_OK);
+    assert(!pn_shelf_current(page) && page->total == PN_RECENT_MAX && !strcmp(page->items[0].path, "/books/0.txt"));
+    free(page);
+    free(recent);
+}
+
 static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
     pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
     pn_w_set_clock("13:55");
@@ -119,10 +163,15 @@ static void test_landscape_home_2x2(pn_pool_t *pool, pn_font_t *font) {
     pn_catalog_page_t *page = calloc(1, sizeof *page);
     pn_shelf_covers_t *covers = calloc(1, sizeof *covers);
     assert(page && covers);
-    make_catalog_page(page, 8, 0, 16);
+    make_catalog_page(page, 1, 0, 1);
+    covers->last = page->items[0];
+    make_catalog_page(page, 8, 1, 17);
+    page->index = 0;
+    page->total = 16;
+    page->has_current = true;
+    page->items[page->count] = covers->last;
     pn_shelf_prepare_home_spines(page);
     covers->has_last = true;
-    covers->last = page->items[0];
     snprintf(covers->display[PN_COVER_SLOT_LAST].title, sizeof covers->display[PN_COVER_SLOT_LAST].title, "都市逍遥邪医");
     snprintf(covers->display[PN_COVER_SLOT_LAST].author, sizeof covers->display[PN_COVER_SLOT_LAST].author, "四叔");
 
@@ -436,21 +485,20 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     pn_landscape_prefs_t lp = pn_landscape_prefs_default();
     lp.shelf_columns = 5;
     pn_landscape_prefs_set_active(&lp);
-    pn_shelf_options_t opt = {.home = false, .style = PN_SHELF_DEFAULT, .layout_toggle = true, .favorites_tab = true, .entertainment_tab = true, .search = true};
+    pn_shelf_options_t opt = {.home = false, .style = PN_SHELF_DEFAULT, .folder_label = "全部", .layout_toggle = true, .favorites_tab = true, .entertainment_tab = true, .search = true};
     assert(pn_shelf_capacity(&opt) == 10u);
     make_catalog_page(page, 10, 0, 24);
     assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &opt) == PN_OK);
-    assert(pn_shelf_hit_ex(page, 1076, 82, &opt) == PN_SHELF_COL_TOGGLE);
+    assert(pn_shelf_hit_ex(page, 900, 82, &opt) == PN_SHELF_FOLDER);
     assert(pn_shelf_hit_ex(page, 1150, 82, &opt) == PN_SHELF_LAYOUT);
-    assert(pn_shelf_hit_ex(page, 90, 82, &opt) == -1);
+    assert(pn_shelf_hit_ex(page, 90, 82, &opt) == PN_SHELF_FOLDER_TOGGLE);
     dump_pgm_if_requested("04a_shelf_5col.pgm", &frame);
 
-    // 1b. 横屏收起工具栏时视图下拉按钮常驻，点击书库标题无反应，展开下拉框可切网格/列表/过滤开关。
-    // Landscape keeps the view dropdown button visible when tools are hidden; title taps are inert; dropdown picks Grid/List/Tools.
+    // 收起目录时所有工具仍在视图菜单中。/ Hiding the folder picker leaves all view menu tools available.
     pn_shelf_options_t collapsed = opt;
-    collapsed.tools_hidden = true;
+    collapsed.folder_hidden = true;
     assert(pn_shelf_render_ex(page, font, &frame, -1, false, true, NULL, &collapsed) == PN_OK);
-    assert(pn_shelf_hit_ex(page, 90, 82, &collapsed) == -1);
+    assert(pn_shelf_hit_ex(page, 90, 82, &collapsed) == PN_SHELF_FOLDER_TOGGLE);
     assert(pn_shelf_hit_ex(page, 1076, 82, &collapsed) == -1);
     assert(pn_shelf_hit_ex(page, 1150, 82, &collapsed) == PN_SHELF_LAYOUT);
     collapsed.view_menu = true;
@@ -460,11 +508,18 @@ static void test_landscape_bookshelf_modes(pn_pool_t *pool, pn_font_t *font) {
     assert(pn_shelf_hit_ex(page, 1150, 82, &collapsed) == PN_SHELF_VIEW_CANCEL);
     assert(pn_shelf_hit_ex(page, 1028, 158, &collapsed) == PN_SHELF_VIEW_GRID);
     assert(pn_shelf_hit_ex(page, 1028, 228, &collapsed) == PN_SHELF_VIEW_LIST);
-    assert(pn_shelf_hit_ex(page, 1028, 268, &collapsed) == -1);
-    assert(pn_shelf_hit_ex(page, 1028, 308, &collapsed) == PN_SHELF_VIEW_TOOLS);
+    assert(pn_shelf_hit_ex(page, 1028, 258, &collapsed) == -1);
+    assert(pn_shelf_hit_ex(page, 1028, 296, &collapsed) == PN_SHELF_COL_TOGGLE);
+    assert(pn_shelf_hit_ex(page, 1028, 360, &collapsed) == PN_SHELF_INDEX);
+    assert(pn_shelf_hit_ex(page, 1028, 424, &collapsed) == PN_SHELF_SORT);
+    assert(pn_shelf_hit_ex(page, 1028, 488, &collapsed) == PN_SHELF_EXCERPTS);
+    assert(pn_shelf_hit_ex(page, 1028, 552, &collapsed) == PN_SHELF_SEARCH);
+    assert(pn_shelf_view_move(&collapsed,true)==6);
+    collapsed.view_menu_focus=2;
+    assert(pn_shelf_view_select(&collapsed)==PN_SHELF_COL_TOGGLE);
     collapsed.query = true;
     collapsed.list_mode = true;
-    assert(pn_shelf_hit_ex(page, 1028, 158, &collapsed) == -1 && pn_shelf_hit_ex(page, 1028, 228, &collapsed) == PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(page, 1028, 308, &collapsed) == PN_SHELF_VIEW_TOOLS);
+    assert(pn_shelf_hit_ex(page, 1028, 158, &collapsed) == -1 && pn_shelf_hit_ex(page, 1028, 228, &collapsed) == PN_SHELF_VIEW_LIST && pn_shelf_hit_ex(page, 1028, 308, &collapsed) == PN_SHELF_EXCERPTS);
 
     // 2. 6-col x 2-row (12/page)
     lp.shelf_columns = 6;
@@ -1232,7 +1287,7 @@ static void test_v141_batch1_fixes(pn_pool_t *pool, pn_font_t *font) {
     assert(pn_shelf_hit_ex(page, 620, 82, &rec) == -1);
     assert(pn_shelf_hit_ex(page, 710, 82, &rec) == -1);
     assert(pn_shelf_hit_ex(page, 820, 82, &rec) == -1);
-    assert(pn_shelf_hit_ex(page, 910, 82, &rec) == PN_SHELF_EXCERPTS);
+    assert(pn_shelf_hit_ex(page, 910, 82, &rec) == -1);
 
     // P1-8: List empty state Import button & wooden-spine last-page Import pill are both tappable
     pn_shelf_options_t list_empty = {.home = false, .list_mode = true, .import_tile = true};
@@ -1496,6 +1551,7 @@ int main(void) {
     pn_w_font_scope_t scope = {0};
     assert(pn_w_font_scope_begin(&scope, &pool, NULL) == PN_OK);
 
+    test_home_recent_pages();
     test_landscape_home_2x2(&pool, &font);
     test_left_hand_180_full_pipeline(&pool, tmp);
     test_pnlp_16_slot_orientation_and_clamp(&pool, &font, tmp);
