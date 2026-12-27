@@ -87,14 +87,10 @@ typedef struct {
     pn_home_prefs_t home_prefs; ///< 主页左上角文案与顶部背景偏好 / Home top-left motto and top banner preferences
     pn_scan_dirs_t scan_dirs; ///< 用户外部扫描目录配置 / User external scan directories configuration
     char scan_mount[PN_SCAN_PATH_MAX]; ///< 模拟器存储根路径 / Simulator storage mount root
-    pn_catalog_folder_t shelf_folders[PN_CATALOG_FOLDER_MAX]; ///< 书库目录筛选列表 / Filterable book folders
-    size_t shelf_folder_count;
+    pn_catalog_folders_t shelf_folders; ///< 书库目录选择与当前页 / Active folder and visible page
     bool folder_picker;
-    size_t folder_focus;
-    size_t folder_page;
     bool view_menu;
     int view_menu_focus;
-    size_t shelf_folder_index;
     uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146 / 1216×72）/ Home custom top banner buffer (684x146 / 1216x72)
     pn_frame_t home_banner_frame;
     char home_banner_loaded[PN_HOME_BANNER_MAX];
@@ -224,8 +220,8 @@ static bool stats_clock(uint64_t *utc);
 static pn_shelf_options_t shelf_options(const library_t *s){
     const char *charging=getenv("PN_SIM_CHARGING");pn_w_set_charging(charging && !strcmp(charging,"1"));
     pn_w_set_battery(sim_battery());bool query=!s->recent_mode && !s->fav_mode && *s->query;
-    const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query)?(s->shelf_folder_index==0 || s->shelf_folder_index>s->shelf_folder_count?"全部":s->shelf_folders[s->shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=s->home,.shortcuts=s->home_prefs.shortcuts,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.folder_hidden=s->shelf_prefs.folder_hidden,.view_menu=s->view_menu,.view_menu_focus=s->view_menu_focus,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.landscape_appearance=s->shelf_prefs.landscape_appearance[(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:s->shelf_prefs.style],.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders:NULL,.folder_count=s->shelf_folder_count,.folder_selected=s->shelf_folder_index,.folder_focus=s->folder_focus,.folder_page=s->folder_page,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
+    const char *folder_lbl=(!s->home && !s->recent_mode && !s->fav_mode && !query)?pn_catalog_folder_name(&s->shelf_folders.selected):NULL;
+    pn_shelf_options_t o={.home=s->home,.shortcuts=s->home_prefs.shortcuts,.home_header=s->home_prefs.header,.home_banner=(s->home && s->home_banner_pixels)?&s->home_banner_frame:NULL,.home_banner_depth=s->home_prefs.banner_depth,.home_banner_hide_text=s->home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=s->home?0:s->entertainment,.battery_percent=-1,.folder_hidden=s->shelf_prefs.folder_hidden,.view_menu=s->view_menu,.view_menu_focus=s->view_menu_focus,.columns=s->shelf_prefs.columns,.style=s->shelf_prefs.style,.landscape_appearance=s->shelf_prefs.landscape_appearance[(s->home && s->home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:s->shelf_prefs.style],.sort=(uint8_t)s->shelf_sort,.folder_label=folder_lbl,.folder_choices=s->folder_picker?s->shelf_folders.items:NULL,.folder_count=s->shelf_folders.total,.folder_selected=s->shelf_folders.index,.folder_focus=s->shelf_folders.focus,.folder_page=s->shelf_folders.focus/PN_SHELF_FOLDER_PAGE_SIZE,.actions=s->actions_mode?&s->actions:NULL,.search=true,.layout_toggle=true,.favorites_tab=true,.favorites=s->fav_mode,.recent=s->recent_mode,.list_mode=s->list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=stats_clock(&utc);o.reading=pn_reading_stats_summary(&s->reading_stats,dated,utc);
         o.home_recent_style=s->home_prefs.recent_style;o.home_rhythm=s->home_prefs.rhythm;
         char bt_msg[48]="";pn_bt_toolbar_label(&s->ble.sm,bt_msg,sizeof bt_msg);
@@ -1134,29 +1130,42 @@ static pn_status_t page(library_t *s,bool previous,bool first){
     pn_catalog_page_t *next=pn_alloc_tagged(s->pool,PN_MEM_UI,sizeof *next);if(!next)return PN_NO_MEMORY;
     if(s->shelf_sort==PN_SHELF_SORT_RECENT)(void)recent_load(s);
     pn_media_lease_t lease={0};pn_status_t status=pn_media_acquire(&s->media,PN_MEDIA_READ,&lease);
-    if(status==PN_OK){
-        (void)pn_catalog_list_book_folders(&s->media,&lease,s->directory,s->shelf_folders,PN_CATALOG_FOLDER_MAX,&s->shelf_folder_count);
-        if(s->shelf_folder_index>s->shelf_folder_count)s->shelf_folder_index=0;
-    }
-    const char *scan_dir=(s->shelf_folder_index>0 && s->shelf_folder_index<=s->shelf_folder_count)?s->shelf_folders[s->shelf_folder_index-1u].path:s->directory;
-    bool multi_or_filtered=s->shelf_folder_count>0 || s->shelf_folder_index>0;
+    if(status==PN_OK)status=pn_catalog_folders_refresh(&s->media,&lease,s->directory,&s->shelf_folders);
+    const char *scan_dir=s->shelf_folders.index?s->shelf_folders.selected.path:s->directory;
+    bool multi_or_filtered=s->shelf_folders.total>0;
     const char *cursor=first?"":s->page->items[previous?0:s->page->count-1].name;
     if(status==PN_OK && ((s->shelf_sort!=PN_SHELF_SORT_NAME && !s->jump) || (multi_or_filtered && !s->jump))){
         const pn_catalog_item_t *sort_cursor=first?NULL:&s->page->items[previous?0:s->page->count-1];
         status=pn_catalog_page_sorted_n(&s->media,&lease,scan_dir,*s->query?s->query:NULL,s->shelf_sort,s->recent,sort_cursor,previous,shelf_per_page(s),next);
-        (void)pn_media_release(&s->media,&lease);
     }else if(status==PN_OK){
         pn_catalog_index_stats_t before,after;pn_catalog_index_stats(&s->catalog_index,&before);
         status=multi_or_filtered?PN_EMPTY:pn_catalog_index_page(&s->catalog_index,&lease,cursor,previous,s->jump,*s->query?s->query:NULL,shelf_per_page(s),next);
         pn_catalog_index_stats(&s->catalog_index,&after);if(timing_on() && status==PN_OK)fprintf(stderr,"timing catalog index hit records=%llu total=%zu\n",(unsigned long long)(after.records_read-before.records_read),next->total);
         if(status==PN_EMPTY)status=*s->query?(previous?pn_catalog_search_page_before_n(&s->media,&lease,scan_dir,s->query,cursor,shelf_per_page(s),next):pn_catalog_search_page_n(&s->media,&lease,scan_dir,s->query,cursor,shelf_per_page(s),next)):s->jump?pn_catalog_page_from_n(&s->media,&lease,scan_dir,s->jump,shelf_per_page(s),next):previous?pn_catalog_page_before_n(&s->media,&lease,scan_dir,cursor,shelf_per_page(s),next):pn_catalog_page_n(&s->media,&lease,scan_dir,cursor,shelf_per_page(s),next);
         s->jump=0;
-        (void)pn_media_release(&s->media,&lease);
     }
+    if(lease.ticket)(void)pn_media_release(&s->media,&lease);
     if(status==PN_OK && (first || next->count)){*s->page=*next;s->selected=next->count?0:-1;covers_reset(s);status=draw(s);
         if(status==PN_OK)printf("library_page first=%s count=%zu\n",next->count?next->items[0].name:"",next->count);
     }else if(status==PN_OK)status=PN_EMPTY;
     pn_free(next);return status;
+}
+/// 触控和按键共用同一目录页。/ Touch and keys share the current folder page.
+static pn_status_t move_folder_picker(library_t *s,pn_folder_move_t move){
+    pn_status_t status=pn_catalog_folders_move(&s->media,s->directory,&s->shelf_folders,move);
+    if(status!=PN_OK)return status;
+    s->folder_picker=true;
+    status=draw(s);
+    if(status!=PN_OK)s->folder_picker=false;
+    printf("folder_page page=%zu total=%zu focus=%zu status=%d\n",s->shelf_folders.focus/PN_SHELF_FOLDER_PAGE_SIZE+1,s->shelf_folders.total,s->shelf_folders.focus,(int)status);
+    return status;
+}
+static pn_status_t pick_folder(library_t *s,size_t slot){
+    if(!pn_catalog_folders_pick(&s->shelf_folders,slot))return PN_EMPTY;
+    s->folder_picker=false;s->selected=-1;
+    pn_status_t status=page(s,false,true);
+    printf("shelf_folder index=%zu status=%d\n",s->shelf_folders.index,(int)status);
+    return status;
 }
 /// 保存成功的游戏退出只提交一次娱乐目标帧，清屏意图由端口消费。/ A saved game exit submits the Entertainment destination once; its port consumes the clear intent.
 static pn_status_t game_return_to_entertainment(library_t *s){
@@ -1947,13 +1956,11 @@ static int library_worker(void *ctx){
         if(got)stats_pause(s);
         if(s->folder_picker && got && event.type==SDL_KEYDOWN && !event.key.repeat){
             SDL_Keycode key=event.key.keysym.sym;
-            if(key==SDLK_RETURN || key==SDLK_2){s->folder_picker=false;s->shelf_folder_index=s->folder_focus;s->selected=-1;status=page(s,false,true);}
-            else if(key==SDLK_ESCAPE){s->folder_picker=false;status=draw(s);}
+            if(key==SDLK_RETURN || key==SDLK_2)status=pick_folder(s,s->shelf_folders.focus%PN_SHELF_FOLDER_PAGE_SIZE);
+            else if(key==SDLK_ESCAPE || key==SDLK_F10){s->folder_picker=false;status=draw(s);}
             else if(key==SDLK_UP || key==SDLK_DOWN || key==SDLK_LEFT || key==SDLK_RIGHT || key==SDLK_1 || key==SDLK_3){
                 bool prev=(key==SDLK_UP || key==SDLK_LEFT || key==SDLK_1);
-                s->folder_focus=(s->folder_focus+(prev?s->shelf_folder_count:1))%(s->shelf_folder_count+1);
-                s->folder_page=s->folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;
-                status=draw(s);
+                status=move_folder_picker(s,prev?PN_FOLDER_PREV_ITEM:PN_FOLDER_NEXT_ITEM);
             }
             continue;
         }
@@ -2026,14 +2033,14 @@ static int library_worker(void *ctx){
          int command=-1;bool consumed=false;
          bool pointer=got && ((event.type==SDL_MOUSEMOTION && (event.motion.state&SDL_BUTTON_LMASK)) || ((event.type==SDL_MOUSEBUTTONDOWN || event.type==SDL_MOUSEBUTTONUP) && event.button.button==SDL_BUTTON_LEFT));
          if(!navigation_selected && pointer){bool motion=event.type==SDL_MOUSEMOTION,up=event.type==SDL_MOUSEBUTTONUP;int x=motion?event.motion.x:event.button.x,y=motion?event.motion.y:event.button.y,book=active?shelf_hit(s,x,y):-1;
-             bool folder=book==PN_SHELF_FOLDER && s->shelf_folder_index && s->shelf_folder_index<=s->shelf_folder_count && !s->shelf_folders[s->shelf_folder_index-1].is_external;
+             bool folder=book==PN_SHELF_FOLDER && s->shelf_folders.index && !s->shelf_folders.selected.external;
              int target=folder || (book>=0 && book<(int)s->page->count)?book:-1;
              consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,1,x,y,true,target,now,&command);
              if(up){consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,0,x,y,true,-1,now,&command) || consumed;consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,0,x,y,true,-1,now,&command) || consumed;}}
          else if(!got && shelf_gesture.down && (atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK))consumed=pn_shelf_gesture_feed_ex(&shelf_gesture,active,swipe,home_spines,identity,1,shelf_gesture.last_x,shelf_gesture.last_y,true,shelf_gesture.hit,now,&command);
          else if(got && event.type==SDL_WINDOWEVENT && event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)shelf_gesture=(pn_shelf_gesture_t){.blocked=(atomic_load(&s->async.mouse)&SDL_BUTTON_LMASK)!=0};
-         if(command==PN_SHELF_DELETE_FOLDER && s->shelf_folder_index && s->shelf_folder_index<=s->shelf_folder_count && !s->shelf_folders[s->shelf_folder_index-1].is_external){
-             status=open_file_manager(s,s->shelf_folders[s->shelf_folder_index-1].path);
+         if(command==PN_SHELF_DELETE_FOLDER && s->shelf_folders.index && !s->shelf_folders.selected.external){
+             status=open_file_manager(s,s->shelf_folders.selected.path);
              printf("shelf folder confirmation status=%d\n",(int)status);
          }else if(command>=PN_SHELF_MORE && command<PN_SHELF_MORE+PN_CATALOG_PAGE_MAX){open_actions(s,command-PN_SHELF_MORE);printf("shelf long press book=%d\n",command-PN_SHELF_MORE);}
          else if((command==PN_SHELF_NEXT && s->page->more) || (command==PN_SHELF_PREVIOUS && s->page->index>0)){s->shelf_focus_visible=false;status=page(s,command==PN_SHELF_PREVIOUS,false);printf("shelf swipe command=%d index=%zu status=%d\n",command,s->page->index,(int)status);}
@@ -2643,7 +2650,7 @@ static int library_worker(void *ctx){
                         pn_scan_dirs_t next=s->scan_dirs;
                         if(pn_scan_dirs_remove(&next,cat,(size_t)(hit-PN_FM_EXT_DEL_BASE))==PN_OK){
                             pn_status_t sv=s->state_dir?pn_scan_dirs_save_cat(&s->state_media,s->state_dir,cat,&next):PN_OK;
-                            if(sv==PN_OK){s->scan_dirs=next;pn_scan_dirs_set_active(&s->scan_dirs,s->scan_mount);fm->scan_dirs=s->scan_dirs;pn_catalog_index_invalidate(&s->catalog_index);s->shelf_folder_index=0;snprintf(fm->notice,sizeof fm->notice,"已移出外部目录（原文件未删除）");}
+                            if(sv==PN_OK){s->scan_dirs=next;pn_scan_dirs_set_active(&s->scan_dirs,s->scan_mount);fm->scan_dirs=s->scan_dirs;pn_catalog_index_invalidate(&s->catalog_index);pn_catalog_folders_clear_filter(&s->shelf_folders);snprintf(fm->notice,sizeof fm->notice,"已移出外部目录（原文件未删除）");}
                         }
                         status=file_manager_paint(s);
                     }
@@ -2662,7 +2669,7 @@ static int library_worker(void *ctx){
                         pn_scan_dirs_t next=s->scan_dirs;
                         if(pn_scan_dirs_add(&next,cat,fm->browse_rel)==PN_OK){
                             pn_status_t sv=s->state_dir?pn_scan_dirs_save_cat(&s->state_media,s->state_dir,cat,&next):PN_OK;
-                            if(sv==PN_OK){s->scan_dirs=next;pn_scan_dirs_set_active(&s->scan_dirs,s->scan_mount);fm->scan_dirs=s->scan_dirs;pn_catalog_index_invalidate(&s->catalog_index);s->shelf_folder_index=0;fm->view=PN_FM_VIEW_EXT_LIST;snprintf(fm->notice,sizeof fm->notice,"已添加外部目录：%.48s",fm->browse_rel);}
+                            if(sv==PN_OK){s->scan_dirs=next;pn_scan_dirs_set_active(&s->scan_dirs,s->scan_mount);fm->scan_dirs=s->scan_dirs;pn_catalog_index_invalidate(&s->catalog_index);pn_catalog_folders_clear_filter(&s->shelf_folders);fm->view=PN_FM_VIEW_EXT_LIST;snprintf(fm->notice,sizeof fm->notice,"已添加外部目录：%.48s",fm->browse_rel);}
                         }
                         status=file_manager_paint(s);
                     }
@@ -2770,7 +2777,7 @@ static int library_worker(void *ctx){
                         system_font_ready(s);if(!s->font.impl){pn_text_source_t src=pn_font_builtin_source();(void)pn_font_open(&s->font,s->pool,&src,24);}
                         fm->deleting=false;
                         if(st==PN_OK){
-                            if(del_dir){fm->subpath[0]=0;s->shelf_folder_index=0;pn_catalog_index_invalidate(&s->catalog_index);}
+                            if(del_dir){fm->subpath[0]=0;pn_catalog_folders_clear_filter(&s->shelf_folders);pn_catalog_index_invalidate(&s->catalog_index);}
                             if(fm->return_to_shelf){file_manager_close(s);status=page(s,false,true);continue;}
                             fm->delete_current_dir=false;fm->view=PN_FM_VIEW_LIST;
                             snprintf(fm->notice,sizeof fm->notice,"%s",del_dir?"已删除文件夹及其内容":"已删除，如正在使用已回退默认");
@@ -3151,14 +3158,11 @@ static int library_worker(void *ctx){
                     if(s->state_dir){pn_media_lease_t lease={0};if(pn_media_acquire(&s->state_media,PN_MEDIA_WRITE,&lease)==PN_OK){pn_journal_files_t files;pn_journal_io_t io;if(pn_shelf_sort_files(&files,&s->state_media,&lease,s->state_dir,&io)==PN_OK)(void)pn_shelf_sort_save(&io,s->shelf_sort);(void)pn_media_release(&s->state_media,&lease);}}
                     status=page(s,false,true);printf("shelf_sort mode=%u status=%d\n",(unsigned)s->shelf_sort,(int)status);}
                 else if(hit==PN_SHELF_FOLDER && !s->home && !s->entertainment && !s->recent_mode && !s->fav_mode && !*s->query && !s->shelf_prefs.folder_hidden){
-                    s->folder_focus=s->shelf_folder_index;s->folder_page=s->folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;s->folder_picker=true;status=draw(s);}
+                    status=move_folder_picker(s,PN_FOLDER_OPEN);}
                 else if(s->folder_picker && hit==PN_SHELF_FOLDER_CANCEL){s->folder_picker=false;status=draw(s);}
-                else if(s->folder_picker && hit==PN_SHELF_FOLDER_PREV){if(s->folder_page>0){s->folder_page--;s->folder_focus=s->folder_page*PN_SHELF_FOLDER_PAGE_SIZE;status=draw(s);}}
-                else if(s->folder_picker && hit==PN_SHELF_FOLDER_NEXT){if((s->folder_page+1u)*PN_SHELF_FOLDER_PAGE_SIZE<=s->shelf_folder_count){s->folder_page++;s->folder_focus=s->folder_page*PN_SHELF_FOLDER_PAGE_SIZE;status=draw(s);}}
-                else if(s->folder_picker && hit>=PN_SHELF_FOLDER_PICK && (size_t)(hit-PN_SHELF_FOLDER_PICK)<=s->shelf_folder_count){
-                    s->folder_picker=false;
-    s->view_menu=false;s->shelf_folder_index=(size_t)(hit-PN_SHELF_FOLDER_PICK);s->selected=-1;
-                    status=page(s,false,true);printf("shelf_folder index=%zu status=%d\n",s->shelf_folder_index,(int)status);}
+                else if(s->folder_picker && hit==PN_SHELF_FOLDER_PREV)status=move_folder_picker(s,PN_FOLDER_PREV_PAGE);
+                else if(s->folder_picker && hit==PN_SHELF_FOLDER_NEXT)status=move_folder_picker(s,PN_FOLDER_NEXT_PAGE);
+                else if(s->folder_picker && hit>=PN_SHELF_FOLDER_PICK)status=pick_folder(s,(size_t)(hit-PN_SHELF_FOLDER_PICK));
                 else if(hit==PN_SHELF_TOGGLE){s->recent_mode=!s->recent_mode;*s->query=0;status=page(s,false,true);}
                 else if(hit==PN_SHELF_SEARCH && *s->query && !s->recent_mode){*s->query=0;status=page(s,false,true);}
                 else if(hit==PN_SHELF_SEARCH){pn_search_ui_open(&s->search,NULL);s->search_open=true;status=pn_search_ui_render(&s->search,&s->font,&s->frame);if(status==PN_OK)status=present(s,&s->frame,PN_REFRESH_GL16);}

@@ -484,13 +484,12 @@ int main(void){
     assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&list)==PN_OK);
     /* 书库目录选择弹窗：2 列 × 4 行卡片、选中项打勾高亮、长目录名省略与固定上一页/下一页翻页边界。
      * Library folder picker modal: 2x4 grid cards, checked/filled active state, long-name elision and fixed Prev/Next pagination bounds. */
-    {pn_catalog_folder_t folders[12]={0};
-     for(size_t i=0;i<12;i++){
-         if(i==0)strcpy(folders[i].label,"出版书籍");
-         else if(i==1)strcpy(folders[i].label,"多主小说");
-         else if(i==2)strcpy(folders[i].label,"非常长非常长的中文目录名称测试省略");
-         else snprintf(folders[i].label,sizeof folders[i].label,"目录%zu",i+1);
-         snprintf(folders[i].path,sizeof folders[i].path,"/books/dir-%zu",i+1);
+    {pn_catalog_folder_t folders[13]={0};
+     for(size_t i=1;i<=12;i++){
+         if(i==1)strcpy(folders[i].path,"/books/出版书籍");
+         else if(i==2)strcpy(folders[i].path,"/books/多主小说");
+         else if(i==3)strcpy(folders[i].path,"/books/非常长非常长的中文目录名称测试省略");
+         else snprintf(folders[i].path,sizeof folders[i].path,"/books/目录%zu",i);
      }
      /* 单页（<=8 项）：共 6 项，上一页/下一页均禁用，空格返回 -1，弹窗外与取消返回 CANCEL。/ Single page (6 items): Prev/Next disabled, empty slots -1, outside/Cancel dismiss. */
      pn_shelf_options_t f1={.folder_choices=folders,.folder_count=5,.folder_selected=2,.folder_focus=2,.folder_page=0,.folder_label="多主小说"};
@@ -504,7 +503,7 @@ int main(void){
      assert(pn_shelf_hit_ex(p,180,810,&f1)==-1 && pn_shelf_hit_ex(p,480,810,&f1)==-1);
      /* 选中项（索引 2，左列第 2 行）应为浅灰填充，未选中项为白纸底。/ Selected card (index 2, row 1 col 0) uses gray fill; unselected stays white paper. */
      assert(pn_frame_get(&frame,70,540)==12 && pn_frame_get(&frame,362,540)==PN_UI_PAPER);
-     /* 多页（>8 项，共 13 项 = 2 页）：第 0 页仅下一页可用，第 1 页仅上一页可用且命中索引 8..12。/ Multi-page (13 items = 2 pages): page 0 enables Next, page 1 enables Prev and maps 8..12. */
+     /* 多页（>8 项，共 13 项 = 2 页）：第 0 页仅下一页可用，第 1 页仅上一页可用且命中页内位置 0..4。/ Multi-page (13 items = 2 pages): page 0 enables Next, page 1 enables Prev and maps slots 0..4. */
      pn_shelf_options_t f2={.folder_choices=folders,.folder_count=12,.folder_selected=9,.folder_focus=9,.folder_page=0,.folder_label="目录9"};
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&f2)==PN_OK);
      assert(pn_shelf_hit_ex(p,180,810,&f2)==-1 && pn_shelf_hit_ex(p,480,810,&f2)==PN_SHELF_FOLDER_NEXT);
@@ -512,12 +511,13 @@ int main(void){
          int cx=58+(int)(k%2)*292+100,cy=450+(int)(k/2)*80+30;
          assert(pn_shelf_hit_ex(p,cx,cy,&f2)==PN_SHELF_FOLDER_PICK+(int)k);
      }
-     f2.folder_page=1;
+     assert(pn_shelf_hit_ex(p,342,810,&f2)==-1);
+     f2.folder_page=1;f2.folder_choices=folders+8;
      assert(pn_shelf_render_ex(p,&font,&frame,-1,false,true,covers,&f2)==PN_OK);
      assert(pn_shelf_hit_ex(p,180,810,&f2)==PN_SHELF_FOLDER_PREV && pn_shelf_hit_ex(p,480,810,&f2)==-1);
      for(size_t k=0;k<8;k++){
          int cx=58+(int)(k%2)*292+100,cy=450+(int)(k/2)*80+30;
-         assert(pn_shelf_hit_ex(p,cx,cy,&f2)==(k<5?PN_SHELF_FOLDER_PICK+8+(int)k:-1));
+         assert(pn_shelf_hit_ex(p,cx,cy,&f2)==(k<5?PN_SHELF_FOLDER_PICK+(int)k:-1));
      }
      assert(pn_shelf_hit_ex(p,342,480,&f2)==-1);
     }

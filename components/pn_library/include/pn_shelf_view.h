@@ -23,11 +23,11 @@
 #define PN_SHELF_SORT 54 ///< 切换书库排列方式 / Cycle library sort order
 #define PN_SHELF_READING_STATS 55 ///< 点击主页阅读节奏进入阅读统计详情 / Tap Home reading rhythm to open statistics details
 #define PN_SHELF_DELETE_FOLDER 60 ///< 长按当前图书目录，进入删除确认 / Hold the current book folder to open deletion confirmation
-#define PN_SHELF_FOLDER_PAGE_SIZE 8u ///< 目录弹窗每页显示项数（2列×4行）/ Folder picker items per page (2x4 grid)
+#define PN_SHELF_FOLDER_PAGE_SIZE PN_CATALOG_FOLDER_PAGE_SIZE ///< 目录弹窗每页显示项数（2列×4行）/ Folder picker items per page (2x4 grid)
 #define PN_SHELF_FOLDER_PREV 158 ///< 目录弹窗上一页 / Previous folder picker page.
 #define PN_SHELF_FOLDER_NEXT 159 ///< 目录弹窗下一页 / Next folder picker page.
 #define PN_SHELF_FOLDER_CANCEL 160 ///< 关闭目录弹窗 / Dismiss folder selection.
-#define PN_SHELF_FOLDER_PICK 161 ///< 加目录序号，零为全部 / Add folder index, with zero for all.
+#define PN_SHELF_FOLDER_PICK 161 ///< 加页内位置 0..7 / Add a page-local slot from 0 to 7.
 #define PN_SHELF_VIEW_CANCEL 140 ///< 关闭书库视图下拉菜单 / Dismiss the library view dropdown menu.
 #define PN_SHELF_VIEW_GRID 141 ///< 切换为网格展示 / Switch to grid view.
 #define PN_SHELF_VIEW_LIST 142 ///< 切换为列表展示 / Switch to list view.
@@ -104,8 +104,8 @@ typedef struct {
     uint8_t style; ///< pn_shelf_style_t静态风格 / Static pn_shelf_style_t appearance
     uint8_t landscape_appearance; ///< 横屏网格或双向书脊设置 / Landscape grid or shared spine settings
     uint8_t sort; ///< pn_shelf_sort_t排列方式 / pn_shelf_sort_t library sort order
-    const pn_catalog_folder_t *folder_choices; ///< 目录弹窗打开时借用目录列表 / Borrowed folder list while the picker is open.
-    size_t folder_count,folder_selected,folder_focus,folder_page; ///< 列表长度、当前筛选、焦点与页码 / List length, active filter, focus and page index.
+    const pn_catalog_folder_t *folder_choices; ///< 当前页的 8 个槽位，首页第一格为全部 / Eight slots on the current page, including All on page one.
+    size_t folder_count,folder_selected,folder_focus,folder_page; ///< 实际目录总数、全局筛选序号、全局焦点与页码 / Real folder count, global selection and focus, and page index.
     const char *folder_label; ///< 非NULL时在书库信息栏展示目录筛选胶囊（如“全部”或子目录/外部目录名）/ When non-NULL, shows a folder filter pill in the library info row
     const pn_book_actions_t *actions; ///< 非NULL时在书架上叠画书籍操作面板（借用同一补字字体）/ When non-NULL, the book actions sheet is drawn over the shelf (sharing the fallback font)
     const pn_favorites_t *favorite_items; ///< 已验证的收藏快照，NULL不画标识 / Validated favorites snapshot; NULL hides markers

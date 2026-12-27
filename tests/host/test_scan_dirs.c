@@ -6,6 +6,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "pn_alloc.h"
+#include "pn_cancel.h"
 #include "pn_orientation.h"
 #include "pn_catalog.h"
 #include "pn_file_manager.h"
@@ -17,12 +18,76 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void mk(const char *path){assert(mkdir(path,0755)==0);}
 static void touch(const char *path,const char *content){
     FILE *f=fopen(path,"wb");assert(f);
     assert(fwrite(content,1,strlen(content),f)==strlen(content));
     assert(fclose(f)==0);
+}
+
+static bool cancel_scan(void *ctx){return ++*(unsigned *)ctx==12;}
+
+/// 故意乱序建目录，核对全页、末页、外部目录及路径重定位。/ Create folders out of order to test full and partial pages, external roots and re-anchoring.
+static void test_folder_paging(pn_media_t *media,const char *root){
+    char books[256],path[512],expected[64];
+    snprintf(books,sizeof books,"%s/paging",root);mk(books);
+    pn_scan_dirs_t extra=pn_scan_dirs_default();
+    pn_scan_dirs_set_active(&extra,root);
+    pn_catalog_folders_t f={0};
+    pn_media_lease_t lease={0};
+    assert(pn_media_acquire(media,PN_MEDIA_READ,&lease)==PN_OK);
+    assert(pn_catalog_folders_refresh(media,&lease,books,&f)==PN_OK && !f.total);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_OPEN)==PN_OK);
+    assert(pn_catalog_folders_pick(&f,0) && !pn_catalog_folders_pick(&f,1));
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_NEXT_PAGE)==PN_EMPTY);
+    for(unsigned i=0;i<257;i++){
+        snprintf(path,sizeof path,"%s/Group%03u",books,(i*79u)%257u+1u);mk(path);
+    }
+    for(unsigned i=0;i<4;i++){
+        snprintf(expected,sizeof expected,"External%u",3u-i);
+        snprintf(path,sizeof path,"%s/%s",root,expected);mk(path);
+        assert(pn_scan_dirs_add(&extra,PN_SCAN_CAT_BOOKS,expected)==PN_OK);
+    }
+    pn_scan_dirs_set_active(&extra,root);
+    assert(pn_catalog_folders_refresh(media,&lease,books,&f)==PN_OK && f.total==261);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_OPEN)==PN_OK);
+    // 取消时保留可见页及焦点，重试可继续。/ A cancelled scan preserves the visible page and focus for retry.
+    unsigned calls=0;pn_cancel_scope_t scope;
+    pn_cancel_enter(&scope,cancel_scan,&calls);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_NEXT_PAGE)==PN_CANCELLED);
+    pn_cancel_leave(&scope);
+    assert(!f.focus && !strcmp(pn_catalog_folder_name(&f.items[7]),"Group007"));
+    for(size_t start=0;start<=256;start+=8){
+        assert(f.focus==start);
+        for(size_t slot=0;slot<8 && start+slot<=f.total;slot++){
+            size_t n=start+slot;
+            if(!n){assert(!*f.items[slot].path);continue;}
+            if(n<=257)snprintf(expected,sizeof expected,"Group%03zu",n);
+            else snprintf(expected,sizeof expected,"External%zu",261-n);
+            assert(!strcmp(pn_catalog_folder_name(&f.items[slot]),expected));
+            assert(f.items[slot].external==(n>257?n-257:0));
+        }
+        assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_NEXT_PAGE)==(start==256?PN_EMPTY:PN_OK));
+    }
+    assert(!pn_catalog_folders_pick(&f,6) && pn_catalog_folders_pick(&f,5) && f.index==261 && f.selected.external==4);
+    for(size_t start=256;start>0;start-=8){
+        assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_PREV_PAGE)==PN_OK && f.focus==start-8);
+        snprintf(expected,sizeof expected,"Group%03zu",start-1);
+        assert(!strcmp(pn_catalog_folder_name(&f.items[7]),expected));
+    }
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_PREV_ITEM)==PN_OK && f.focus==261);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_NEXT_ITEM)==PN_OK && !f.focus);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_OPEN)==PN_OK && f.focus==261);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_PREV_PAGE)==PN_OK);
+    assert(pn_catalog_folders_pick(&f,3) && f.index==251 && !f.selected.external);
+    snprintf(path,sizeof path,"%s/Group000",books);mk(path);
+    assert(pn_catalog_folders_move(media,books,&f,PN_FOLDER_OPEN)==PN_OK);
+    assert(f.focus==252 && f.index==252 && !strcmp(pn_catalog_folder_name(&f.items[4]),"Group251"));
+    assert(!rmdir(f.selected.path));
+    assert(pn_catalog_folders_refresh(media,&lease,books,&f)==PN_OK && f.total==261 && !f.index && !*f.selected.path);
+    assert(pn_media_release(media,&lease)==PN_OK && !pn_media_active(media));
 }
 
 int main(void){
@@ -136,11 +201,13 @@ int main(void){
     assert(page.total==5 && page.count==5);
     assert(strcmp(page.items[0].name,"A_Root.txt")==0 && strcmp(page.items[4].name,"E_ExtSub.txt")==0);
 
-    pn_catalog_folder_t folders[PN_CATALOG_FOLDER_MAX];size_t fcnt=0;
-    assert(pn_catalog_list_book_folders(&tm,&lease,def_books,folders,PN_CATALOG_FOLDER_MAX,&fcnt)==PN_OK);
-    assert(fcnt==2 && strcmp(folders[0].label,"SciFi")==0 && !folders[0].is_external && strcmp(folders[1].label,"MyBooks")==0 && folders[1].is_external);
+    pn_catalog_folders_t folders={0};
+    assert(pn_catalog_folders_refresh(&tm,&lease,def_books,&folders)==PN_OK && folders.total==2);
+    assert(pn_catalog_folders_move(&tm,def_books,&folders,PN_FOLDER_OPEN)==PN_OK);
+    assert(!*folders.items[0].path && !strcmp(pn_catalog_folder_name(&folders.items[1]),"SciFi") && !folders.items[1].external);
+    assert(!strcmp(pn_catalog_folder_name(&folders.items[2]),"MyBooks") && folders.items[2].external);
     // 按单个外部目录筛选：仅返回 MyBooks 下 2 本。/ Filtering by external folder returns only its 2 books.
-    assert(pn_catalog_page_sorted_n(&tm,&lease,folders[1].path,NULL,PN_SHELF_SORT_NAME,NULL,NULL,false,12,&page)==PN_OK);
+    assert(pn_catalog_page_sorted_n(&tm,&lease,folders.items[2].path,NULL,PN_SHELF_SORT_NAME,NULL,NULL,false,12,&page)==PN_OK);
     assert(page.total==2 && page.count==2 && strcmp(page.items[0].name,"D_ExtRoot.epub")==0);
 
     // 字体/壁纸/背景/横幅/遮罩均聚合外部目录与子目录。/ Fonts, wallpapers, backgrounds, banners, masks all merge external & recursive folders.
@@ -190,6 +257,7 @@ int main(void){
     // 移出配置不删原文件。/ Removing registration never deletes original files.
     assert(pn_scan_dirs_remove(&loaded,PN_SCAN_CAT_BOOKS,0)==PN_OK && loaded.count[PN_SCAN_CAT_BOOKS]==0);
     struct stat st;snprintf(p,sizeof p,"%s/MyBooks/D_ExtRoot.epub",root);assert(stat(p,&st)==0);
+    test_folder_paging(&tm,root);
     pn_scan_dirs_set_active(NULL,PN_SD_MOUNT);
     pn_font_close(&font);free(px);
     return 0;

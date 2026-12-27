@@ -120,14 +120,33 @@ pn_status_t pn_catalog_page_sorted_n(pn_media_t *media,const pn_media_lease_t *l
 /// 校验非空UTF8安全文件名，不访问介质。/ Validate a nonempty safe UTF-8 filename without media access.
 bool pn_catalog_name_valid(const char *);
 
-#define PN_CATALOG_FOLDER_MAX 16u ///< 书库目录筛选最大目录数 / Max book folders surfaced in library filter
-/// 书库目录筛选项（默认子目录或外部图书目录）。/ Library folder filter entry (default subfolder or external book directory).
+#define PN_CATALOG_FOLDER_PAGE_SIZE 8u ///< 每页两列四行，首页含全部目录 / Two columns by four rows, including All on page one
 typedef struct {
-    char label[64]; ///< 展示名称 / Display label
-    char path[PN_SCAN_PATH_MAX]; ///< 完整绝对目录路径 / Full absolute directory path
-    bool is_external; ///< 是否用户外部目录 / True for user-added external directory
+    char path[PN_SCAN_PATH_MAX]; ///< 完整路径，空串表示全部目录 / Full path, empty for All
+    uint8_t external; ///< 默认子目录为零，外部目录按登记顺序从一开始 / Zero for local, otherwise one-based registry position
 } pn_catalog_folder_t;
-/// 列出书库可用筛选目录（默认 books 下直接子目录 + 已登记外部图书目录）。
-/// List filterable book folders (default books subfolders + active external book directories).
-pn_status_t pn_catalog_list_book_folders(pn_media_t *media,const pn_media_lease_t *lease,const char *default_books_dir,
-    pn_catalog_folder_t *out,size_t cap,size_t *count_out);
+typedef struct {
+    pn_catalog_folder_t selected; ///< 已选路径，翻页或取消不改变 / Active filter, independent of browsing and cancellation
+    pn_catalog_folder_t items[PN_CATALOG_FOLDER_PAGE_SIZE]; ///< 可见页，页内下标从零开始 / Visible page indexed from zero
+    pn_catalog_folder_t pending[PN_CATALOG_FOLDER_PAGE_SIZE]; ///< 取页成功后才替换可见页 / Candidate page committed only on success
+    size_t total; ///< 实际目录数，不计全部目录 / Folder count excluding All
+    size_t index; ///< 已选目录全局序号，零为全部 / Global selected index, zero for All
+    size_t focus; ///< 当前焦点全局序号 / Global focused index
+} pn_catalog_folders_t;
+typedef enum {
+    PN_FOLDER_OPEN, ///< 定位到所选目录 / Open on the selected folder
+    PN_FOLDER_PREV_PAGE,PN_FOLDER_NEXT_PAGE, ///< 触控分页 / Touch paging
+    PN_FOLDER_PREV_ITEM,PN_FOLDER_NEXT_ITEM ///< 按键循环移焦 / Wrap keyboard focus
+} pn_folder_move_t;
+/// 清除筛选，保持已读页不变。/ Clear the active filter without changing the buffered page.
+static inline void pn_catalog_folders_clear_filter(pn_catalog_folders_t *f){
+    f->index=0;f->selected=(pn_catalog_folder_t){0};
+}
+/// 取完整目录末段，空路径返回全部。/ Return the full leaf name, or All for an empty path.
+const char *pn_catalog_folder_name(const pn_catalog_folder_t *folder);
+/// 刷新目录总数，按路径跟踪已选目录，不缓存全表。/ Recount folders and track selection by path without a full list.
+pn_status_t pn_catalog_folders_refresh(pn_media_t *,const pn_media_lease_t *,const char *root,pn_catalog_folders_t *);
+/// 跨页时临时取得只读租约，同页移焦不读卡。/ Acquire a read lease for page changes only, never for focus within a page.
+pn_status_t pn_catalog_folders_move(pn_media_t *,const char *root,pn_catalog_folders_t *,pn_folder_move_t);
+/// 按可见页的局部位置选择，拒绝空格。/ Select a page-local slot, rejecting empty cells.
+bool pn_catalog_folders_pick(pn_catalog_folders_t *,size_t slot);

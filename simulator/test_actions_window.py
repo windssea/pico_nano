@@ -67,4 +67,15 @@ with tempfile.TemporaryDirectory() as folder:
     # Tap folder pill -> Next page -> select page-2 item 0 (index 8) -> reopen, Prev page, Cancel.
     out = run('tap:340:242,tap:488:810,tap:196:483,tap:340:242,tap:196:810,tap:600:390,window-close')
     assert 'shelf_folder index=8 status=0' in out, out
+    # 24 个目录加“全部”占四页；末页只有一项。/ 24 folders plus All need four pages, with one entry on the last.
+    for idx in range(10,25):
+        d=books/f'分组{idx:02d}'
+        d.mkdir()
+        (d/f'b{idx:02d}.txt').write_text('分页边界。\n',encoding='utf-8')
+    out=run('tap:340:242,'+'tap:488:810,'*3+'tap:488:810,tap:196:483,tap:340:242,tap:196:810,tap:488:483,window-close')
+    assert 'folder_page page=4 total=24 focus=24 status=0' in out,out
+    assert 'shelf_folder index=24 status=0' in out and 'library_page first=b24.txt count=1' in out,out
+    assert 'shelf_folder index=17 status=0' in out and 'library_page first=b17.txt count=1' in out,out
+    out=run('tap:340:242,key:1,key-home,tap:340:242,key:3,key-home,window-close')
+    assert 'shelf_folder index=24 status=0' in out and 'shelf_folder index=0 status=0' in out,out
 print('actions window: long press sheet, favorites toggle and page, confirmed delete (with and without system font) and unobstructed cover passed')

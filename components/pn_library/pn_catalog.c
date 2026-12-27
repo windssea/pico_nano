@@ -20,10 +20,18 @@
 #include <strings.h>
 #include <sys/stat.h>
 static pn_status_t string_read(void *ctx,uint64_t off,uint8_t *out,size_t cap,size_t *n){const char *s=ctx;size_t length=strlen(s);if(off>length)return PN_INVALID;size_t count=length-(size_t)off;if(count>cap)count=cap;memcpy(out,s+off,count);*n=count;return PN_OK;}
-static bool safe_name(const char *name){
-    for(const unsigned char *p=(const unsigned char *)name;*p;p++)if(*p<32 || *p==127 || strchr("\\/:*?<>\"|",*p))return false;
-    pn_text_source_t source={(void *)name,strlen(name),string_read,NULL};pn_text_reader_t reader;if(pn_text_open(&reader,&source,PN_TEXT_UTF8)!=PN_OK)return false;pn_text_char_t c;pn_status_t s;while((s=pn_text_next(&reader,&c))==PN_OK){}return s==PN_EMPTY;
+/// 目录扫描需要区分无效名称与取消，以免提交缺项的页面。/ Distinguish invalid names from cancellation to avoid publishing partial pages.
+static pn_status_t check_name(const char *name){
+    for(const unsigned char *p=(const unsigned char *)name;*p;p++)
+        if(*p<32 || *p==127 || strchr("\\/:*?<>\"|",*p))return PN_INVALID;
+    pn_text_source_t source={(void *)name,strlen(name),string_read,NULL};
+    pn_text_reader_t reader;pn_text_char_t c;
+    pn_status_t s=pn_text_open(&reader,&source,PN_TEXT_UTF8);
+    if(s!=PN_OK)return s;
+    while((s=pn_text_next(&reader,&c))==PN_OK){}
+    return s==PN_EMPTY?PN_OK:s;
 }
+static bool safe_name(const char *name){return check_name(name)==PN_OK;}
 static pn_book_format_t format(const char *name){const char *ext=strrchr(name,'.');if(!ext)return 0;if(!strcasecmp(ext,".txt"))return PN_BOOK_TXT;if(!strcasecmp(ext,".epub"))return PN_BOOK_EPUB;if(!strcasecmp(ext,".fb2"))return PN_BOOK_FB2;if(!strcasecmp(ext,".cbz"))return PN_BOOK_CBZ;return 0;}
 /* 解一个UTF-8码点；名称已由safe_name校验。/ Decode one UTF-8 code point; names were validated by safe_name. */
 static uint32_t next_point(const unsigned char **p){
@@ -431,57 +439,174 @@ pn_status_t pn_catalog_page_sorted_n(pn_media_t *media,const pn_media_lease_t *l
 
 bool pn_catalog_name_valid(const char *name){return name && *name && strlen(name)<PN_CATALOG_NAME_MAX && safe_name(name);}
 
-static void folder_label(pn_catalog_folder_t *folder,const char *name){
-    size_t length=strlen(name);
-    if(length>=sizeof folder->label){
-        length=sizeof folder->label-1;
-        while(length && ((unsigned char)name[length]&0xc0u)==0x80u)length--;
-    }
-    memcpy(folder->label,name,length);folder->label[length]=0;
+const char *pn_catalog_folder_name(const pn_catalog_folder_t *folder){
+    if(!*folder->path)return "全部";
+    const char *leaf=strrchr(folder->path,'/');
+    return leaf?leaf+1:folder->path;
 }
-pn_status_t pn_catalog_list_book_folders(pn_media_t *media,const pn_media_lease_t *lease,const char *default_books_dir,
-    pn_catalog_folder_t *out,size_t cap,size_t *count_out){
-    if(count_out)*count_out=0;
-    if(!media || !lease || !default_books_dir || !*default_books_dir || !out || !cap)return PN_INVALID;
-    pn_status_t status=pn_media_validate(media,lease);if(status!=PN_OK)return status;
-    size_t count=0;
-    // 1. 默认 books 目录下的直接子文件夹（按名称排序）。/ 1. Immediate subfolders under default books dir.
-    DIR *dir=opendir(default_books_dir);
+static int folder_compare(const pn_catalog_folder_t *a,const pn_catalog_folder_t *b){
+    if(!*a->path || !*b->path)return (*a->path!=0)-(*b->path!=0);
+    if(a->external!=b->external)return (int)a->external-(int)b->external;
+    int cmp=pn_catalog_compare(pn_catalog_folder_name(a),pn_catalog_folder_name(b));
+    return cmp?cmp:strcmp(a->path,b->path);
+}
+/// 保留游标前最大的几项或游标后最小的几项，始终升序。/ Keep the largest predecessors or smallest successors in ascending order.
+static void folder_insert(pn_catalog_folder_t *out,size_t cap,size_t *used,bool before,const pn_catalog_folder_t *entry){
+    if(!cap)return;
+    size_t n=*used;
+    if(n==cap){
+        if(before){
+            if(folder_compare(entry,out)<=0)return;
+            memmove(out,out+1,(n-1)*sizeof *out);
+        }else if(folder_compare(entry,out+n-1)>=0)return;
+        n--;
+    }
+    while(n && folder_compare(entry,out+n-1)<0){out[n]=out[n-1];n--;}
+    out[n]=*entry;
+    if(*used<cap)(*used)++;
+}
+typedef struct {
+    pn_catalog_folders_t *folders; ///< 长期状态和暂存页 / Persistent state and scratch page
+    const pn_catalog_folder_t *anchor; ///< 分页游标，NULL 从末尾取 / Paging cursor, NULL for a tail page
+    size_t left,right; ///< 游标两侧所需的项数 / Requested counts on either side
+    size_t lower,upper; ///< 暂存的项数 / Buffered counts
+    size_t count,rank,selected; ///< 含全部的总数、游标位置与已选位置 / Total including All, anchor rank and selected rank
+    bool selected_found; ///< 已选目录仍在本次扫描中 / Active filter still present
+    bool include_anchor,found; ///< 右段是否含游标、游标是否存在 / Include anchor on right, anchor found
+} folder_scan_t;
+static void folder_visit(folder_scan_t *scan,const pn_catalog_folder_t *entry){
+    pn_catalog_folders_t *f=scan->folders;
+    scan->count++;
+    int selected=folder_compare(entry,&f->selected);
+    if(selected<0)scan->selected++;
+    if(!selected)scan->selected_found=true;
+    if(!scan->left && !scan->right)return;
+    int cmp=scan->anchor?folder_compare(entry,scan->anchor):-1;
+    if(cmp<0){
+        scan->rank++;
+        folder_insert(f->pending,scan->left,&scan->lower,true,entry);
+    }else{
+        if(!cmp){scan->found=true;if(!scan->include_anchor)return;}
+        folder_insert(f->pending+scan->left,scan->right,&scan->upper,false,entry);
+    }
+}
+/// 默认一级子目录按完整名称排序，外部目录按登记顺序追加。/ Sort immediate children by full name, then append registered external roots.
+static pn_status_t scan_folders(pn_media_t *media,const pn_media_lease_t *lease,const char *root,folder_scan_t *scan){
+    if(!media || !lease || !root || !*root || lease->access==PN_MEDIA_USB)return PN_INVALID;
+    pn_status_t status=pn_media_validate(media,lease);
+    if(status!=PN_OK)return status;
+    pn_catalog_folder_t item={0};
+    folder_visit(scan,&item);
+    DIR *dir=opendir(root);
+    if(!dir && errno!=ENOENT)return PN_IO;
     if(dir){
         for(;;){
-            struct dirent *e=readdir(dir);if(!e)break;
+            status=pn_cancel_checkpoint();if(status!=PN_OK)break;
+            status=pn_media_validate(media,lease);if(status!=PN_OK)break;
+            errno=0;struct dirent *e=readdir(dir);
+            if(!e){if(errno)status=PN_IO;break;}
             if(is_ignored_subdir(e->d_name))continue;
-            char full[PN_SCAN_PATH_MAX];
-            int n=snprintf(full,sizeof full,"%s/%s",default_books_dir,e->d_name);
-            if(n<=0 || (size_t)n>=sizeof full)continue;
+#ifdef ESP_PLATFORM
+            // FatFS 的 readdir 已标记文件和目录，避免为每个书名再次遍历目录。/ FatFS readdir supplies types, avoiding a separate lookup for each book.
+            if(e->d_type==DT_REG)continue;
+#endif
+            int n=snprintf(item.path,sizeof item.path,"%s/%s",root,e->d_name);
+            if(n<=0 || (size_t)n>=sizeof item.path)continue;
             struct stat st;
-            if(stat(full,&st)!=0 || !S_ISDIR(st.st_mode))continue;
-            if(count>=cap)continue;
-            pn_catalog_folder_t f={.is_external=false};
-            folder_label(&f,e->d_name);
-            strcpy(f.path,full);
-            size_t pos=0;while(pos<count && pn_catalog_compare(out[pos].label,f.label)<0)pos++;
-            for(size_t i=count;i>pos;i--)out[i]=out[i-1];
-            out[pos]=f;count++;
+#ifdef ESP_PLATFORM
+            if(e->d_type!=DT_DIR && (stat(item.path,&st)!=0 || !S_ISDIR(st.st_mode)))continue;
+#else
+            if(lstat(item.path,&st)!=0 || !S_ISDIR(st.st_mode))continue;
+#endif
+            pn_status_t valid=check_name(e->d_name);
+            if(valid==PN_CANCELLED){status=valid;break;}
+            if(valid!=PN_OK)continue;
+            folder_visit(scan,&item);
         }
-        (void)closedir(dir);
+        if(closedir(dir)!=0 && status==PN_OK)status=PN_IO;
+        if(status!=PN_OK)return status;
     }
-    // 2. 已登记的外部图书目录。/ 2. Registered external book directories.
     const pn_scan_dirs_t *active=pn_scan_dirs_active();
-    const char *mount=pn_scan_dirs_mount();
-    if(active && mount){
-        for(unsigned i=0;i<active->count[PN_SCAN_CAT_BOOKS] && count<cap;i++){
-            const char *rel=active->dirs[PN_SCAN_CAT_BOOKS][i];
-            char full[PN_SCAN_PATH_MAX];
-            int n=snprintf(full,sizeof full,"%s/%s",mount,rel);
-            if(n<=0 || (size_t)n>=sizeof full)continue;
-            pn_catalog_folder_t f={.is_external=true};
-            const char *leaf=strrchr(rel,'/');
-            folder_label(&f,leaf?leaf+1:rel);
-            strcpy(f.path,full);
-            out[count++]=f;
-        }
+    for(unsigned i=0;i<active->count[PN_SCAN_CAT_BOOKS];i++){
+        int n=snprintf(item.path,sizeof item.path,"%s/%s",pn_scan_dirs_mount(),active->dirs[PN_SCAN_CAT_BOOKS][i]);
+        if(n<=0 || (size_t)n>=sizeof item.path)continue;
+        item.external=(uint8_t)(i+1u);
+        folder_visit(scan,&item);
     }
-    if(count_out)*count_out=count;
     return pn_media_validate(media,lease);
+}
+pn_status_t pn_catalog_folders_refresh(pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_catalog_folders_t *f){
+    if(!f)return PN_INVALID;
+    folder_scan_t scan={.folders=f};
+    pn_status_t s=scan_folders(media,lease,root,&scan);
+    if(s!=PN_OK)return s;
+    f->total=scan.count-1;
+    if(scan.selected_found)f->index=scan.selected;
+    else pn_catalog_folders_clear_filter(f);
+    return PN_OK;
+}
+/// 重新打开时取已选项前后的邻项；翻页时以可见页的首项或末项为界。
+/// Reopen around the selected path. Page backward or forward from the visible edges.
+static pn_status_t folder_fetch(pn_media_t *media,const pn_media_lease_t *lease,const char *root,pn_catalog_folders_t *f,
+                                pn_folder_move_t move,size_t target){
+    const size_t per=PN_CATALOG_FOLDER_PAGE_SIZE;
+    size_t start=target-target%per,old=f->focus-f->focus%per;
+    size_t n=f->total-start+1;if(n>per)n=per;
+    folder_scan_t scan={.folders=f};
+    static const pn_catalog_folder_t all={0};
+    size_t anchor_rank;
+    if(!start){
+        scan.anchor=&all;
+        anchor_rank=0;scan.include_anchor=true;
+    }else if(move==PN_FOLDER_OPEN){
+        scan.anchor=&f->selected;anchor_rank=f->index;
+        scan.left=target-start;scan.include_anchor=true;
+    }else if(move==PN_FOLDER_PREV_ITEM && !f->focus){
+        anchor_rank=f->total+1;scan.left=n;
+    }else if(start<old){
+        scan.anchor=&f->items[0];anchor_rank=old;scan.left=n;
+    }else{
+        scan.anchor=&f->items[per-1];anchor_rank=start-1;
+    }
+    scan.right=n-scan.left;
+    pn_status_t s=scan_folders(media,lease,root,&scan);
+    if(s!=PN_OK)return s;
+    if(scan.count!=f->total+1 || scan.rank!=anchor_rank || (scan.anchor && !scan.found) ||
+       scan.lower!=scan.left || scan.upper!=scan.right || !scan.selected_found || scan.selected!=f->index)return PN_STALE_JOB;
+    memcpy(f->items,f->pending,n*sizeof f->items[0]);
+    f->focus=target;
+    return PN_OK;
+}
+pn_status_t pn_catalog_folders_move(pn_media_t *media,const char *root,pn_catalog_folders_t *f,pn_folder_move_t move){
+    if(!media || !root || !*root || !f || f->index>f->total)return PN_INVALID;
+    const size_t per=PN_CATALOG_FOLDER_PAGE_SIZE;
+    size_t target=f->focus,start=target-target%per;
+    if(move!=PN_FOLDER_OPEN && target>f->total)return PN_INVALID;
+    switch(move){
+        case PN_FOLDER_OPEN:target=f->index;break;
+        case PN_FOLDER_PREV_PAGE:if(!start)return PN_EMPTY;target=start-per;break;
+        case PN_FOLDER_NEXT_PAGE:if(f->total-start<per)return PN_EMPTY;target=start+per;break;
+        case PN_FOLDER_PREV_ITEM:target=target?target-1:f->total;break;
+        case PN_FOLDER_NEXT_ITEM:target=target==f->total?0:target+1;break;
+        default:return PN_INVALID;
+    }
+    if(move!=PN_FOLDER_OPEN && target/per==start/per){f->focus=target;return PN_OK;}
+    pn_media_lease_t lease={0};
+    pn_status_t s=pn_media_acquire(media,PN_MEDIA_READ,&lease);
+    if(s!=PN_OK)return s;
+    s=folder_fetch(media,&lease,root,f,move,target);
+    // 目录变化后重新定位到原路径，避免按旧序号选中邻项。/ Re-anchor to the saved path if directory ranks changed.
+    if(s==PN_STALE_JOB && pn_media_validate(media,&lease)==PN_OK){
+        s=pn_catalog_folders_refresh(media,&lease,root,f);
+        if(s==PN_OK)s=folder_fetch(media,&lease,root,f,PN_FOLDER_OPEN,f->index);
+    }
+    (void)pn_media_release(media,&lease);
+    return s;
+}
+bool pn_catalog_folders_pick(pn_catalog_folders_t *f,size_t slot){
+    if(!f || slot>=PN_CATALOG_FOLDER_PAGE_SIZE)return false;
+    size_t index=f->focus-f->focus%PN_CATALOG_FOLDER_PAGE_SIZE+slot;
+    if(index>f->total)return false;
+    f->selected=f->items[slot];f->index=index;
+    return true;
 }

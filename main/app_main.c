@@ -229,14 +229,11 @@ static bool global_style_loaded; ///< 是否已加载全局默认排版缓存 / 
 static bool saved_network_loaded; ///< 是否已加载已保存 WiFi 名称缓存 / Whether saved WiFi SSID has been loaded into RAM
 static pn_scan_dirs_t scan_dirs PN_EXT_BSS; ///< 用户外部扫描目录配置 / User external scan directories configuration
 static bool scan_dirs_loaded; ///< 已加载外部扫描目录 / Whether external scan dirs have been loaded
-static pn_catalog_folder_t shelf_folders[PN_CATALOG_FOLDER_MAX] PN_EXT_BSS; ///< 书库目录筛选列表 / Filterable book folders
-static size_t shelf_folder_count; ///< 可选筛选目录数 / Number of filterable book folders
+static pn_catalog_folders_t shelf_folders PN_EXT_BSS; ///< 书库目录选择与当前页 / Active folder and visible page
 static bool folder_picker;
-static size_t folder_focus;
-static size_t folder_page;
 static bool view_menu;
 static int view_menu_focus;
-static size_t shelf_folder_index; ///< 0表示全部目录，1..N对应shelf_folders[i-1] / 0=All, 1..N=filtered folder
+
 static uint8_t *home_banner_pixels; ///< 主页顶部自定义背景缓冲（684×146 / 1216×72，仅主页按需加载）/ Home custom top banner buffer (684x146 / 1216x72, loaded on demand)
 static pn_frame_t home_banner_frame;
 static char home_banner_loaded[PN_HOME_BANNER_MAX] PN_EXT_BSS; ///< 当前已解码到缓冲的文件名 / Basename currently decoded in the banner buffer
@@ -430,7 +427,7 @@ static void scan_dirs_ensure(void){
     pn_scan_dirs_set_active(&scan_dirs,PN_SD_MOUNT);
 }
 static const char *active_book_directory(void){
-    return (shelf_folder_index>0 && shelf_folder_index<=shelf_folder_count)?shelf_folders[shelf_folder_index-1u].path:book_directory;
+    return shelf_folders.index?shelf_folders.selected.path:book_directory;
 }
 static void filter_recent_available(pn_recent_snapshot_t *snapshot){
     scan_dirs_ensure();
@@ -1810,8 +1807,8 @@ static pn_shelf_options_t shelf_options(void){
     home_prefs_ensure();
     scan_dirs_ensure();
     bool query=!recent_mode && !fav_mode && *search_query;
-    const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query)?(shelf_folder_index==0 || shelf_folder_index>shelf_folder_count?"全部":shelf_folders[shelf_folder_index-1u].label):NULL;
-    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.folder_hidden=shelf_prefs.folder_hidden,.view_menu=view_menu,.view_menu_focus=view_menu_focus,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders:NULL,.folder_count=shelf_folder_count,.folder_selected=shelf_folder_index,.folder_focus=folder_focus,.folder_page=folder_page,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
+    const char *folder_lbl=(!home_mode && !recent_mode && !fav_mode && !query)?pn_catalog_folder_name(&shelf_folders.selected):NULL;
+    pn_shelf_options_t o={.home=home_mode,.shortcuts=home_prefs.shortcuts,.home_header=home_prefs.header,.home_banner=(home_mode && home_banner_pixels)?&home_banner_frame:NULL,.home_banner_depth=home_prefs.banner_depth,.home_banner_hide_text=home_prefs.banner_hide_text,.entertainment_tab=!pn_ui_landscape(),.entertainment=home_mode?0:entertainment,.battery_percent=-1,.folder_hidden=shelf_prefs.folder_hidden,.view_menu=view_menu,.view_menu_focus=view_menu_focus,.columns=shelf_prefs.columns,.style=shelf_prefs.style,.landscape_appearance=shelf_prefs.landscape_appearance[(home_mode && home_prefs.recent_style==PN_HOME_RECENT_SPINES)?PN_SHELF_SPINES:shelf_prefs.style],.sort=(uint8_t)shelf_sort,.folder_label=folder_lbl,.folder_choices=folder_picker?shelf_folders.items:NULL,.folder_count=shelf_folders.total,.folder_selected=shelf_folders.index,.folder_focus=shelf_folders.focus,.folder_page=shelf_folders.focus/PN_SHELF_FOLDER_PAGE_SIZE,.actions=actions_mode?&actions:NULL,.search=true,.import_tile=true,.layout_toggle=true,.favorites_tab=true,.favorites=fav_mode,.recent=recent_mode,.list_mode=list_mode || query,.query=query};
     if(o.home){uint64_t utc=0;bool dated=reading_stats_clock(now_ms(),&utc);o.reading=pn_reading_stats_summary(&reading_stats,dated,utc);
         o.home_recent_style=home_prefs.recent_style;o.home_rhythm=home_prefs.rhythm;
         const char *bt_msg=pn_device_ble_toolbar_status();
@@ -1888,7 +1885,7 @@ static uint64_t shelf_render_key(void){
             if(shelf_covers)h=menu_hash(h,shelf_covers->state[slot]);
         }
     }
-    if(!home_mode){h=menu_hash(h,shelf_folder_count);h=menu_hash_text(h,active_book_directory());}
+    if(!home_mode){h=menu_hash(h,shelf_folders.total);h=menu_hash_text(h,active_book_directory());}
     if(home_mode){
         pn_shelf_options_t o=shelf_options();
         h=menu_hash(h,home_prefs.shortcuts);h=menu_hash(h,o.home_banner_hide_text);
@@ -2121,12 +2118,9 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
         scan_dirs_ensure();
         if(shelf_sort==PN_SHELF_SORT_RECENT)(void)load_recent();
         status=pn_media_acquire(&sd_media,PN_MEDIA_READ,&lease);
-        if(status==PN_OK){
-            (void)pn_catalog_list_book_folders(&sd_media,&lease,book_directory,shelf_folders,PN_CATALOG_FOLDER_MAX,&shelf_folder_count);
-            if(shelf_folder_index>shelf_folder_count)shelf_folder_index=0;
-        }
+        if(status==PN_OK)status=pn_catalog_folders_refresh(&sd_media,&lease,book_directory,&shelf_folders);
         const char *scan_dir=active_book_directory();
-        bool multi_or_filtered=shelf_folder_count>0 || shelf_folder_index>0;
+        bool multi_or_filtered=shelf_folders.total>0;
         if(status==PN_OK && ((shelf_sort!=PN_SHELF_SORT_NAME && !jump_letter) || (multi_or_filtered && !jump_letter))){
             const pn_catalog_item_t *sort_cursor=(*cursor && shelf_page && shelf_page->count)?&shelf_page->items[previous?0:shelf_page->count-1]:NULL;
             status=pn_catalog_page_sorted_n(&sd_media,&lease,scan_dir,*search_query?search_query:NULL,shelf_sort,recent_snapshot,sort_cursor,previous,shelf_per_page(),next);
@@ -2167,6 +2161,14 @@ static void show_shelf_profile(const char *cursor,bool previous,pn_refresh_t pro
     status_page=false;shelf_mode=true;locked=false;
 }
 static void show_shelf(const char *cursor,bool previous){show_shelf_profile(cursor,previous,PN_REFRESH_GL16);}
+/// 只在读页成功后显示目录，失败时避免点击不可见的目录。/ Show only a loaded page and never accept invisible picks on failure.
+static void move_folder_picker(pn_folder_move_t move){
+    pn_status_t status=pn_catalog_folders_move(&sd_media,book_directory,&shelf_folders,move);
+    if(status==PN_EMPTY)return;
+    folder_picker=status==PN_OK;
+    if(status!=PN_OK){message("读取目录失败","请重试");return;}
+    if(draw_shelf(PN_REFRESH_GL16)!=PN_OK)folder_picker=false;
+}
 /// 触摸页码按钮与首页书脊按键走同一翻页路径。/ Touch pager buttons and Home spine keys use the same page-turn path.
 static void turn_shelf(bool previous){
     if(!shelf_page->count || (previous?!shelf_page->index:!shelf_page->more))return;
@@ -4180,7 +4182,7 @@ static void file_manager_apply(int selection){
                     scan_dirs=next;pn_scan_dirs_set_active(&scan_dirs,PN_SD_MOUNT);
                     file_manager->scan_dirs=scan_dirs;
                     pn_catalog_index_invalidate(&catalog_index);pn_menu_cache_invalidate(&menu_cache);recent_loaded=false;
-                    shelf_folder_index=0;
+                    pn_catalog_folders_clear_filter(&shelf_folders);
                     snprintf(file_manager->notice,sizeof file_manager->notice,"已移出外部目录（卡上原文件未删除）");
                 }else snprintf(file_manager->notice,sizeof file_manager->notice,"保存失败，请重试");
             }
@@ -4224,7 +4226,7 @@ static void file_manager_apply(int selection){
                     scan_dirs=next;pn_scan_dirs_set_active(&scan_dirs,PN_SD_MOUNT);
                     file_manager->scan_dirs=scan_dirs;
                     pn_catalog_index_invalidate(&catalog_index);pn_menu_cache_invalidate(&menu_cache);recent_loaded=false;
-                    shelf_folder_index=0;
+                    pn_catalog_folders_clear_filter(&shelf_folders);
                     file_manager->view=PN_FM_VIEW_EXT_LIST;
                     snprintf(file_manager->notice,sizeof file_manager->notice,"已添加外部目录：%.48s",file_manager->browse_rel);
                 }else snprintf(file_manager->notice,sizeof file_manager->notice,"保存失败，请重试");
@@ -4358,7 +4360,7 @@ static void file_manager_apply(int selection){
             if(st==PN_OK){
                 if(!del_dir)file_manager_compat_after_delete(cat,del_path,del_name);
                 system_font_ready();
-                if(del_dir){file_manager->subpath[0]=0;shelf_folder_index=0;pn_catalog_index_invalidate(&catalog_index);}
+                if(del_dir){file_manager->subpath[0]=0;pn_catalog_folders_clear_filter(&shelf_folders);pn_catalog_index_invalidate(&catalog_index);}
                 if(file_manager->return_to_shelf){file_manager_close();show_shelf("",false);return;}
                 file_manager->delete_current_dir=false;
                 file_manager->view=PN_FM_VIEW_LIST;
@@ -4840,8 +4842,8 @@ static void handle_key(int key,pn_key_event_t event){
     if(folder_picker){
         if(key==PN_KEY_2 && event==PN_KEY_LONG)apply_selection(PN_SHELF_FOLDER_CANCEL);
         else if(event==PN_KEY_SHORT){
-            if(key==PN_KEY_2)apply_selection(PN_SHELF_FOLDER_PICK+(int)folder_focus);
-            else {folder_focus=(folder_focus+(key==PN_KEY_1?shelf_folder_count:1))%(shelf_folder_count+1);folder_page=folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;(void)draw_shelf(PN_REFRESH_GL16);}
+            if(key==PN_KEY_2)apply_selection(PN_SHELF_FOLDER_PICK+(int)(shelf_folders.focus%PN_SHELF_FOLDER_PAGE_SIZE));
+            else move_folder_picker(key==PN_KEY_1?PN_FOLDER_PREV_ITEM:PN_FOLDER_NEXT_ITEM);
         }
         return;
     }
@@ -5111,11 +5113,10 @@ static void open_reading_style(void){
 static void apply_selection_inner(int selection){
     if(folder_picker){
         if(selection==PN_SHELF_FOLDER_CANCEL){folder_picker=false;(void)draw_shelf(PN_REFRESH_GL16);}
-        else if(selection==PN_SHELF_FOLDER_PREV){if(folder_page>0){folder_page--;folder_focus=folder_page*PN_SHELF_FOLDER_PAGE_SIZE;(void)draw_shelf(PN_REFRESH_GL16);}}
-        else if(selection==PN_SHELF_FOLDER_NEXT){if((folder_page+1u)*PN_SHELF_FOLDER_PAGE_SIZE<=shelf_folder_count){folder_page++;folder_focus=folder_page*PN_SHELF_FOLDER_PAGE_SIZE;(void)draw_shelf(PN_REFRESH_GL16);}}
-        else if(selection>=PN_SHELF_FOLDER_PICK && (size_t)(selection-PN_SHELF_FOLDER_PICK)<=shelf_folder_count){
-            folder_picker=false;
-    view_menu=false;shelf_folder_index=(size_t)(selection-PN_SHELF_FOLDER_PICK);shelf_focus=-1;show_shelf("",false);
+        else if(selection==PN_SHELF_FOLDER_PREV)move_folder_picker(PN_FOLDER_PREV_PAGE);
+        else if(selection==PN_SHELF_FOLDER_NEXT)move_folder_picker(PN_FOLDER_NEXT_PAGE);
+        else if(selection>=PN_SHELF_FOLDER_PICK && pn_catalog_folders_pick(&shelf_folders,(size_t)(selection-PN_SHELF_FOLDER_PICK))){
+            folder_picker=false;shelf_focus=-1;show_shelf("",false);
         }
         return;
     }
@@ -5363,13 +5364,12 @@ static void apply_selection_inner(int selection){
     else if(shelf_mode && selection==PN_SHELF_QUICK_THEME){begin_settings_at(PN_SETUI_APPEARANCE,0);}
     else if(shelf_mode && selection==PN_SHELF_QUICK_FILES){file_manager_open();if(file_manager)file_manager->return_home=true;}
     else if(shelf_mode && selection==PN_SHELF_SORT && !home_mode && !entertainment && !recent_mode && !fav_mode && !*search_query){shelf_sort=(pn_shelf_sort_t)((shelf_sort+1)%PN_SHELF_SORT_COUNT);shelf_sort_save();shelf_focus=-1;show_shelf("",false);}
-    else if(shelf_mode && selection==PN_SHELF_DELETE_FOLDER && shelf_folder_index && shelf_folder_index<=shelf_folder_count && !shelf_folders[shelf_folder_index-1].is_external){
+    else if(shelf_mode && selection==PN_SHELF_DELETE_FOLDER && shelf_folders.index && !shelf_folders.selected.external){
         file_manager_open();
-        if(file_manager && pn_file_manager_confirm_folder(file_manager,shelf_folders[shelf_folder_index-1].path))(void)file_manager_paint();
+        if(file_manager && pn_file_manager_confirm_folder(file_manager,shelf_folders.selected.path))(void)file_manager_paint();
     }
     else if(shelf_mode && selection==PN_SHELF_FOLDER && !home_mode && !entertainment && !recent_mode && !fav_mode && !*search_query && !shelf_prefs.folder_hidden){
-        folder_focus=shelf_folder_index;folder_page=folder_focus/PN_SHELF_FOLDER_PAGE_SIZE;folder_picker=true;
-        if(draw_shelf(PN_REFRESH_GL16)!=PN_OK)folder_picker=false;
+        move_folder_picker(PN_FOLDER_OPEN);
     }
 
                 else if(shelf_mode && selection==PN_SHELF_IMPORT && !recent_mode){atomic_store(&mgmt_root_switch,true);show_hub();}
@@ -5472,7 +5472,7 @@ static bool shelf_content_touch(pn_shelf_gesture_t *gesture,unsigned count,int x
     pn_shelf_options_t opt={.home=home_mode,.home_recent_style=home_prefs.recent_style,.home_rhythm=home_prefs.rhythm};
     uint32_t identity=active?pn_shelf_gesture_identity(shelf_page,&opt):0;
     int hit=active?active_hit(x,y):-1,command=-1;bool consumed=false;
-    bool folder=hit==PN_SHELF_FOLDER && shelf_folder_index && shelf_folder_index<=shelf_folder_count && !shelf_folders[shelf_folder_index-1].is_external;
+    bool folder=hit==PN_SHELF_FOLDER && shelf_folders.index && !shelf_folders.selected.external;
     int target=folder || (hit>=0 && hit<PN_CATALOG_PAGE_MAX)?hit:-1;
     if(valid && !count && ending && gesture->down && !gesture->empty)
         consumed=pn_shelf_gesture_feed_ex(gesture,active,swipe,home_spines,identity,1,x,y,true,target,at,&command);
