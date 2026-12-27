@@ -1,0 +1,2 @@
+af307fe8e7345a8296d81aed9f10947adbaa929e643427080320d623f858138a  PicoNano-ddf3b4e-upgrade.zip
+2d1893527b3483dceb8fb85854cda9eba2a9ab3acaf5216aff72d00bb2eecba3  PicoNano-web-installer-ddf3b4e.zip
