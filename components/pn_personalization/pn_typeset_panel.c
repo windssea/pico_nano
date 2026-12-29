@@ -3,6 +3,7 @@
 #include "pn_layout_picker.h"
 #include "pn_builtin_art.h"
 #include "pn_landscape_prefs.h"
+#include "pn_viewport.h"
 #include "pn_orientation.h"
 #include "pn_settings_ui.h"
 #include "pn_widgets.h"
@@ -316,7 +317,8 @@ enum {
     LP_ST_R0_Y=134, LP_ST_R1_Y=222,
     LP_ST_G1_Y=336, LP_ST_R2_Y=350, LP_ST_R3_Y=438,
     LP_ST_CELL_W=438, LP_ST_CELL_H=76,
-    LP_DIV_Y=524, LP_DIV_H=56, LP_DIV_SEG_X=476, LP_DIV_SEG_W=692
+    LP_DIV_Y=524, LP_DIV_H=56, LP_GUTTER_X=LP_RIGHT_X+LP_ST_CELL_W+LP_TOG_GAP,
+    LP_MINUS_X=LP_GUTTER_X+148, LP_STEP_W=68, LP_PLUS_X=LP_GUTTER_X+LP_ST_CELL_W-16-LP_STEP_W
 };
 
 static pn_status_t draw_land_seg(pn_font_t *font,pn_frame_t *f,const char *const *labels,unsigned count,int selected,int x,int y,int w,int h,bool disabled){
@@ -376,6 +378,8 @@ static pn_status_t draw_landscape_preview(pn_font_t *font,pn_frame_t *f,const pn
     if(px>(dual?24:30))px=dual?24:30;
     int pitch=px*(int)st->line_percent/100;if(pitch<px+4)pitch=px+4;
     int bx=LP_PREV_X+16,by=LP_PREV_HEAD_Y+14,bw=LP_PREV_W-32,bh=LP_PREV_Y+LP_PREV_H-14-by;
+    if(dual && lp.divider_style!=PN_LAND_DIVIDER_NONE)
+        pn_viewport_draw_hairline(f,bx+bw/2,by,bh,by,by+bh);
     s=pn_font_size(sample,px);
     if(s==PN_OK)s=pn_font_weight(sample,st->weight);
     if(s==PN_OK)s=pn_font_clarity(sample,st->clarity);
@@ -584,13 +588,21 @@ static pn_status_t draw_landscape_panel(pn_font_t *font,pn_frame_t *f,const pn_s
         s=draw_land_style_cell(font,f,i,value,subtitle,on,gx,gy,style_cells[i].command==panel->selected_command);
     }
     if(s==PN_OK && dual){
-        // 双栏间距步进调节卡（16..120 px，步进 8 px，仅留白无分隔栏）/ Dual-column gutter stepper (16..120 px, step 8 px, clean blank gap)
-        pn_w_round_fill(f,LP_RIGHT_X+2,LP_DIV_Y+2,LP_RIGHT_W-4,LP_DIV_H,14,PN_UI_SELECT);
-        pn_w_round_fill(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,PN_UI_PAPER);
-        pn_w_round_stroke(f,LP_RIGHT_X,LP_DIV_Y,LP_RIGHT_W,LP_DIV_H,14,1.5f,9);
+        // 分隔线与栏距独立调节。/ Divider visibility and column spacing are independent.
+        for(int col=0;col<2;col++){
+            int x=col?LP_GUTTER_X:LP_RIGHT_X;
+            if(pn_w_theme()!=PN_THEME_DEFAULT)pn_w_theme_box(f,x,LP_DIV_Y,LP_ST_CELL_W,LP_DIV_H,9,false);
+            else{
+                pn_w_round_fill(f,x+2,LP_DIV_Y+2,LP_ST_CELL_W-4,LP_DIV_H,14,PN_UI_SELECT);
+                pn_w_round_fill(f,x,LP_DIV_Y,LP_ST_CELL_W,LP_DIV_H,14,PN_UI_PAPER);
+                pn_w_round_stroke(f,x,LP_DIV_Y,LP_ST_CELL_W,LP_DIV_H,14,1.5f,9);
+            }
+        }
         s=pn_font_size(font,23);
-        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏间距",LP_RIGHT_X+18,LP_DIV_Y+36,160,PN_ALIGN_LEFT,PN_UI_INK,true);
-        int bw=84,bh=50,by=LP_DIV_Y+3,lx=LP_DIV_SEG_X,rx=LP_DIV_SEG_X+LP_DIV_SEG_W-bw;
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏分隔线",LP_RIGHT_X+16,LP_DIV_Y+36,220,PN_ALIGN_LEFT,PN_UI_INK,true);
+        pn_w_toggle(f,LP_RIGHT_X+LP_ST_CELL_W-80,LP_DIV_Y+10,lp.divider_style!=PN_LAND_DIVIDER_NONE);
+        if(s==PN_OK)s=pn_w_text_ex(font,f,"双栏间距",LP_GUTTER_X+16,LP_DIV_Y+36,128,PN_ALIGN_LEFT,PN_UI_INK,true);
+        int bw=LP_STEP_W,bh=46,by=LP_DIV_Y+5,lx=LP_MINUS_X,rx=LP_PLUS_X;
         bool can_dec=lp.gutter_px>PN_LAND_GUTTER_MIN,can_inc=lp.gutter_px<PN_LAND_GUTTER_MAX;
         pn_w_round_fill(f,lx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,lx,by,bw,bh,10,1.5f,can_dec?8:12);
         pn_w_round_fill(f,rx,by,bw,bh,10,PN_UI_SURFACE);pn_w_round_stroke(f,rx,by,bw,bh,10,1.5f,can_inc?8:12);
@@ -769,11 +781,12 @@ static int landscape_panel_hit(unsigned tab,int x,int y){
         if(col<2u && dx<LP_ST_CELL_W){
             for(unsigned row=0;row<4u;row++)if(y>=lrows[row] && y<lrows[row]+LP_ST_CELL_H)return style_cells[row*2u+col].command;
         }
-        if(pn_landscape_dual_active() && y>=LP_DIV_Y && y<LP_DIV_Y+LP_DIV_H && x>=LP_DIV_SEG_X && x<LP_DIV_SEG_X+LP_DIV_SEG_W){
-            int bw=96;
-            if(x<LP_DIV_SEG_X+bw)return pn_landscape_prefs_active().gutter_px>PN_LAND_GUTTER_MIN?PN_SETUI_GUTTER_DEC:-1;
-            if(x>=LP_DIV_SEG_X+LP_DIV_SEG_W-bw)return pn_landscape_prefs_active().gutter_px<PN_LAND_GUTTER_MAX?PN_SETUI_GUTTER_INC:-1;
-            return -1;
+        if(pn_landscape_dual_active() && y>=LP_DIV_Y && y<LP_DIV_Y+LP_DIV_H){
+            pn_landscape_prefs_t lp=pn_landscape_prefs_active();
+            if(x<LP_RIGHT_X+LP_ST_CELL_W)
+                return PN_SETUI_DIVIDER+(lp.divider_style==PN_LAND_DIVIDER_NONE?PN_LAND_DIVIDER_THIN:PN_LAND_DIVIDER_NONE);
+            if(x>=LP_MINUS_X && x<LP_MINUS_X+LP_STEP_W && lp.gutter_px>PN_LAND_GUTTER_MIN)return PN_SETUI_GUTTER_DEC;
+            if(x>=LP_PLUS_X && x<LP_PLUS_X+LP_STEP_W && lp.gutter_px<PN_LAND_GUTTER_MAX)return PN_SETUI_GUTTER_INC;
         }
     }
     return -1;

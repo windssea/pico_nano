@@ -22,7 +22,7 @@
 /// 双栏中缝线样式 / Dual-column center divider style
 typedef enum {
     PN_LAND_DIVIDER_THIN = 0,    ///< 细线 / Single thin hairline
-    PN_LAND_DIVIDER_CLASSIC = 1, ///< 古籍双细线版心 / Classic woodblock double-line spine
+    PN_LAND_DIVIDER_CLASSIC = 1, ///< 旧版样式，按细线显示 / Legacy style rendered as a hairline
     PN_LAND_DIVIDER_NONE = 2,    ///< 隐藏 / Hidden
     PN_LAND_DIVIDER_COUNT = 3
 } pn_landscape_divider_t;
@@ -31,7 +31,7 @@ typedef enum {
 /// Landscape-specific preferences (separate A/B journal landscape_prefs.{a,b}, magic PNLS, 24 B payload).
 typedef struct {
     uint8_t columns;            ///< 分栏布局：0=单栏, 1=双栏（横屏默认 1）/ Column layout: 0=single, 1=dual (default 1)
-    uint8_t divider_style;      ///< 兼容字段（保留枚举值，横屏双栏统一无分隔栏，仅保留可调留白间隔）/ Legacy field (kept for disk compat; landscape dual-column uses clean blank gutter)
+    uint8_t divider_style;      ///< 双栏分隔线，默认细线，可隐藏 / Dual-column divider, visible by default
     uint8_t vertical_flip_turn; ///< 竖排顺向翻页（1=开启左点/右滑下一页，默认 1；0=关闭）/ Vertical natural flip turn (default 1)
     uint8_t shelf_columns;      ///< 横屏书架列数：5（默认）或 6 / Landscape shelf columns: 5 (default) or 6
     uint16_t margin_top;        ///< 横屏正文上边距覆写 0..160 偶数，或 PN_LAND_MARGIN_INHERIT / Landscape body top margin override

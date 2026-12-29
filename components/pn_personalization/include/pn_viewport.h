@@ -78,7 +78,7 @@ static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_
     out->dual = true;
     out->gutter_x = gx;
     out->gutter_w = rx - gx;
-    out->divider_style = PN_LAND_DIVIDER_NONE;
+    out->divider_style = lp.divider_style;
     if (s->vertical) {
         // 竖排双栏形态 A（古籍摊开）：右栏为先读页 N，左栏为后读页 N+1。
         // Vertical dual-column Form A (open woodblock spread): right pane = page N, left pane = page N+1.
@@ -92,12 +92,19 @@ static inline void pn_viewport_plan_build(const pn_style_t *s, pn_viewport_plan_
     }
 }
 
-/// 双栏中缝仅保留可调留白间隔，不绘制任何分隔栏、竖线、鱼尾或阅读区外框。
-/// Dual-column center gutter uses clean adjustable blank spacing only, drawing no divider lines, fishtails, or outer frames.
+/// 正文和预览均在上下各留一成后绘制中线。/ Inset the hairline by 10% at both ends in reading and preview.
+static inline void pn_viewport_draw_hairline(pn_frame_t *frame, int x, int y, int height, int top, int bottom) {
+    int pad = (height + 5) / 10;
+    if (top < y + pad) top = y + pad;
+    if (bottom > y + height - pad) bottom = y + height - pad;
+    if (bottom > top) pn_frame_rect(frame, x, top, 1, bottom - top, 7);
+}
+
+/// 限定在双栏区域，避开跨栏章头和状态栏。/ Keep the rule clear of spread headings and status bars.
 static inline void pn_viewport_draw_divider(pn_frame_t *frame, const pn_viewport_plan_t *plan, int top_y) {
-    (void)frame;
-    (void)plan;
-    (void)top_y;
+    if (!frame || !plan || !plan->dual || plan->divider_style == PN_LAND_DIVIDER_NONE) return;
+    pn_viewport_draw_hairline(frame, plan->gutter_x + plan->gutter_w / 2, 0, frame->height,
+                              top_y, plan->body.y + plan->body.h);
 }
 
 /// 将屏幕逻辑坐标命中到分栏索引（0 或 1；未命中返回 -1），并输出栏内局部坐标。

@@ -241,6 +241,29 @@ def main() -> None:
         px_hdual_p2 = save_shot(f_hdual_p2[-2], "02b_concept2_horiz_dual_body.png")
         assert px_hdual_p2 != px_hdual
         assert verify_landscape_pgm(f_hdual_p2[-3]) == verify_landscape_pgm(f_hdual_p2[2])
+        assert px_hdual_p2[608::1216][68:616] == bytes([119]) * 548
+
+        # 全局隐藏、本书恢复。两次重开只允许中线像素变化。/ Hide globally and restore in-book across restarts.
+        divider_state = root / "divider_state"
+        divider_state.mkdir()
+        divider_args = ["--orientation", "landscape-l", "--library", str(txt_dir), "--state-dir", str(divider_state)]
+        _, hidden = run_sim(
+            sim, divider_args,
+            {"PN_SIM_LIBRARY_SCRIPT": "library,settings,tap:300:170,tap:130:250,tap:680:552,tap:130:400,window-close"},
+            root / "divider_off",
+        )
+        assert verify_landscape_pgm(hidden[-1])[608::1216][200:480] == bytes([255]) * 280
+        _, restored = run_sim(
+            sim, divider_args,
+            {"PN_SIM_LIBRARY_SCRIPT": "library,enter,styles,tap:130:250,tap:680:552,style-apply,window-close"},
+            root / "divider_restore",
+        )
+        off = save_shot(restored[2], "02f_divider_off.png")
+        on = verify_landscape_pgm(restored[-2])
+        delta = [i for i, (a, b) in enumerate(zip(off, on)) if a != b]
+        assert len(delta) > 350 and all(i % 1216 == 608 and on[i] == 119 for i in delta)
+        _, reopened = run_sim(sim, divider_args, {"PN_SIM_LIBRARY_SCRIPT": "library,enter,window-close"}, root / "divider_reopen")
+        assert verify_landscape_pgm(reopened[2]) == on
 
         # 3. Switch to Horizontal Single-Column (tap 单栏 x=930,y=206 -> style-apply)
         st_hs = root / "st_hs"
@@ -264,7 +287,7 @@ def main() -> None:
         px_vsingle = save_shot(f_vsingle[-2], "07_vert_single.png")
         assert px_vsingle != px_hsingle
 
-        # 5. Switch to Vertical Dual-Column (frameless, no divider, unified top/bottom status bar, upright Latin A, adjustable gutter)
+        # 5. 竖排双栏沿用同一中线。/ Vertical dual-column reading shares the same divider.
         # (tap 竖排 x=624,y=206 + 双栏 x=1100,y=206 -> style-apply -> next)
         st_vd = root / "st_vd"
         _, f_vdual = run_sim(
@@ -279,6 +302,7 @@ def main() -> None:
         px_vdual_body = save_shot(f_vdual[-2], "03b_vert_dual_form_a_body.png")
         assert px_vdual_opener != px_vsingle
         assert px_vdual_body != px_vdual_opener
+        assert px_vdual_body[608::1216][68:616] == bytes([119]) * 548
 
         # 5b. Adjust dual-column gutter (+8 px x 4 -> 80 px) via Style tab stepper (tap:1130:552) and verify visibly wider blank gap
         st_vd_wide = root / "st_vd_wide"
@@ -305,6 +329,7 @@ def main() -> None:
         px_epub_p1 = save_shot(f_epub[3], "09_epub_horiz_dual.png")
         px_epub_p2 = save_shot(f_epub[4], "09b_epub_horiz_dual_p2.png")
         assert px_epub_p2 != px_epub_p1
+        assert px_epub_p2[608::1216][68:616] == bytes([119]) * 548
         assert verify_landscape_pgm(f_epub[5]) == px_epub_p1
 
     print("landscape_window: Phase 2 1216x684 2x2-home/5-6col-shelf/3-way-orient/left-180/Concept2-dual/FormA/EPUB ALL PASSED")

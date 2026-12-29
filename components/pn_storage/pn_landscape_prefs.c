@@ -63,7 +63,7 @@ pn_status_t pn_display_orient_save(const pn_journal_io_t *io, pn_orientation_t o
 pn_landscape_prefs_t pn_landscape_prefs_default(void) {
     return (pn_landscape_prefs_t){
         .columns = 1u,
-        .divider_style = PN_LAND_DIVIDER_NONE,
+        .divider_style = PN_LAND_DIVIDER_THIN,
         .vertical_flip_turn = 1u,
         .shelf_columns = 5u,
         .margin_top = PN_LAND_MARGIN_INHERIT,

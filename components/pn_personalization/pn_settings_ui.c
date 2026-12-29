@@ -13,6 +13,7 @@
 #include "pn_style_fonts.h"
 #include "pn_typeset_panel.h"
 #include "pn_reading_rails.h"
+#include "pn_viewport.h"
 #include "pn_layout_picker.h"
 #include "pn_status_bar_ui.h"
 #include "pn_widgets.h"
@@ -1502,7 +1503,9 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
     int top=pn_style_body_top(st),bottom=top+pn_style_body_height(st);
     if(bottom>clip_y_max-8)bottom=clip_y_max-8;
     int pill_y=H-78;
+    pn_viewport_plan_t plan={0};
     if(full_preview){
+        if(pn_landscape_dual_active())pn_viewport_plan_build(st,&plan);
         const pn_status_bar_prefs_t *sb=&ui->status_bar;
         bool has_bottom=!st->hide_bars && (!sb->enabled || sb->position==PN_SBAR_POS_DUAL || sb->position==PN_SBAR_POS_BOTTOM);
         if(has_bottom && !sb->enabled)pill_y=H-152;
@@ -1527,6 +1530,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
             s=pn_reading_rails_draw(u->pool,font,body,f,st,ui->status_bar,&sample,&status,&u->sample_paper,false);
         }
         int right=left+bw-rails.right;left+=rails.left;
+        if(plan.dual)left=plan.panes[0].x;
         if(st->chapter_style && s==PN_OK && bottom-top>cpx*5 && right-left>2*cpx){
             int length=bottom-top,span=right-left;
             pn_frame_t v={f->pixels+top*f->stride+left/2,span,length,f->stride};
@@ -1550,6 +1554,7 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         if(s==PN_OK)s=pn_font_weight(body,st->weight);
         if(s==PN_OK)s=pn_font_clarity(body,st->clarity);
         if(s==PN_OK)s=pn_typeset_preview_columns(body,f,"字与字之间，留出恰好的距离。让阅读回到舒适，把时间留给文字。\n清风拂过窗棂，书页轻翻。",left,top,right,bottom,bpx*st->line_percent/100,bpx+bpx*st->tracking_percent/100,bpx*st->indent_em,st);
+        if(s==PN_OK && plan.dual)s=pn_typeset_preview_columns(body,f,"山高月小，水落石出。\n开卷有益，静以修身，淡泊明志。",plan.panes[1].x,top,plan.gutter_x,bottom,bpx*st->line_percent/100,bpx+bpx*st->tracking_percent/100,bpx*st->indent_em,st);
     }else{
     int title_height=0;
     if(s==PN_OK && y+cpx<bottom){
@@ -1601,8 +1606,12 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
         int tracking=bpx*64*(int)st->tracking_percent/100;
         bool follow=st->reading_line_follow!=0;
         int thick=pn_style_guide_thickness(st);
+        int body_y=y;
         for(unsigned pi=0;pi<4 && s==PN_OK;pi++){
-            if(y+ascent>=bottom)break;
+            if(plan.dual && pi%2==0){
+                left=plan.panes[pi/2].x;bw=plan.panes[pi/2].w;y=body_y;
+            }
+            if(y+ascent>=bottom)continue;
             int avail=bottom-(y+ascent);
             unsigned max_lines=(unsigned)(avail/pitch)+1u;
             if(max_lines<1u)break;
@@ -1620,7 +1629,12 @@ static pn_status_t draw_global_sample_page(pn_settings_ui_t *ui,su_t *u,int clip
             if(!used)break;
             y+=(int)used*pitch+para_gap;
         }
+        y=body_y;
     }
+    }
+    if(s==PN_OK && plan.dual){
+        plan.body.h=bottom-plan.body.y;
+        pn_viewport_draw_divider(f,&plan,y);
     }
     (void)pn_font_weight(font,orig_w);(void)pn_font_clarity(font,orig_c);
     pn_w_reading_fallback(prior_fallback);

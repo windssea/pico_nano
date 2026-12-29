@@ -197,7 +197,7 @@ static void test_hybrid_config_and_wallpaper_mismatch(const char *tmp) {
 
     // 2. landscape_prefs.{a,b} (PNLS)
     pn_landscape_prefs_t lp = pn_landscape_prefs_default();
-    assert(lp.divider_style == PN_LAND_DIVIDER_NONE && lp.gutter_px == PN_LAND_GUTTER_DEFAULT);
+    assert(lp.divider_style == PN_LAND_DIVIDER_THIN && lp.gutter_px == PN_LAND_GUTTER_DEFAULT);
     assert(pn_landscape_prefs_load_dir(&media, tmp, &lp) == PN_EMPTY);
     lp.columns = PN_LAND_COL_SINGLE;
     lp.divider_style = PN_LAND_DIVIDER_NONE;
@@ -333,12 +333,12 @@ static void test_four_combo_reading_and_cache_isolation(const char *tmp) {
     lp.columns = PN_LAND_COL_DUAL;
     pn_landscape_prefs_set_active(&lp);
     pn_viewport_plan_build(&sh, &plan);
-    assert(plan.dual && plan.pane_count == 2u && !plan.vertical && plan.divider_style == PN_LAND_DIVIDER_NONE);
+    assert(plan.dual && plan.pane_count == 2u && !plan.vertical && plan.divider_style == PN_LAND_DIVIDER_THIN);
     assert(plan.panes[0].x < plan.panes[1].x); // Horizontal: left = pane 0, right = pane 1
     assert(plan.panes[0].w == plan.panes[1].w && plan.panes[0].w > 400);
 
     pn_viewport_plan_build(&sv, &plan_v);
-    assert(plan_v.dual && plan_v.pane_count == 2u && plan_v.vertical && plan_v.divider_style == PN_LAND_DIVIDER_NONE);
+    assert(plan_v.dual && plan_v.pane_count == 2u && plan_v.vertical && plan_v.divider_style == PN_LAND_DIVIDER_THIN);
     assert(plan_v.panes[0].x > plan_v.panes[1].x); // Vertical Form A: right = pane 0, left = pane 1!
     // Core principle: vertical in landscape only changes text direction; outer body frame, margins & top/bottom status bar match horizontal exactly!
     assert(!pn_style_uses_side_rails(&sv));

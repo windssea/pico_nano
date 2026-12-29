@@ -218,7 +218,7 @@ bool pn_settings_same_page_push(void);
 #define PN_SETUI_ORIENT_CANCEL 1063 ///< 取消切换屏幕方向弹窗 / Dismiss orientation switch confirmation modal
 #define PN_SETUI_COLUMN_SINGLE 1064 ///< 横屏分栏布局：单栏 / Landscape column layout: single column
 #define PN_SETUI_COLUMN_DUAL 1065 ///< 横屏分栏布局：双栏 / Landscape column layout: dual column
-#define PN_SETUI_DIVIDER 1066 ///< 1066..1068 双栏中缝线（0细线/1古籍双线/2隐藏）/ Dual-column divider (thin/classic/none)
+#define PN_SETUI_DIVIDER 1066 ///< 1066..1068 双栏分隔线（0细线/1旧样式/2隐藏）/ Dual-column divider (thin/legacy/none)
 #define PN_SETUI_ORIENT_LAND_L 1069 ///< 请求切换屏幕方向为横屏·左手（180°）/ Request left-hand landscape orientation (180 deg)
 #define PN_SETUI_VERT_FLIP_TURN 1070 ///< 切换竖排顺向翻页开关 / Toggle vertical natural-order page turns
 #define PN_SETUI_LAND_COLUMNS 1071 ///< 1071..1072 横屏书架每行本数（5列/6列）/ Landscape shelf columns (5 or 6)

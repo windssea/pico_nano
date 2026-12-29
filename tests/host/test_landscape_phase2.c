@@ -716,7 +716,7 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
             }
         }
     }
-    // 4. Verify frameless/dividerless dual-column, adjustable gutter UI, and upright Latin in vertical text!
+    // 4. 双栏分隔线与间距独立，竖排拉丁字母保持正向。/ Independent divider and gutter controls, upright Latin.
     {
         pn_ui_set_orientation(PN_ORIENT_LANDSCAPE_R);
         pn_landscape_prefs_t lp = pn_landscape_prefs_default();
@@ -728,13 +728,38 @@ static void test_postcard_bookmark_lock_and_ripple(pn_pool_t *pool, pn_font_t *f
         sv.vertical = 1u;
         pn_viewport_plan_t plan;
         pn_viewport_plan_build(&sv, &plan);
-        assert(plan.dual && plan.gutter_w == 64 && plan.divider_style == PN_LAND_DIVIDER_NONE);
+        assert(plan.dual && plan.gutter_w == 64 && plan.divider_style == PN_LAND_DIVIDER_THIN);
+        int center=plan.gutter_x+plan.gutter_w/2;
+        pn_frame_clear(&frame, 15);
+        pn_viewport_draw_divider(&frame, &plan, plan.body.y);
+        int first=plan.body.y>68?plan.body.y:68;
+        int end=plan.body.y+plan.body.h<616?plan.body.y+plan.body.h:616;
+        assert(count_non_white(&frame)==(size_t)(end-first));
+        for(int y=0;y<684;y++)assert(pn_frame_get(&frame,center,y)==(y>=first && y<end?7:15));
+        pn_frame_clear(&frame, 15);
+        pn_viewport_draw_divider(&frame, &plan, 208);
+        assert(pn_frame_get(&frame,center,207)==15 && pn_frame_get(&frame,center,208)==7);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 680, 552) == PN_SETUI_DIVIDER+PN_LAND_DIVIDER_NONE);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 738, 552) == -1);
+        lp.divider_style=PN_LAND_DIVIDER_NONE;
+        pn_landscape_prefs_set_active(&lp);
+        pn_viewport_plan_build(&sv,&plan);
+        assert(plan.dual && plan.gutter_w==64 && plan.gutter_x+plan.gutter_w/2==center);
         pn_frame_clear(&frame, 15);
         pn_viewport_draw_divider(&frame, &plan, plan.body.y);
         assert(count_non_white(&frame) == 0u);
 
-        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 520, 552) == PN_SETUI_GUTTER_DEC);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 320, 552) == PN_SETUI_DIVIDER+PN_LAND_DIVIDER_THIN);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 922, 552) == PN_SETUI_GUTTER_DEC);
         assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE, 1130, 552) == PN_SETUI_GUTTER_INC);
+        lp.columns=PN_LAND_COL_SINGLE;
+        lp.divider_style=PN_LAND_DIVIDER_THIN;
+        pn_landscape_prefs_set_active(&lp);
+        assert(pn_typeset_panel_hit(PN_TYPESET_TAB_STYLE,680,552)==-1);
+        pn_viewport_plan_build(&sv,&plan);
+        pn_viewport_draw_divider(&frame,&plan,plan.body.y);
+        assert(count_non_white(&frame)==0u);
+        lp.columns=PN_LAND_COL_DUAL;
 
         assert(pn_vertical_upright_ascii('A') && pn_vertical_upright_ascii('z') && pn_vertical_upright_ascii('5'));
         assert(pn_vertical_full_cell('A') && pn_vertical_full_cell('z'));
